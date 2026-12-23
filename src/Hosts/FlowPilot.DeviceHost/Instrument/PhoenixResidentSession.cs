@@ -80,20 +80,7 @@ public sealed record PhoenixInstrumentTelemetrySnapshot(
     int? CellChangerPosition,
     string? CellChangerModel,
     string? MeasurementMode,
-    DateTimeOffset ObservedAtUtc)
-{
-    public bool HasSameReadings(PhoenixInstrumentTelemetrySnapshot? other) =>
-        other is not null &&
-        Equals(WavelengthNm, other.WavelengthNm) &&
-        SampleAdc == other.SampleAdc &&
-        ReferenceAdc == other.ReferenceAdc &&
-        Equals(SlitWidthNm, other.SlitWidthNm) &&
-        UvLampOn == other.UvLampOn &&
-        VisibleLampOn == other.VisibleLampOn &&
-        CellChangerPosition == other.CellChangerPosition &&
-        string.Equals(CellChangerModel, other.CellChangerModel, StringComparison.Ordinal) &&
-        string.Equals(MeasurementMode, other.MeasurementMode, StringComparison.Ordinal);
-}
+    DateTimeOffset ObservedAtUtc);
 
 public sealed record ActivePermitBinding(
     string AccessSessionId,
@@ -441,12 +428,22 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         _cachedEntranceSlitTable = null;
         _cachedAccessoryType = null;
         _cachedCellChangerPositions = null;
+        _lastMeasurementMode = null;
         var previous = Interlocked.Exchange(ref _lastTelemetry, null);
         if (notify && previous is not null)
         {
             NotifyTelemetryChanged();
         }
     }
+
+    private bool CanObserveIdleTelemetry() =>
+        !_shuttingDown &&
+        !_rebuildingSession &&
+        ActiveOperationId is null &&
+        IsConnected &&
+        !_idleTimeoutHold &&
+        !_pollingTimeoutHold &&
+        _lastObservedState == PhoenixSystemState.Idle;
 
     private void PublishOpticalSetupTelemetry(
         double? slitWidthNm,
@@ -714,11 +711,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     if (_options.TelemetryObservationInterval is null &&
                         observation.Succeeded &&
                         observation.SystemState == PhoenixSystemState.Idle &&
-                        !_shuttingDown &&
-                        ActiveOperationId is null &&
-                        IsConnected &&
-                        !_idleTimeoutHold &&
-                        !_rebuildingSession)
+                        CanObserveIdleTelemetry())
                     {
                         await ObserveIdleTelemetryAsync(cancellationToken).ConfigureAwait(false);
                     }
@@ -738,12 +731,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (!_shuttingDown &&
-                    ActiveOperationId is null &&
-                    IsConnected &&
-                    !_idleTimeoutHold &&
-                    !_rebuildingSession &&
-                    _lastObservedState == PhoenixSystemState.Idle)
+                if (CanObserveIdleTelemetry())
                 {
                     await ObserveIdleTelemetryAsync(cancellationToken).ConfigureAwait(false);
                 }
@@ -927,7 +915,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public async Task<PhoenixInstrumentTelemetrySnapshot?> ObserveIdleTelemetryAsync(
         CancellationToken cancellationToken = default)
     {
-        if (_shuttingDown || _rebuildingSession || ActiveOperationId is not null || !IsConnected || _idleTimeoutHold)
+        if (!CanObserveIdleTelemetry())
         {
             return LastTelemetry;
         }
@@ -938,7 +926,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (_shuttingDown || _rebuildingSession || ActiveOperationId is not null || !IsConnected || _idleTimeoutHold)
+            if (!CanObserveIdleTelemetry())
             {
                 return LastTelemetry;
             }
@@ -3702,7 +3690,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
         verifiedSlitPositionIndex = entPosIdx;
         verifiedSlitBandwidthNm = MapSlitBandwidthNm(entPosIdx);
-        _lastMeasurementMode = optical.MeasurementMode;
         if (verifiedSlitBandwidthNm is null)
         {
             unverifiedFields.Add("slitBandwidthNm");
@@ -3820,6 +3807,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         baselineOrReferenceVerified = true;
+        _lastMeasurementMode = optical.MeasurementMode;
         stage = "ScanExecution";
         PublishOpticalSetupTelemetry(
             verifiedSlitBandwidthNm,

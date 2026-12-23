@@ -55,6 +55,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
     private uint _pendingSpoolChunks;
     private string? _activeOperationId;
     private Contracts.DeviceInstrumentTelemetry? _telemetry;
+    private DateTimeOffset? _lastTelemetryObservedAtUtc;
 
     private int _inFlightRequests;
 
@@ -88,39 +89,44 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
     {
         lock (_stateLock)
         {
-            var hasBoundSpectrum = _activeSpectrum is not null && _activeSpectrum.AccessSessionId == _boundAccessSessionId;
-            return new Contracts.DeviceHostSessionSnapshot(
-                DeviceHostId: _boundDeviceHostId,
-                HostSessionId: _boundHostSessionId,
-                HostGeneration: _boundHostGeneration,
-                ConnectionSessionId: _boundConnectionSessionId,
-                ConnectionGeneration: _boundConnectionGeneration,
-                AccessGeneration: _accessGeneration,
-                AuthorityEpoch: _syncedAuthorityEpoch,
-                ControlStreamConnected: _activeControl is not null,
-                SpectrumStreamConnected: hasBoundSpectrum,
-                ControlConnectionId: _activeControl?.ConnectionId,
-                SpectrumConnectionId: _activeSpectrum?.ConnectionId,
-                CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && hasBoundSpectrum &&
-                    (!ManagedSelection || MatchesManagedTargetLocked()),
-                RequiresReconciliation: _requiresReconciliation,
-                RequiresOperatorConfirmation: _requiresOperatorConfirmation,
-                HardwareIdentity: _hardwareIdentity,
-                LastGateReason: _lastGateReason,
-                AccessSessionId: _boundAccessSessionId,
-                InstrumentLinkState: _instrumentLinkState,
-                InstrumentState: _instrumentState,
-                InstrumentErrorCode: _instrumentErrorCode,
-                CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && hasBoundSpectrum &&
-                    (!ManagedSelection || MatchesManagedTargetLocked()),
-                BlockingReasons: _hostBlockingReasons,
-                PendingSpoolChunks: _pendingSpoolChunks,
-                ActiveOperationId: _activeOperationId,
-                RecoveryRevision: _recoveryRevision,
-                RecoveryRevocationPending: _pendingRecoveryRevocations > 0,
-                SelectedInstrumentId: _reportedInstrumentId,
-                Telemetry: _telemetry);
+            return BuildSessionSnapshotLocked();
         }
+    }
+
+    private Contracts.DeviceHostSessionSnapshot BuildSessionSnapshotLocked()
+    {
+        var hasBoundSpectrum = _activeSpectrum is not null && _activeSpectrum.AccessSessionId == _boundAccessSessionId;
+        return new Contracts.DeviceHostSessionSnapshot(
+            DeviceHostId: _boundDeviceHostId,
+            HostSessionId: _boundHostSessionId,
+            HostGeneration: _boundHostGeneration,
+            ConnectionSessionId: _boundConnectionSessionId,
+            ConnectionGeneration: _boundConnectionGeneration,
+            AccessGeneration: _accessGeneration,
+            AuthorityEpoch: _syncedAuthorityEpoch,
+            ControlStreamConnected: _activeControl is not null,
+            SpectrumStreamConnected: hasBoundSpectrum,
+            ControlConnectionId: _activeControl?.ConnectionId,
+            SpectrumConnectionId: _activeSpectrum?.ConnectionId,
+            CanAcceptNewOrdinaryWork: _canAcceptNewOrdinaryWork && _activeControl is not null && hasBoundSpectrum &&
+                (!ManagedSelection || MatchesManagedTargetLocked()),
+            RequiresReconciliation: _requiresReconciliation,
+            RequiresOperatorConfirmation: _requiresOperatorConfirmation,
+            HardwareIdentity: _hardwareIdentity,
+            LastGateReason: _lastGateReason,
+            AccessSessionId: _boundAccessSessionId,
+            InstrumentLinkState: _instrumentLinkState,
+            InstrumentState: _instrumentState,
+            InstrumentErrorCode: _instrumentErrorCode,
+            CanExecuteNewScan: _hostCanExecuteNewScan && _activeControl is not null && hasBoundSpectrum &&
+                (!ManagedSelection || MatchesManagedTargetLocked()),
+            BlockingReasons: _hostBlockingReasons,
+            PendingSpoolChunks: _pendingSpoolChunks,
+            ActiveOperationId: _activeOperationId,
+            RecoveryRevision: _recoveryRevision,
+            RecoveryRevocationPending: _pendingRecoveryRevocations > 0,
+            SelectedInstrumentId: _reportedInstrumentId,
+            Telemetry: _telemetry);
     }
 
     public void MarkReconciliationRequired(string reason)
@@ -688,12 +694,22 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                 {
                     currentEpoch = _syncedAuthorityEpoch;
                 }
+                var helloSessionChanged =
+                    !string.Equals(_boundHostSessionId, hello.HostSessionId, StringComparison.Ordinal) ||
+                    _boundHostGeneration != hello.HostGeneration ||
+                    !string.Equals(_boundConnectionSessionId, hello.ConnectionSessionId, StringComparison.Ordinal) ||
+                    _boundConnectionGeneration != hello.ConnectionGeneration;
                 _activeControl = handle;
                 _boundDeviceHostId = hello.DeviceHostId;
                 _boundHostSessionId = hello.HostSessionId;
                 _boundHostGeneration = hello.HostGeneration;
                 _boundConnectionSessionId = hello.ConnectionSessionId;
                 _boundConnectionGeneration = hello.ConnectionGeneration;
+                if (helloSessionChanged)
+                {
+                    _telemetry = null;
+                    _lastTelemetryObservedAtUtc = null;
+                }
                 _hardwareIdentity = hello.HardwareIdentity is not null
                     ? new Contracts.DeviceHardwareIdentity(
                         hello.HardwareIdentity.SerialNumber,
@@ -783,16 +799,19 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                     var notice = msg.EventNotice;
                     if (string.Equals(notice.EventType, "InstrumentTelemetryUpdated", StringComparison.Ordinal))
                     {
+                        Contracts.DeviceHostSessionSnapshot? acceptedSnapshot = null;
                         lock (_stateLock)
                         {
-                            var snap = notice.StatusSnapshot;
-                            if (snap is null || !ManagedSelection || snap.ConnectionGeneration >= _boundConnectionGeneration)
+                            if (TryApplyTelemetryUpdateLocked(notice.StatusSnapshot))
                             {
-                                _telemetry = snap?.Telemetry is { } t ? MapTelemetry(t) : null;
+                                acceptedSnapshot = BuildSessionSnapshotLocked();
                             }
                         }
 
-                        _gateObserver?.OnInstrumentTelemetryChanged(GetSessionSnapshot());
+                        if (acceptedSnapshot is not null)
+                        {
+                            _gateObserver?.OnInstrumentTelemetryChanged(acceptedSnapshot);
+                        }
                         continue;
                     }
 
@@ -893,6 +912,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                     _pendingRecoveryRevocations++;
                     _lastGateReason = "ControlStream disconnected.";
                     _telemetry = null;
+                    _lastTelemetryObservedAtUtc = null;
                     wasActive = true;
                 }
             }
@@ -1474,6 +1494,10 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             _lastGateReason = "Instrument session changed; automatic recovery verification required.";
         }
 
+        var previousConnectionSessionId = _boundConnectionSessionId;
+        var previousConnectionGeneration = _boundConnectionGeneration;
+        var previousReportedInstrumentId = _reportedInstrumentId;
+
         if (!string.IsNullOrWhiteSpace(snap.ConnectionSessionId))
         {
             _boundConnectionSessionId = snap.ConnectionSessionId;
@@ -1498,6 +1522,11 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
         }
         _reportedInstrumentId = snap.HasSelectedInstrumentId ? snap.SelectedInstrumentId : null;
 
+        var sessionChanged =
+            !string.Equals(previousConnectionSessionId, _boundConnectionSessionId, StringComparison.Ordinal) ||
+            previousConnectionGeneration != _boundConnectionGeneration ||
+            !string.Equals(previousReportedInstrumentId, _reportedInstrumentId, StringComparison.Ordinal);
+
         _instrumentLinkState = (Contracts.InstrumentLinkState)snap.InstrumentLinkState;
         _instrumentState = FormatInstrumentState(snap.InstrumentState);
         _instrumentErrorCode = snap.HasInstrumentErrorCode ? snap.InstrumentErrorCode : null;
@@ -1512,9 +1541,92 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
         _activeOperationId = snap.HasActiveOperationId && !string.IsNullOrWhiteSpace(snap.ActiveOperationId)
             ? snap.ActiveOperationId
             : null;
-        _telemetry = snap.InstrumentLinkState == InstrumentLinkState.Connected && snap.Telemetry is { } t
-            ? MapTelemetry(t)
-            : null;
+        if (sessionChanged)
+        {
+            _telemetry = null;
+            _lastTelemetryObservedAtUtc = null;
+        }
+
+        if (snap.InstrumentLinkState != InstrumentLinkState.Connected || snap.Telemetry is null)
+        {
+            _telemetry = null;
+        }
+        else
+        {
+            ApplyOrderedTelemetryLocked(MapTelemetry(snap.Telemetry));
+        }
+    }
+
+    private bool TryApplyTelemetryUpdateLocked(HostStatusSnapshot? snap)
+    {
+        if (snap is null || _activeControl is null)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(_boundHostSessionId) ||
+            !string.Equals(snap.HostSessionId, _boundHostSessionId, StringComparison.Ordinal) ||
+            snap.HostGeneration != _boundHostGeneration)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(_boundConnectionSessionId) ||
+            !string.Equals(snap.ConnectionSessionId, _boundConnectionSessionId, StringComparison.Ordinal) ||
+            snap.ConnectionGeneration != _boundConnectionGeneration)
+        {
+            return false;
+        }
+
+        var expectedInstrumentId = ManagedSelection
+            ? CurrentInstrumentId
+            : _reportedInstrumentId ?? _defaultInstrumentId;
+        if (ManagedSelection)
+        {
+            if (!snap.HasSelectedInstrumentId ||
+                string.IsNullOrWhiteSpace(snap.SelectedInstrumentId) ||
+                string.IsNullOrWhiteSpace(_reportedInstrumentId) ||
+                !string.Equals(snap.SelectedInstrumentId, _reportedInstrumentId, StringComparison.Ordinal) ||
+                !string.Equals(snap.SelectedInstrumentId, expectedInstrumentId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        else if (snap.HasSelectedInstrumentId &&
+                 !string.Equals(snap.SelectedInstrumentId, expectedInstrumentId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (snap.Telemetry is null)
+        {
+            _telemetry = null;
+            return true;
+        }
+
+        if (_instrumentLinkState != Contracts.InstrumentLinkState.Connected)
+        {
+            return false;
+        }
+
+        return ApplyOrderedTelemetryLocked(MapTelemetry(snap.Telemetry));
+    }
+
+    private bool ApplyOrderedTelemetryLocked(Contracts.DeviceInstrumentTelemetry incoming)
+    {
+        if (incoming.ObservedAtUtc is not { } nextTs)
+        {
+            return false;
+        }
+
+        if (_lastTelemetryObservedAtUtc is { } currentTs && nextTs < currentTs)
+        {
+            return false;
+        }
+
+        _lastTelemetryObservedAtUtc = nextTs;
+        _telemetry = incoming;
+        return true;
     }
 
     private static Contracts.DeviceInstrumentTelemetry MapTelemetry(InstrumentTelemetrySnapshot snap)

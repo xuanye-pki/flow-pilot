@@ -135,6 +135,9 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
 
   const selectedIdRef = useRef<string | null>(null);
   const instrumentIdRef = useRef<string>('inst-phoenix-1');
+  const telemetryInstrumentIdRef = useRef<string | null>(null);
+  const telemetryObservedAtMsRef = useRef<number | null>(null);
+  const telemetryEventSeqRef = useRef(0);
   const resyncGenerationRef = useRef(0);
   const subscribedAcquisitionRef = useRef<string | null>(null);
   const acquisitionsRef = useRef<AcquisitionRecord[]>([]);
@@ -199,11 +202,52 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     [api],
   );
 
+  const applyInstrumentTelemetry = useCallback(
+    (
+      instrumentId: string | null,
+      telemetry: InstrumentTelemetry | null,
+      options?: { forceClearOnNull?: boolean; fromRealtime?: boolean },
+    ) => {
+      if (instrumentId && telemetryInstrumentIdRef.current !== instrumentId) {
+        telemetryInstrumentIdRef.current = instrumentId;
+        telemetryObservedAtMsRef.current = null;
+      }
+
+      if (telemetry === null) {
+        if (options?.forceClearOnNull) {
+          if (options.fromRealtime) {
+            telemetryEventSeqRef.current += 1;
+          }
+          setInstrumentTelemetry(null);
+        }
+        return;
+      }
+
+      const parsedObservedAt = telemetry.observedAtUtc ? Date.parse(telemetry.observedAtUtc) : Number.NaN;
+      const hasValidTimestamp = Number.isFinite(parsedObservedAt);
+      const currentObservedAt = telemetryObservedAtMsRef.current;
+
+      if (currentObservedAt !== null && (!hasValidTimestamp || parsedObservedAt < currentObservedAt)) {
+        return;
+      }
+
+      if (hasValidTimestamp) {
+        telemetryObservedAtMsRef.current = parsedObservedAt;
+      }
+      if (options?.fromRealtime) {
+        telemetryEventSeqRef.current += 1;
+      }
+      setInstrumentTelemetry(telemetry);
+    },
+    [],
+  );
+
   // Authoritative Resync Invariant:
   // Called on initial mount, browser refresh, SignalR reconnect, confirmation, and manual resync.
   const resyncAll = useCallback(
     async (preferredSelectedId?: string | null) => {
       const generation = ++resyncGenerationRef.current;
+      const telemetrySeqAtStart = telemetryEventSeqRef.current;
       const [statusResult, listResult] = await Promise.allSettled([
         api.getSystemStatus(),
         api.listAcquisitions(50, 0),
@@ -226,19 +270,35 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       }
 
       if (statusResult.status === 'fulfilled') {
+        const nextInstrumentId = statusResult.value.instrumentId;
+        const instrumentChanged =
+          telemetryInstrumentIdRef.current !== null &&
+          telemetryInstrumentIdRef.current !== nextInstrumentId;
         setServerReachable(true);
         setSystemStatus(statusResult.value);
-        setInstrumentTelemetry(
-          statusResult.value.deviceHostReadiness.instrumentLinkState === 'CONNECTED'
-            ? (statusResult.value.telemetry ?? null)
-            : null,
-        );
+        instrumentIdRef.current = nextInstrumentId;
+        const connected = statusResult.value.deviceHostReadiness.instrumentLinkState === 'CONNECTED';
+        if (instrumentChanged) {
+          telemetryInstrumentIdRef.current = nextInstrumentId;
+          telemetryObservedAtMsRef.current = null;
+          setInstrumentTelemetry(null);
+          applyInstrumentTelemetry(
+            nextInstrumentId,
+            connected ? (statusResult.value.telemetry ?? null) : null,
+            { forceClearOnNull: true },
+          );
+        } else if (telemetryEventSeqRef.current === telemetrySeqAtStart) {
+          applyInstrumentTelemetry(
+            nextInstrumentId,
+            connected ? (statusResult.value.telemetry ?? null) : null,
+            { forceClearOnNull: true },
+          );
+        }
         setStatusError(null);
-        instrumentIdRef.current = statusResult.value.instrumentId;
       } else {
         setServerReachable(statusResult.reason instanceof ApiError);
         setSystemStatus(null);
-        setInstrumentTelemetry(null);
+        applyInstrumentTelemetry(null, null, { forceClearOnNull: true });
         setStatusError(formatError(statusResult.reason));
       }
 
@@ -273,7 +333,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
 
       return { ...statusSummary, items: list.items };
     },
-    [api, loadAuthoritativeDetail],
+    [api, applyInstrumentTelemetry, loadAuthoritativeDetail],
   );
 
   // Initial authoritative load + SignalR WebSocket lifecycle.
@@ -375,13 +435,17 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         return;
       }
       if (!instrumentIdRef.current || evt.instrumentId === instrumentIdRef.current) {
-        setInstrumentTelemetry(evt.telemetry ?? null);
+        applyInstrumentTelemetry(evt.instrumentId, evt.telemetry ?? null, {
+          forceClearOnNull: true,
+          fromRealtime: true,
+        });
       }
     }) ?? (() => {});
 
     const unsubReconnecting = realtime.onReconnecting(() => {
       if (!disposed) {
         setRealtimeState('reconnecting');
+        applyInstrumentTelemetry(null, null, { forceClearOnNull: true, fromRealtime: true });
       }
     });
 
@@ -401,6 +465,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     const unsubClose = realtime.onClose(() => {
       if (!disposed) {
         setRealtimeState('disconnected');
+        applyInstrumentTelemetry(null, null, { forceClearOnNull: true, fromRealtime: true });
       }
     });
 
@@ -427,6 +492,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       } catch {
         if (!disposed) {
           setRealtimeState('disconnected');
+          applyInstrumentTelemetry(null, null, { forceClearOnNull: true, fromRealtime: true });
         }
       }
       if (!disposed && pendingUnknownScanRef.current !== null) {
@@ -447,7 +513,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     };
   // reconcilePendingScan is invoked only for persisted pending scans on initial mount.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, realtime, resyncAll]);
+  }, [api, applyInstrumentTelemetry, realtime, resyncAll]);
 
   // Keep SignalR acquisition group subscription aligned with selectedId.
   useEffect(() => {

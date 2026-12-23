@@ -840,6 +840,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     private sealed class RecordingHostStatusObserver : Contracts.IDeviceHostGateObserver
     {
         public List<Contracts.DeviceHostSessionSnapshot> HostStatusChanges { get; } = [];
+        public List<Contracts.DeviceHostSessionSnapshot> TelemetryChanges { get; } = [];
         public void OnCommunicationDisconnected(string reason) { }
         public void OnCommunicationReconnected(string deviceHostId, bool hasUnreconciledState) { }
         public void OnHostStatusChanged(Contracts.DeviceHostSessionSnapshot snapshot)
@@ -849,6 +850,188 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
                 HostStatusChanges.Add(snapshot);
             }
         }
+        public void OnInstrumentTelemetryChanged(Contracts.DeviceHostSessionSnapshot snapshot)
+        {
+            lock (TelemetryChanges)
+            {
+                TelemetryChanges.Add(snapshot);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task InstrumentTelemetryUpdatedEnforcesSessionInstrumentAndTimestampOrdering()
+    {
+        var registry = new SingleRegisteredDeviceHostRegistry(new DeviceHostRegistration("host-1"));
+        var observer = new RecordingHostStatusObserver();
+        var persistenceOptions = new Contracts.InstrumentsPersistenceOptions
+        {
+            UseManagedInstrumentSelection = true,
+            DefaultInstrumentId = "inst-a",
+        };
+        var coordinator = new DeviceHostBridgeCoordinator(
+            registry,
+            gateObserver: observer,
+            persistenceOptions: persistenceOptions);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var controlReader = new TestAsyncStreamReader<ControlHostMessage>();
+        var spectrumReader = new TestAsyncStreamReader<SpectrumHostMessage>();
+        var controlWriter = new ControllableServerStreamWriter<ControlServerMessage>();
+        var spectrumWriter = new ControllableServerStreamWriter<SpectrumServerMessage>();
+
+        var controlTask = coordinator.HandleControlStreamAsync(
+            controlReader, controlWriter, "conn-ctrl-1", isTls: false, clientCertificate: null, cts.Token);
+
+        controlReader.Enqueue(new ControlHostMessage
+        {
+            CorrelationId = "hello-1",
+            Hello = new ControlHello
+            {
+                ProtocolVersion = DeviceHostProtocolVersion.Current,
+                DeviceHostId = "host-1",
+                HostSessionId = "host-sess-1",
+                HostGeneration = 1,
+                ConnectionSessionId = "conn-sess-1",
+                ConnectionGeneration = 1,
+                HasUnreconciledState = false,
+                StatusSnapshot = new HostStatusSnapshot
+                {
+                    HostSessionId = "host-sess-1",
+                    HostGeneration = 1,
+                    ConnectionSessionId = "conn-sess-1",
+                    ConnectionGeneration = 1,
+                    SelectedInstrumentId = "inst-a",
+                    InstrumentLinkState = FlowPilot.DeviceHost.Protocol.V1.InstrumentLinkState.Connected,
+                    InstrumentState = InstrumentStateCode.Idle,
+                },
+            },
+        });
+
+        var welcome = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.True(welcome.Welcome.Accepted);
+
+        var spectrumTask = coordinator.HandleRawSpectrumStreamAsync(
+            spectrumReader, spectrumWriter, "conn-spec-1", isTls: false, clientCertificate: null, cts.Token);
+
+        spectrumReader.Enqueue(new SpectrumHostMessage
+        {
+            CorrelationId = "bind-1",
+            Bind = new SpectrumBindRequest
+            {
+                ProtocolVersion = DeviceHostProtocolVersion.Current,
+                DeviceHostId = "host-1",
+                HostSessionId = "host-sess-1",
+                HostGeneration = 1,
+                AccessSessionId = welcome.Welcome.BoundAccessSessionId,
+                AccessGeneration = welcome.Welcome.BoundAccessGeneration,
+            },
+        });
+        Assert.True((await spectrumWriter.WaitNextWrittenAsync(cts.Token)).BindResponse.Accepted);
+
+        // Bind managed target inst-a.
+        var changeTargetTask = coordinator.ChangeTargetAsync(
+            new Contracts.RegisteredInstrument("inst-a", "A", "GA", "SIM-A", "127.0.0.1", 7000, true, ProtocolModel: "GA"),
+            authorityEpoch: 2,
+            recoverTarget: false,
+            cts.Token);
+        ControlServerMessage rebuildReq;
+        do
+        {
+            rebuildReq = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        } while (rebuildReq.PayloadCase != ControlServerMessage.PayloadOneofCase.RebuildInstrument);
+        controlReader.Enqueue(new ControlHostMessage
+        {
+            CorrelationId = rebuildReq.CorrelationId,
+            RebuildInstrumentResponse = new RebuildInstrumentSessionResponse
+            {
+                Accepted = true,
+                Succeeded = true,
+                ConnectionSessionId = "conn-sess-1",
+                ConnectionGeneration = 1,
+                InstrumentLinkState = FlowPilot.DeviceHost.Protocol.V1.InstrumentLinkState.Connected,
+                StatusSnapshot = new HostStatusSnapshot
+                {
+                    HostSessionId = "host-sess-1",
+                    HostGeneration = 1,
+                    ConnectionSessionId = "conn-sess-1",
+                    ConnectionGeneration = 1,
+                    SelectedInstrumentId = "inst-a",
+                    InstrumentLinkState = FlowPilot.DeviceHost.Protocol.V1.InstrumentLinkState.Connected,
+                    InstrumentState = InstrumentStateCode.Idle,
+                },
+            },
+        });
+        await changeTargetTask;
+
+        var t1 = new DateTimeOffset(2026, 12, 23, 4, 0, 1, TimeSpan.Zero);
+        var t2 = t1.AddSeconds(1);
+
+        HostEventNotice BuildNotice(string hostSess, long hostGen, string connSess, long connGen, string instId, double? wl, DateTimeOffset? ts)
+        {
+            var status = new HostStatusSnapshot
+            {
+                HostSessionId = hostSess,
+                HostGeneration = hostGen,
+                ConnectionSessionId = connSess,
+                ConnectionGeneration = connGen,
+                SelectedInstrumentId = instId,
+                InstrumentLinkState = FlowPilot.DeviceHost.Protocol.V1.InstrumentLinkState.Connected,
+                InstrumentState = InstrumentStateCode.Idle,
+            };
+            if (wl is { } value)
+            {
+                var snap = new InstrumentTelemetrySnapshot
+                {
+                    WavelengthNm = value,
+                };
+                if (ts is { } observedAt)
+                {
+                    snap.ObservedAtUtc = observedAt.ToString("O");
+                }
+                status.Telemetry = snap;
+            }
+            return new HostEventNotice
+            {
+                EventType = "InstrumentTelemetryUpdated",
+                StatusSnapshot = status,
+            };
+        }
+
+        // First telemetry of the session missing ObservedAtUtc must be rejected.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-missing-ts", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", 333.0, null) });
+        // Unbound newer session / different instrument arriving before formal snapshot must be rejected.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-unbound", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-2", 2, "inst-b", 555.0, t2) });
+        // Wrong HostSessionId / HostGeneration / ConnectionSessionId / SelectedInstrumentId must be rejected.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-host-sess", EventNotice = BuildNotice("host-sess-x", 1, "conn-sess-1", 1, "inst-a", 444.0, t2) });
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-host-gen", EventNotice = BuildNotice("host-sess-1", 9, "conn-sess-1", 1, "inst-a", 444.0, t2) });
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-conn-sess", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-old", 1, "inst-a", 444.0, t2) });
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-inst", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-b", 444.0, t2) });
+        // Valid matching session telemetry at t2 must be accepted.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-ok", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", 260.25, t2) });
+        // Stale telemetry at t1 < t2 for the same session must be rejected.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-stale", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", 200.0, t1) });
+        // Matching session null telemetry must clear telemetry.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-clear", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", null, t2.AddSeconds(1)) });
+        // Late telemetry earlier than watermark after clear in the same session must still be rejected.
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-stale-after-clear", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", 205.0, t1) });
+        // A newer telemetry packet at t3 proves the earlier post-clear packet had already been processed and rejected.
+        var t3 = t2.AddSeconds(2);
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "t-after-clear-new", EventNotice = BuildNotice("host-sess-1", 1, "conn-sess-1", 1, "inst-a", 275.5, t3) });
+
+        await WaitUntilAsync(() => observer.TelemetryChanges.Count == 3);
+        Assert.Equal("inst-a", observer.TelemetryChanges[0].SelectedInstrumentId);
+        Assert.Equal(260.25, observer.TelemetryChanges[0].Telemetry?.WavelengthNm);
+        Assert.Equal("inst-a", observer.TelemetryChanges[1].SelectedInstrumentId);
+        Assert.Null(observer.TelemetryChanges[1].Telemetry);
+        Assert.Equal("inst-a", observer.TelemetryChanges[2].SelectedInstrumentId);
+        Assert.Equal(275.5, observer.TelemetryChanges[2].Telemetry?.WavelengthNm);
+        Assert.Equal(275.5, coordinator.GetSessionSnapshot().Telemetry?.WavelengthNm);
+
+        await cts.CancelAsync();
+        controlReader.Complete();
+        spectrumReader.Complete();
+        await Task.WhenAll(controlTask, spectrumTask);
     }
 
     [Fact]

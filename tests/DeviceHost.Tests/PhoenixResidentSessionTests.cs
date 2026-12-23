@@ -1332,6 +1332,63 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         Assert.Null(session.LastTelemetry);
     }
 
+    [Fact]
+    public async Task ObserveIdleTelemetryAsyncIsBlockedDuringPollingTimeoutHold()
+    {
+        var sim = StartSimulator(out var faults);
+        sim.State.SetGratingWavelength(PhoenixGratingMotorType.Grating, 260.25f);
+
+        var dbPath = Path.Combine(_tempDir, "telemetry-polling-timeout-hold.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromMilliseconds(250),
+                StopTimeout = TimeSpan.FromSeconds(2),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            });
+
+        var before = await session.ObserveIdleTelemetryAsync();
+        Assert.NotNull(before);
+        Assert.Equal(260.25, before!.WavelengthNm);
+
+        var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 3);
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 220, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await session.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
+            "op-telemetry-hold", "cmd-telemetry-hold", "PassiveScan", "v1", digest,
+            session.Store.HostGeneration, 200, 220, 1, PhoenixScanSpeed.Speed480));
+        await barrier.WaitUntilReachedAsync(CancellationToken.None);
+
+        faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        barrier.Release();
+        await dispatch.CompletionTask!;
+
+        Assert.True(session.IsConnected);
+        Assert.Null(session.ActiveOperationId);
+        Assert.Equal(InstrumentLinkState.PollingTimeoutHold, session.CurrentInstrumentLinkState);
+
+        var telemetrySnapshotBefore = session.LastTelemetry;
+        var changedCount = 0;
+        session.TelemetryChanged += () => Interlocked.Increment(ref changedCount);
+
+        // If ObserveIdleTelemetryAsync sent GetGratingWavelength on the wire, TCP would disconnect
+        // and the cached wavelength would change to 315.5 nm.
+        sim.State.SetGratingWavelength(PhoenixGratingMotorType.Grating, 315.5f);
+        faults.InjectCommandFault(PhoenixCommandIds.GetGratingWavelength, new CommandFaultRule(DisconnectAfterAck: true, RemainingCount: 1));
+
+        var duringHold = await session.ObserveIdleTelemetryAsync();
+        Assert.Same(telemetrySnapshotBefore, duringHold);
+        Assert.NotEqual(315.5, duringHold?.WavelengthNm);
+        Assert.True(session.IsConnected);
+        Assert.Equal(0, changedCount);
+    }
+
     private sealed class PausingJournalDecorator(
         ICommandJournal inner,
         TaskCompletionSource entered,

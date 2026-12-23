@@ -34,9 +34,13 @@ export function TopToolbar({
   onToggleDensity,
   onToggleTheme,
 }: TopToolbarProps) {
-  const { systemStatus, instrumentTelemetry, serverReachable } = runtime;
+  const { systemStatus, instrumentTelemetry, serverReachable, realtimeState } = runtime;
   const readiness = systemStatus?.deviceHostReadiness;
-  const telemetryConnected = !offlineWorkflow && serverReachable && readiness?.instrumentLinkState === 'CONNECTED';
+  const telemetryConnected =
+    !offlineWorkflow &&
+    serverReachable &&
+    realtimeState === 'connected' &&
+    readiness?.instrumentLinkState === 'CONNECTED';
 
   return (
     <Box
