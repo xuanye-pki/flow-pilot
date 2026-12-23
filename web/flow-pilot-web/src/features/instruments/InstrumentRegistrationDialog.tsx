@@ -14,6 +14,7 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import TextField from '@mui/material/TextField';
 import { useId, useState, type FormEvent, type MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { InstrumentApiClient, InstrumentConnectionVerification, RegisteredInstrument } from './instrumentApi';
 import { lambda35Peak } from './instrumentModels';
 
@@ -31,8 +32,9 @@ interface InstrumentRegistrationDialogProps {
 export function InstrumentRegistrationDialog({
   instrument, current, activeInstrument, saving, error, testConnection, onSave, onClose,
 }: InstrumentRegistrationDialogProps) {
+  const { t } = useTranslation('instruments');
   const titleId = useId();
-  const title = instrument ? (instrument.hasConnectionDetails ? '编辑仪器' : '补充登记') : '新增仪器';
+  const title = instrument ? (instrument.hasConnectionDetails ? t('dialog.titleEdit') : t('dialog.titleComplete')) : t('dialog.titleAdd');
   const [simulator, setSimulator] = useState(instrument?.deviceSource === 'simulator');
   const [verification, setVerification] = useState<InstrumentConnectionVerification | null>(null);
   const [testing, setTesting] = useState(false);
@@ -57,7 +59,7 @@ export function InstrumentRegistrationDialog({
     setVerification(null);
     setTestError(null);
     if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-      setTestError('请输入主机地址和有效的 TCP 端口。');
+      setTestError(t('dialog.testValidationError'));
       return;
     }
 
@@ -67,7 +69,7 @@ export function InstrumentRegistrationDialog({
         ...(instrument ? { instrumentId: instrument.instrumentId } : {}) }));
       setParametersChanged(false);
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : '测试连接失败。');
+      setTestError(err instanceof Error ? err.message : t('dialog.testFailed'));
     } finally {
       setTesting(false);
     }
@@ -86,7 +88,7 @@ export function InstrumentRegistrationDialog({
       <DialogTitle id={titleId} className="wb-instrument-dialog-title">
         <PrecisionManufacturingOutlinedIcon color="primary" fontSize="small" />
         <span>{title}</span>
-        <IconButton aria-label="关闭对话框" size="small" disabled={busy} onClick={onClose}>
+        <IconButton aria-label={t('dialog.close')} size="small" disabled={busy} onClick={onClose}>
           <CloseIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
@@ -95,56 +97,56 @@ export function InstrumentRegistrationDialog({
         <input type="hidden" name="tier" value={instrument ? instrument.tier ?? '' : lambda35Peak.tier} />
         <input type="hidden" name="verificationId" value={verification?.verificationId ?? ''} />
         <div className="wb-instrument-dialog-group">
-          <TextField label="仪器型号" name="model" select defaultValue={model ?? ''} disabled={busy}
+          <TextField label={t('dialog.model')} name="model" select defaultValue={model ?? ''} disabled={busy}
             slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
-            <option value={model ?? ''}>{model ?? '型号未登记'}</option>
+            <option value={model ?? ''}>{model ?? t('dialog.unregisteredModel')}</option>
           </TextField>
         </div>
         <div className="wb-instrument-dialog-group">
           <div className="wb-instrument-dialog-row">
-            <span>连接方式</span>
-            <ToggleButtonGroup exclusive value="tcp" aria-label="连接方式" size="small" color="primary">
+            <span>{t('dialog.connectionType')}</span>
+            <ToggleButtonGroup exclusive value="tcp" aria-label={t('dialog.connectionType')} size="small" color="primary">
               <ToggleButton value="tcp">TCP/IP</ToggleButton>
               <ToggleButton value="com" disabled>COM</ToggleButton>
             </ToggleButtonGroup>
           </div>
           <div className="wb-instrument-dialog-connection">
-            <TextField label="主机地址" name="host" required disabled={busy} onChange={() => invalidateTest()}
+            <TextField label={t('dialog.host')} name="host" required disabled={busy} onChange={() => invalidateTest()}
               slotProps={{ htmlInput: { maxLength: 253 }, input: { readOnly: current && Boolean(instrument?.host) } }}
               defaultValue={instrument?.host ?? ''} />
-            <TextField label="端口" name="port" type="number" required disabled={busy} onChange={() => invalidateTest()}
+            <TextField label={t('dialog.port')} name="port" type="number" required disabled={busy} onChange={() => invalidateTest()}
               slotProps={{ htmlInput: { min: 1, max: 65535 }, input: { readOnly: current && Boolean(instrument?.port) } }}
               defaultValue={instrument?.port ?? ''} />
           </div>
-          <TextField label="仪器名称" name="displayName" required disabled={busy}
+          <TextField label={t('dialog.displayName')} name="displayName" required disabled={busy}
             slotProps={{ htmlInput: { maxLength: 128 } }} defaultValue={instrument?.displayName ?? ''} />
         </div>
         <div className="wb-instrument-dialog-group">
           <div className="wb-instrument-dialog-columns">
-            <TextField label="序列号（自动填写）" value={verification?.serialNumber ?? instrument?.serialNumber ?? ''}
-              placeholder="测试连接时自动读取" slotProps={{ input: { readOnly: true }, inputLabel: { shrink: true } }} />
-            <TextField label="位置（选填）" name="location" disabled={busy}
+            <TextField label={t('dialog.serialAuto')} value={verification?.serialNumber ?? instrument?.serialNumber ?? ''}
+              placeholder={t('dialog.serialPlaceholder')} slotProps={{ input: { readOnly: true }, inputLabel: { shrink: true } }} />
+            <TextField label={t('dialog.location')} name="location" disabled={busy}
               slotProps={{ htmlInput: { maxLength: 128 } }} defaultValue={instrument?.location ?? ''} />
           </div>
-          <TextField label="备注（选填）" name="notes" disabled={busy}
+          <TextField label={t('dialog.notes')} name="notes" disabled={busy}
             slotProps={{ htmlInput: { maxLength: 512 } }} defaultValue={instrument?.notes ?? ''} />
-          <FormControlLabel label="模拟器" control={<Checkbox checked={simulator} disabled={busy || current}
+          <FormControlLabel label={t('dialog.simulator')} control={<Checkbox checked={simulator} disabled={busy || current}
             onChange={(event) => { setSimulator(event.target.checked); invalidateTest(); }} />} />
         </div>
         <Alert severity={verification ? 'success' : testError ? 'error' : parametersChanged ? 'warning' : 'info'} role="status">
-          {testing ? '正在测试连接…' : verification ? `验证成功 · ${verification.serialNumber}`
-            : testError ?? (activeInstrument ? '请先断开当前仪器，再测试连接。'
-              : parametersChanged ? '连接参数已变更，请重新测试。'
-              : instrument?.verifiedAtUtc ? '已验证。' : '尚未验证，仍可保存仪器资料。')}
+          {testing ? t('dialog.testing') : verification ? t('dialog.verified', { serial: verification.serialNumber })
+            : testError ?? (activeInstrument ? t('dialog.disconnectBeforeTest')
+              : parametersChanged ? t('dialog.parametersChanged')
+              : instrument?.verifiedAtUtc ? t('dialog.previouslyVerified') : t('dialog.unverifiedHint'))}
         </Alert>
         {error && <Alert severity="error">{error}</Alert>}
       </DialogContent>
       <DialogActions className="wb-instrument-dialog-actions">
         <Button type="button" variant="outlined" startIcon={<NetworkCheckIcon />} disabled={busy || activeInstrument}
-          onClick={(event) => void test(event)}>测试连接</Button>
-        <Button variant="outlined" disabled={busy} onClick={onClose}>取消</Button>
+          onClick={(event) => void test(event)}>{t('dialog.testAction')}</Button>
+        <Button variant="outlined" disabled={busy} onClick={onClose}>{t('dialog.cancel')}</Button>
         <Button variant="contained" type="submit" disabled={busy}>
-          {instrument ? '保存仪器' : '新增仪器'}
+          {instrument ? t('dialog.submitSave') : t('dialog.submitAdd')}
         </Button>
       </DialogActions>
     </form>

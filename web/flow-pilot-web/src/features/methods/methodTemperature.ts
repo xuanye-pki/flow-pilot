@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
@@ -110,7 +111,7 @@ export function defaultPeltier(kind: string): Peltier {
 }
 
 export function inheritsTargetTemperature(raw: string) {
-  return ['', 'default', '默认'].includes(raw.trim().toLowerCase());
+  return ['', 'default'].includes(raw.trim().toLowerCase());
 }
 
 export function sampleTargetValue(raw: string): string | null | undefined {
@@ -137,7 +138,7 @@ export function temperatureDraftIssues(settings: Peltier | null | undefined, raw
     }
   }
   return active.flatMap((field) => raw[field] !== undefined && accessoryDefaultText(raw[field]) === undefined ? [{
-    field: `${TEMPERATURE_PATH}.${field}`, severity: 'error', code: 'InvalidTemperatureNumber', message: '请输入有效的温控参数。',
+    field: `${TEMPERATURE_PATH}.${field}`, severity: 'error', code: 'InvalidTemperatureNumber', message: i18n.t('methods:temperature.invalidNumber'),
   }] : []);
 }
 

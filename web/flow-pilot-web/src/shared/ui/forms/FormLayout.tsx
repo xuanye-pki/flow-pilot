@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -90,16 +91,18 @@ interface FormSectionProps {
 }
 
 export function FormSection({ id, title, description, disabledReason, collapsible, children }: FormSectionProps) {
+  const { t } = useTranslation('common');
   const generatedId = useId();
   const sectionId = id ?? generatedId;
   const [open, setOpen] = useState(true);
+  const sectionName = typeof title === 'string' ? title : t('section.parametersFallback');
   return <Box component="section" id={sectionId} tabIndex={-1} aria-labelledby={`${sectionId}-title`} sx={{ minWidth: 0 }}>
     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
       <Typography variant="h3" component="h2" id={`${sectionId}-title`}>{title}</Typography>
       {collapsible ? (
         <Button type="button" aria-expanded={open} aria-controls={`${sectionId}-fields`}
-          aria-label={`${open ? '折叠' : '展开'}${typeof title === 'string' ? title : '参数区域'}`}
-          onClick={() => setOpen((value) => !value)}>{open ? '折叠' : '展开'}</Button>
+          aria-label={open ? t('section.collapseNamed', { name: sectionName }) : t('section.expandNamed', { name: sectionName })}
+          onClick={() => setOpen((value) => !value)}>{open ? t('section.collapse') : t('section.expand')}</Button>
       ) : null}
     </Box>
     <Divider sx={{ my: 1 }} />

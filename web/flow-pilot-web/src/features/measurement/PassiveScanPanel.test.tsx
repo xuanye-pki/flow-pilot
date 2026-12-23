@@ -42,7 +42,7 @@ describe('PassiveScanPanel idempotency key stability', () => {
     expect(submitted[1].idempotencyKey).toBe(submitted[0].idempotencyKey);
 
     // 2. Changing sample parameters rotates to a fresh idempotencyKey.
-    await user.type(screen.getByLabelText(/样品名称/), 'Wine-A');
+    await user.type(screen.getByLabelText(/Sample name/), 'Wine-A');
     await user.click(submitButton);
     await waitFor(() => expect(submitted).toHaveLength(3));
     expect(submitted[2].idempotencyKey).not.toBe(submitted[1].idempotencyKey);
@@ -111,16 +111,16 @@ describe('PassiveScanPanel idempotency key stability', () => {
       </div>,
     );
 
-    expect(screen.getByLabelText(/起始波长/)).toBeDisabled();
+    expect(screen.getByLabelText(/Start wavelength/)).toBeDisabled();
     expect(screen.getByText(pendingPayload.idempotencyKey!)).toBeInTheDocument();
 
     await user.click(submitBtn);
     expect(onStartScan).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    await user.click(screen.getByRole('button', { name: 'Reconcile original request' }));
     expect(onReconcile).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole('button', { name: '按原幂等键重试原请求' }));
+    await user.click(screen.getByRole('button', { name: 'Retry with original key' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     // Once pendingUnknownScan clears (resolved), submitting identical parameters generates a fresh key.

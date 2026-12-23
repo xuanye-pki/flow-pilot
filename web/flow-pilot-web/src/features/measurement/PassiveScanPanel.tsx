@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import type {
   AcquisitionMethodCheckResult,
   AcquisitionRecord,
@@ -64,12 +65,6 @@ const SCAN_SPEED_OPTIONS = [
   { code: 8, label: '8 · 960 nm/min (Rapid)' },
 ] as const;
 
-function formatMeasurementMode(mode: string, unit: string): string {
-  if (mode === 'Absorbance') return `吸光度 (${unit || 'A'})`;
-  if (mode === 'PercentTransmittance') return `透射率 (${unit || '%T'})`;
-  return unit ? `${mode} (${unit})` : mode;
-}
-
 export function PassiveScanPanel({
   instrumentId,
   instrumentLabel,
@@ -101,7 +96,14 @@ export function PassiveScanPanel({
   onOpenMethodRevision,
   canStartInMethodMode = false,
 }: PassiveScanPanelProps) {
+  const { t } = useTranslation('measurement');
   const [startWavelength, setStartWavelength] = useState('600');
+
+  function formatMeasurementMode(mode: string, unit: string): string {
+    if (mode === 'Absorbance') return t('detail.modeAbsorbance', { unit: unit || 'A' });
+    if (mode === 'PercentTransmittance') return t('detail.modeTransmittance', { unit: unit || '%T' });
+    return unit ? `${mode} (${unit})` : mode;
+  }
   const [endWavelength, setEndWavelength] = useState('400');
   const [intervalNm, setIntervalNm] = useState('1');
   const [scanSpeedCode, setScanSpeedCode] = useState('7');
@@ -129,7 +131,7 @@ export function PassiveScanPanel({
 
     if (isMethodMode) {
       if (!selectedRevision || !canStartInMethodMode) {
-        setLocalError('请先选定并核对兼容的已发布方法修订，且确保仪器与门禁就绪。');
+        setLocalError(t('scan.methodNotReadyError'));
         return;
       }
 
@@ -174,17 +176,17 @@ export function PassiveScanPanel({
     const speedVal = Number(scanSpeedCode);
 
     if (!Number.isFinite(startVal) || !Number.isFinite(endVal) || !Number.isFinite(stepVal)) {
-      setLocalError('Wavelength parameters must be valid numbers.');
+      setLocalError(t('scan.invalidWavelengthError'));
       return;
     }
 
     if (stepVal <= 0) {
-      setLocalError('Step interval must be greater than 0 nm.');
+      setLocalError(t('scan.invalidStepError'));
       return;
     }
 
     if (startVal === endVal) {
-      setLocalError('Start and end wavelength must differ.');
+      setLocalError(t('scan.equalWavelengthError'));
       return;
     }
 
@@ -227,8 +229,8 @@ export function PassiveScanPanel({
   return (
     <section className="panel" aria-labelledby="passive-scan-heading">
       <div className="panel-header">
-        <h2 id="passive-scan-heading">扫描参数</h2>
-        <span className="panel-subtitle">{instrumentLabel ?? `Instrument: ${instrumentId}`}</span>
+        <h2 id="passive-scan-heading">{t('scan.heading')}</h2>
+        <span className="panel-subtitle">{instrumentLabel ?? t('scan.instrumentFallback', { id: instrumentId })}</span>
       </div>
 
       <form id={formId} className="scan-form" onSubmit={handleStart}>
@@ -239,7 +241,7 @@ export function PassiveScanPanel({
               fullWidth
               size="small"
               color="primary"
-              aria-label="参数来源"
+              aria-label={t('scan.parameterSourceAriaLabel')}
               value={parameterSource}
               onChange={(_, next: ScanParameterSource | null) => {
                 if (next && next !== parameterSource) {
@@ -249,15 +251,15 @@ export function PassiveScanPanel({
               }}
               disabled={locked}
             >
-              <ToggleButton value="manual">手动输入参数</ToggleButton>
-              <ToggleButton value="method">使用已发布方法</ToggleButton>
+              <ToggleButton value="manual">{t('scan.sourceManual')}</ToggleButton>
+              <ToggleButton value="method">{t('scan.sourceMethod')}</ToggleButton>
             </ToggleButtonGroup>
           )}
 
           {isMethodMode ? (
             <Stack spacing={1.25}>
               <TextField
-                label="已发布方法修订"
+                label={t('scan.revisionLabel')}
                 select
                 slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
                 value={selectedRevisionId}
@@ -269,16 +271,16 @@ export function PassiveScanPanel({
               >
                 <option value="">
                   {loadingMethodRevisions
-                    ? '正在加载已发布方法修订…'
+                    ? t('scan.loadingRevisions')
                     : methodRevisions.length === 0
-                      ? '暂无已发布方法修订'
-                      : '请选择已发布方法修订'}
+                      ? t('scan.noRevisions')
+                      : t('scan.selectRevisionPlaceholder')}
                 </option>
                 {selectedRevision &&
                   !methodRevisions.some((r) => r.revisionId === selectedRevision.revisionId) && (
                     <option value={selectedRevision.revisionId} disabled={selectedRevision.isArchived}>
                       {selectedRevision.methodCode} · {selectedRevision.methodName} · V{selectedRevision.revisionNumber}
-                      {selectedRevision.isArchived ? '（已归档，固定修订）' : '（已固定）'}
+                      {selectedRevision.isArchived ? t('scan.archivedPinnedSuffix') : t('scan.pinnedSuffix')}
                     </option>
                   )}
                 {methodRevisions.map((rev) => (
@@ -297,7 +299,7 @@ export function PassiveScanPanel({
                   disabled={locked || loadingMethodRevisions}
                   onClick={() => onRefreshMethodRevisions?.()}
                 >
-                  刷新修订
+                  {t('scan.refreshRevisions')}
                 </Button>
                 <Button
                   type="button"
@@ -311,7 +313,7 @@ export function PassiveScanPanel({
                     }
                   }}
                 >
-                  查看只读修订
+                  {t('scan.viewReadOnlyRevision')}
                 </Button>
               </Stack>
 
@@ -320,33 +322,33 @@ export function PassiveScanPanel({
                   severity="error"
                   action={
                     <Button color="inherit" size="small" onClick={() => onRefreshMethodRevisions?.()}>
-                      重试
+                      {t('scan.retry')}
                     </Button>
                   }
                 >
-                  读取已发布方法列表失败：{methodRevisionsError}
+                  {t('scan.loadRevisionsError', { error: methodRevisionsError })}
                 </Alert>
               )}
 
               {newerRevisionNumber !== null && selectedRevision && (
                 <Alert severity="info">
-                  该方法已发布更新版本 V{newerRevisionNumber}；当前仍固定使用已选的 V{selectedRevision.revisionNumber}。如需采用新版本，请在上方下拉框显式重新选择。
+                  {t('scan.newerRevisionNotice', { newer: newerRevisionNumber, current: selectedRevision.revisionNumber })}
                 </Alert>
               )}
 
               {targetInstrument && (
                 <Paper variant="outlined" className="subcard">
                   <Typography component="h3" variant="subtitle2" sx={{ mb: 1 }}>
-                    目标仪器核对
+                    {t('scan.targetInstrumentHeading')}
                   </Typography>
                   <dl className="kv-grid">
-                    <dt>仪器名称</dt>
-                    <dd>{targetInstrument.displayName ?? targetInstrument.instrumentId ?? '未选定'}</dd>
-                    <dt>仪器型号</dt>
-                    <dd>{targetInstrument.model ?? targetInstrument.protocolModel ?? '未登记'}</dd>
-                    <dt>序列号</dt>
-                    <dd className="mono-id">{targetInstrument.serialNumber ?? '未核验'}</dd>
-                    <dt>连接 / 状态</dt>
+                    <dt>{t('scan.instrumentName')}</dt>
+                    <dd>{targetInstrument.displayName ?? targetInstrument.instrumentId ?? t('scan.instrumentNotSelected')}</dd>
+                    <dt>{t('scan.instrumentModel')}</dt>
+                    <dd>{targetInstrument.model ?? targetInstrument.protocolModel ?? t('scan.instrumentUnregistered')}</dd>
+                    <dt>{t('scan.serialNumber')}</dt>
+                    <dd className="mono-id">{targetInstrument.serialNumber ?? t('detail.unverified')}</dd>
+                    <dt>{t('scan.linkState')}</dt>
                     <dd>
                       {targetInstrument.instrumentLinkState} · {targetInstrument.instrumentState}
                     </dd>
@@ -358,60 +360,60 @@ export function PassiveScanPanel({
                 <Paper variant="outlined" className="subcard">
                   <Stack direction="row" spacing={0.75} useFlexGap sx={{ mb: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Typography component="h3" variant="subtitle2" sx={{ mr: 'auto' }}>
-                      固定修订参数
+                      {t('scan.pinnedParamsHeading')}
                     </Typography>
                     <Chip size="small" label={displayedRevision.methodCode} />
                     <Chip size="small" color="primary" variant="outlined" label={`V${displayedRevision.revisionNumber}`} />
-                    <Chip size="small" variant="outlined" label={`${displayedRevision.expectedPointCount} 点`} />
+                    <Chip size="small" variant="outlined" label={t('scan.pointCount', { count: displayedRevision.expectedPointCount })} />
                   </Stack>
                   <dl className="kv-grid">
-                    <dt>起始波长</dt>
+                    <dt>{t('scan.startWavelength')}</dt>
                     <dd className="mono-id">{displayedParams.startWavelengthNm} nm</dd>
-                    <dt>结束波长</dt>
+                    <dt>{t('scan.endWavelength')}</dt>
                     <dd className="mono-id">{displayedParams.endWavelengthNm} nm</dd>
-                    <dt>采点间隔</dt>
+                    <dt>{t('scan.interval')}</dt>
                     <dd className="mono-id">{displayedParams.intervalNm} nm</dd>
-                    <dt>扫描速度</dt>
+                    <dt>{t('scan.scanSpeed')}</dt>
                     <dd className="mono-id">
                       {displayedParams.scanSpeedCode} · {displayedRevision.scanSpeedNmPerMin} nm/min
                     </dd>
-                    <dt>测量模式</dt>
+                    <dt>{t('scan.measurementMode')}</dt>
                     <dd>{formatMeasurementMode(displayedParams.measurementMode, displayedRevision.resultUnit)}</dd>
-                    <dt>狭缝带宽</dt>
+                    <dt>{t('scan.slitBandwidth')}</dt>
                     <dd className="mono-id">{displayedParams.slitBandwidthNm} nm</dd>
-                    <dt>UV 灯（氘灯）</dt>
-                    <dd>{displayedParams.uvLampEnabled ? '启用' : '关闭'}</dd>
-                    <dt>可见光灯（钨灯）</dt>
-                    <dd>{displayedParams.visibleLampEnabled ? '启用' : '关闭'}</dd>
-                    <dt>灯切换波长</dt>
+                    <dt>{t('scan.uvLamp')}</dt>
+                    <dd>{displayedParams.uvLampEnabled ? t('detail.lampOn') : t('detail.lampOff')}</dd>
+                    <dt>{t('scan.visibleLamp')}</dt>
+                    <dd>{displayedParams.visibleLampEnabled ? t('detail.lampOn') : t('detail.lampOff')}</dd>
+                    <dt>{t('scan.lampSwitch')}</dt>
                     <dd className={displayedEffectiveSwitch !== null ? 'mono-id' : undefined}>
-                      {displayedEffectiveSwitch !== null ? `${displayedEffectiveSwitch} nm` : '单灯模式下当前不生效'}
+                      {displayedEffectiveSwitch !== null ? `${displayedEffectiveSwitch} nm` : t('detail.singleLampInactive')}
                     </dd>
                   </dl>
                 </Paper>
               ) : (
                 <Box sx={{ p: 1.25, border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}>
                   <Typography variant="body2" color="text.secondary">
-                    请选择一个已发布的方法修订，以核对目标仪器、固定版本和全部 9 项扫描/光学配置。
+                    {t('scan.selectRevisionHint')}
                   </Typography>
                 </Box>
               )}
 
               {checkingMethod && (
                 <Typography variant="body2" color="text.secondary" role="status">
-                  正在向 Server 核对修订兼容性与仪器就绪状态…
+                  {t('scan.checkingMethod')}
                 </Typography>
               )}
 
               {methodCheckError && (
                 <Alert severity="error">
-                  修订核对未通过：{methodCheckError}
+                  {t('scan.methodCheckError', { error: methodCheckError })}
                 </Alert>
               )}
 
               {methodCheckResult && !methodCheckResult.isCompatible && methodCheckResult.compatibilityIssues.length > 0 && (
                 <Alert severity="error">
-                  <strong>设备或配置不兼容：</strong>
+                  <strong>{t('scan.incompatibleTitle')}</strong>
                   <ul className="pending-ops-list">
                     {methodCheckResult.compatibilityIssues.map((issue, index) => (
                       <li key={`${issue.code}-${index}`}>{issue.message}</li>
@@ -422,7 +424,7 @@ export function PassiveScanPanel({
 
               {methodCheckResult && methodCheckResult.isCompatible && !methodCheckResult.canStartAcquisition && methodCheckResult.readinessBlockingReasons.length > 0 && (
                 <Alert severity="warning">
-                  <strong>开始条件未就绪：</strong>
+                  <strong>{t('scan.notReadyTitle')}</strong>
                   <ul className="pending-ops-list">
                     {methodCheckResult.readinessBlockingReasons.map((reason, index) => (
                       <li key={`${reason.code}-${index}`}>{reason.message}</li>
@@ -433,29 +435,29 @@ export function PassiveScanPanel({
 
               {methodCheckResult && methodCheckResult.isCompatible && methodCheckResult.canStartAcquisition && !checkingMethod && !methodCheckError && (
                 <Alert severity="success" role="status">
-                  已核对固定修订 V{displayedRevision?.revisionNumber}，当前仪器兼容且采集门禁就绪。
+                  {t('scan.methodCheckReady', { revision: displayedRevision?.revisionNumber })}
                 </Alert>
               )}
             </Stack>
           ) : (
             <>
               <TextField
-                label="起始波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
+                label={t('scan.startWavelengthInput')} type="number" slotProps={{ htmlInput: { step: 0.1 } }}
                 value={startWavelength} onChange={(e) => setStartWavelength(e.target.value)}
                 disabled={locked} required
               />
               <TextField
-                label="结束波长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1 } }}
+                label={t('scan.endWavelengthInput')} type="number" slotProps={{ htmlInput: { step: 0.1 } }}
                 value={endWavelength} onChange={(e) => setEndWavelength(e.target.value)}
                 disabled={locked} required
               />
               <TextField
-                label="步长 (nm)" type="number" slotProps={{ htmlInput: { step: 0.1, min: 0.1 } }}
+                label={t('scan.stepInput')} type="number" slotProps={{ htmlInput: { step: 0.1, min: 0.1 } }}
                 value={intervalNm} onChange={(e) => setIntervalNm(e.target.value)}
                 disabled={locked} required
               />
               <TextField
-                label="扫描速度" select slotProps={{ select: { native: true } }}
+                label={t('scan.scanSpeedInput')} select slotProps={{ select: { native: true } }}
                 value={scanSpeedCode}
                 onChange={(e) => setScanSpeedCode(e.target.value)}
                 disabled={locked}
@@ -470,8 +472,8 @@ export function PassiveScanPanel({
           )}
 
           <TextField
-            label="样品名称（可选）" value={sampleLabel} onChange={(e) => setSampleLabel(e.target.value)}
-            placeholder="例如：参考样-01" disabled={locked}
+            label={t('scan.sampleLabel')} value={sampleLabel} onChange={(e) => setSampleLabel(e.target.value)}
+            placeholder={t('scan.samplePlaceholder')} disabled={locked}
           />
           {pendingUnknownScan && (
             <Alert
@@ -486,7 +488,7 @@ export function PassiveScanPanel({
                         disabled={reconcilingPendingScan || starting}
                         onClick={() => void onReconcilePendingScan()}
                       >
-                        {reconcilingPendingScan ? '核对中…' : '核对原请求结果'}
+                        {reconcilingPendingScan ? t('scan.reconciling') : t('scan.reconcileAction')}
                       </Button>
                     )}
                     {pendingUnknownScan.lastLookupStatus === 'not-found' && onRetryPendingScan && (
@@ -496,14 +498,14 @@ export function PassiveScanPanel({
                         disabled={reconcilingPendingScan || starting}
                         onClick={() => void onRetryPendingScan()}
                       >
-                        按原幂等键重试原请求
+                        {t('scan.retryAction')}
                       </Button>
                     )}
                   </Stack>
                 ) : undefined
               }
             >
-              原扫描请求（<code>{pendingUnknownScan.idempotencyKey}</code>）结果待核对，已锁定新扫描提交。
+              {t('scan.pendingUnknownBodyBefore')}<code>{pendingUnknownScan.idempotencyKey}</code>{t('scan.pendingUnknownBodyAfter')}
             </Alert>
           )}
           {(localError ?? actionError) && <Alert severity="error">{localError ?? actionError}</Alert>}

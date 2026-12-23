@@ -11,6 +11,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useStore } from 'zustand';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { colors, spacing, typography } from '../../../shared/tokens/designTokens';
 import { numberIssueText, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import type { MethodRevisionSummary, PublishedProcessingConfigSummary, WorkflowIssue, WorkflowRevision, WorkflowRevisionSummary } from './workflowClient';
@@ -49,6 +51,7 @@ function draftSpectrum(definition: WorkflowDefinition, methods: MethodRevisionSu
 }
 
 function PublishedFormulas({ document, onClose }: { document: WorkflowDocument; onClose: () => void }) {
+  const { t } = useTranslation('workflows');
   const [revisions, setRevisions] = useState<WorkflowRevisionSummary[]>();
   const [revisionId, setRevisionId] = useState('');
   const [revision, setRevision] = useState<WorkflowRevision>();
@@ -61,30 +64,30 @@ function PublishedFormulas({ document, onClose }: { document: WorkflowDocument; 
       if (!active) return;
       setRevisions(list);
       setRevisionId(list[0]?.revisionId ?? '');
-    }, () => { if (active) setError('无法读取已发布修订。'); });
+    }, () => { if (active) setError(t('designer.published.loadListError')); });
     return () => { active = false; };
-  }, [document]);
+  }, [document, t]);
 
   useEffect(() => {
     if (!revisionId) return;
     let active = true;
     void document.getRevision?.(revisionId).then(value => {
       if (active) setRevision(value);
-    }, () => { if (active) setError('无法读取所选修订。'); });
+    }, () => { if (active) setError(t('designer.published.loadRevisionError')); });
     return () => { active = false; };
-  }, [document, revisionId]);
+  }, [document, revisionId, t]);
 
   return inspection ? <FormulaEditor {...inspection} initial={inspection.formula} readOnly onClose={() => setInspection(undefined)} />
     : <Dialog open fullWidth maxWidth="md" aria-labelledby="published-formulas-title" onClose={onClose}>
-        <DialogTitle id="published-formulas-title">已发布修订</DialogTitle>
+        <DialogTitle id="published-formulas-title">{t('designer.published.title')}</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2}>
             {error && <Alert severity="error">{error}</Alert>}
-            {revisions?.length ? <TextField select size="small" label="已发布修订" value={revisionId}
+            {revisions?.length ? <TextField select size="small" label={t('designer.published.selectLabel')} value={revisionId}
               onChange={event => { setError(''); setRevisionId(event.target.value); }}>
               {revisions.map(item => <MenuItem key={item.revisionId} value={item.revisionId}>V{item.revisionNumber}</MenuItem>)}
-            </TextField> : revisions && <Typography>无已发布修订</Typography>}
-            {!error && (!revisions || (revisionId && revisionId !== revision?.revisionId)) && <Typography role="status">正在读取修订…</Typography>}
+            </TextField> : revisions && <Typography>{t('designer.published.empty')}</Typography>}
+            {!error && (!revisions || (revisionId && revisionId !== revision?.revisionId)) && <Typography role="status">{t('designer.published.loading')}</Typography>}
             {revision?.revisionId === revisionId && revision.plan.steps.flatMap(step => {
               const snapshot = step.processing?.processingConfigSnapshot;
               if (!snapshot) return [];
@@ -98,12 +101,12 @@ function PublishedFormulas({ document, onClose }: { document: WorkflowDocument; 
               return <Stack key={step.id} spacing={1}>
                 <Typography component="h3" variant="subtitle2">{step.title}</Typography>
                 <FormulaSummary formula={formula} spectrum={spectrum} revision={snapshot.formulaRevision} diagnosticCount={0} />
-                <Button sx={{ alignSelf: 'start' }} onClick={() => setInspection({ title: step.title, formula, spectrum })}>查看处理步骤…</Button>
+                <Button sx={{ alignSelf: 'start' }} onClick={() => setInspection({ title: step.title, formula, spectrum })}>{t('designer.published.viewSteps')}</Button>
               </Stack>;
             })}
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={onClose}>关闭</Button></DialogActions>
+        <DialogActions><Button onClick={onClose}>{t('designer.published.close')}</Button></DialogActions>
       </Dialog>;
 }
 
@@ -112,10 +115,13 @@ function stepSummary(
   methodRevisions: MethodRevisionSummary[],
   processingConfigs: PublishedProcessingConfigSummary[],
   bindings: WorkflowBinding[],
+  t: TFunction<'workflows'>,
 ) {
   switch (step.typeId) {
     case 'manual.confirm':
-      return `${step.config.role === 'review' ? '结果复核' : '制样确认'} · 等待操作员确认`;
+      return t('designer.summary.manualPending', {
+        role: step.config.role === 'review' ? t('designer.summary.manualReview') : t('designer.summary.manualPreparation'),
+      });
     case 'measurement.scan': {
       const rev = step.config.methodRevisionId
         ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
@@ -123,28 +129,34 @@ function stepSummary(
       if (rev) {
         return `${rev.methodName} V${rev.revisionNumber} · ${rev.parameters.startWavelengthNm}→${rev.parameters.endWavelengthNm} nm`;
       }
-      return step.config.methodRevisionId ? `方法修订 ${step.config.methodRevisionId.slice(0, 8)}…` : '未选择采集方法修订';
+      return step.config.methodRevisionId
+        ? t('designer.summary.methodRevision', { id: step.config.methodRevisionId.slice(0, 8) })
+        : t('designer.summary.methodUnselected');
     }
     case 'processing.scientific': {
       if ('steps' in step.config) {
         const { steps } = step.config;
-        return `${steps.length} 个步骤 · ${steps.filter(s => s.registerResult).length} 项登记结果`;
+        return t('designer.summary.formulaSteps', {
+          steps: steps.length,
+          registered: steps.filter(s => s.registerResult).length,
+        });
       }
       const { configId } = step.config;
       const cfg = configId
         ? processingConfigs.find((item) => item.configId === configId)
         : undefined;
-      const label = cfg?.displayName ?? step.config.configId ?? '未选择处理配置';
-      return `${label} · 光程 ${step.config.pathlengthMm} mm`;
+      const label = cfg?.displayName ?? step.config.configId ?? t('designer.summary.configUnselected');
+      return t('designer.summary.legacyConfig', { label, pathlength: step.config.pathlengthMm });
     }
     case 'result.register': {
       const count = bindings.filter((binding) => binding.to.nodeId === step.id).length;
-      return count > 0 ? `登记 ${count} 项正式计算结果` : '未绑定计算结果';
+      return count > 0 ? t('designer.summary.registerCount', { count }) : t('designer.summary.registerEmpty');
     }
   }
 }
 
 function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
+  const { t } = useTranslation('workflows');
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const Icon = icons[step.typeId];
@@ -152,8 +164,8 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
   return (
     <Box sx={{ width: nodeCardWidth, bgcolor: 'background.paper', border: 1, borderRadius: '2px',
       borderColor: selected ? 'primary.main' : 'divider', outline: selected ? `1px solid ${palette.accent}` : undefined }}>
-      <Handle id="control-in" type="target" position={input?.type === 'spectrum' ? Position.Top : Position.Left} aria-label="控制输入" />
-      <Handle id="control-out" type="source" position={output?.type === 'spectrum' ? Position.Bottom : Position.Right} aria-label="控制输出" />
+      <Handle id="control-in" type="target" position={input?.type === 'spectrum' ? Position.Top : Position.Left} aria-label={t('designer.stepCard.controlInAria')} />
+      <Handle id="control-out" type="source" position={output?.type === 'spectrum' ? Position.Bottom : Position.Right} aria-label={t('designer.stepCard.controlOutAria')} />
       {input && <Handle id="binding-in" type="target" position={input.type === 'spectrum' ? Position.Top : Position.Left}
         className="binding-handle" isConnectable={false} aria-hidden="true" />}
       {output && <Handle id="binding-out" type="source" position={output.type === 'spectrum' ? Position.Bottom : Position.Right}
@@ -163,7 +175,7 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
         <Box component="span" sx={{ display: 'flex', color: selected ? 'primary.main' : 'text.secondary' }}>
           <Icon size={14} aria-hidden="true" />
         </Box>
-        <Typography variant="h3" noWrap>{step.title || '未命名节点'}</Typography>
+        <Typography variant="h3" noWrap>{step.title || t('designer.stepCard.unnamed')}</Typography>
       </Stack>
       <Box sx={{ px: 1, py: 0.75 }}>
         <Typography component="div" sx={{ ...typography.code, color: 'text.secondary', overflowWrap: 'anywhere' }}>
@@ -171,7 +183,7 @@ function StepCard({ data: { step }, selected }: NodeProps<CanvasNode>) {
         </Typography>
         {step.typeId === 'manual.confirm' && (
           <Typography component="div" variant="caption" color="text.secondary">
-            {step.config.role === 'review' ? '结果复核' : '制样确认'}
+            {step.config.role === 'review' ? t('designer.summary.manualReview') : t('designer.summary.manualPreparation')}
           </Typography>
         )}
       </Box>
@@ -220,6 +232,7 @@ function NodeInspector({
   onReorder: (delta: -1 | 1) => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation('workflows');
   const { input: inputPort, output: outputPort } = portSpecs[step.typeId];
   const boundSourceIds = definition.bindings
     .filter((binding) => binding.to.nodeId === step.id && (!inputPort || binding.to.portId === inputPort.id))
@@ -282,35 +295,35 @@ function NodeInspector({
     : pathlengthCheck?.status === 'invalid'
       ? numberIssueText(pathlengthCheck.issue, pathlengthRules)
       : legacy.pathlengthMm <= 0
-        ? '光程须大于 0。'
+        ? t('designer.inspector.pathlengthPositive')
         : undefined;
 
   return (
     <Stack spacing={1.5}>
       {step.typeId === 'processing.scientific' && 'steps' in step.config && (
         <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 0.5, justifyContent: 'space-between' }}>
-          <Typography variant="body2">{stepSummary(step, methodRevisions, processingConfigs, definition.bindings)}</Typography>
-          <Button variant="contained" onClick={onEditFormula}>编辑处理步骤…</Button>
+          <Typography variant="body2">{stepSummary(step, methodRevisions, processingConfigs, definition.bindings, t)}</Typography>
+          <Button variant="contained" onClick={onEditFormula}>{t('designer.inspector.editSteps')}</Button>
         </Stack>
       )}
-      <TextField data-field="title" label="节点名称" value={step.title} onChange={(event) => onUpdate({ ...step, title: event.target.value })} />
+      <TextField data-field="title" label={t('designer.inspector.nodeTitle')} value={step.title} onChange={(event) => onUpdate({ ...step, title: event.target.value })} />
 
       {step.typeId === 'manual.confirm' && (
         <>
           <TextField
             select
-            data-field="role" label="确认阶段"
+            data-field="role" label={t('designer.inspector.confirmationRole')}
             value={step.config.role ?? 'preparation'}
             onChange={(event) => onUpdate({
               ...step,
               config: { ...step.config, role: event.target.value as 'preparation' | 'review' },
             })}
           >
-            <MenuItem value="preparation">制样确认 (preparation)</MenuItem>
-            <MenuItem value="review">结果复核 (review)</MenuItem>
+            <MenuItem value="preparation">{t('designer.inspector.rolePreparation')}</MenuItem>
+            <MenuItem value="review">{t('designer.inspector.roleReview')}</MenuItem>
           </TextField>
           <TextField
-            data-field="instruction" label="确认说明"
+            data-field="instruction" label={t('designer.inspector.instruction')}
             multiline
             minRows={2}
             value={step.config.instruction}
@@ -323,7 +336,7 @@ function NodeInspector({
         <>
           <TextField
             select
-            data-field="methodRevisionId" label="已发布采集方法"
+            data-field="methodRevisionId" label={t('designer.inspector.methodLabel')}
             value={step.config.methodRevisionId ?? ''}
             slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, title: selectedMethod?.methodName } }}
             onChange={(event) => onUpdate({
@@ -331,15 +344,15 @@ function NodeInspector({
               config: { methodRevisionId: event.target.value || null },
             })}
           >
-            <MenuItem value="">请选择已发布方法修订</MenuItem>
+            <MenuItem value="">{t('designer.inspector.methodPlaceholder')}</MenuItem>
             {step.config.methodRevisionId && !selectedMethod && (
               <MenuItem value={step.config.methodRevisionId}>
-                已引用修订 ({step.config.methodRevisionId})
+                {t('designer.inspector.referencedRevision', { id: step.config.methodRevisionId })}
               </MenuItem>
             )}
             {selectedMethod?.isArchived && (
               <MenuItem value={selectedMethod.revisionId} disabled>
-                {selectedMethod.methodName} · V{selectedMethod.revisionNumber}（已归档，固定修订）
+                {t('designer.inspector.archivedPin', { name: selectedMethod.methodName, version: selectedMethod.revisionNumber })}
               </MenuItem>
             )}
             {methodRevisions.filter(rev => !rev.isArchived).map((rev) => (
@@ -354,7 +367,12 @@ function NodeInspector({
                 {selectedMethod.methodCode} · V{selectedMethod.revisionNumber} · {selectedMethod.parameters.measurementMode} ({selectedMethod.resultUnit})
               </Typography>
               <Typography variant="caption" component="div" sx={typography.code}>
-                {selectedMethod.parameters.startWavelengthNm} → {selectedMethod.parameters.endWavelengthNm} nm · 间隔 {selectedMethod.parameters.intervalNm} nm · {selectedMethod.expectedPointCount} 点
+                {t('designer.inspector.methodDetails', {
+                  start: selectedMethod.parameters.startWavelengthNm,
+                  end: selectedMethod.parameters.endWavelengthNm,
+                  interval: selectedMethod.parameters.intervalNm,
+                  points: selectedMethod.expectedPointCount,
+                })}
               </Typography>
             </Box>
           )}
@@ -365,7 +383,7 @@ function NodeInspector({
         <>
           <TextField
             select
-            data-field="configId" label="处理配置"
+            data-field="configId" label={t('designer.inspector.configLabel')}
             value={legacy.configId ?? ''}
             slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
             onChange={(event) => onUpdate({
@@ -373,7 +391,7 @@ function NodeInspector({
               config: { ...legacy, configId: event.target.value || null },
             })}
           >
-            <MenuItem value="">请选择处理配置</MenuItem>
+            <MenuItem value="">{t('designer.inspector.configPlaceholder')}</MenuItem>
             {legacy.configId && !processingConfigs.some((c) => c.configId === legacy.configId) && (
               <MenuItem value={legacy.configId}>{legacy.configId}</MenuItem>
             )}
@@ -385,7 +403,7 @@ function NodeInspector({
           </TextField>
           <TextField
             type="text"
-            data-field="pathlengthMm" label="光程 (mm)"
+            data-field="pathlengthMm" label={t('designer.inspector.pathlengthLabel')}
             value={pathlengthDraft}
             error={Boolean(pathlengthError)}
             helperText={pathlengthError}
@@ -411,17 +429,17 @@ function NodeInspector({
                 {sourceName(boundSource)} → {inputPort.label}
               </Typography>
               <Stack direction="row" sx={{ ml: 'auto', '& button': { px: 0.5, minWidth: 0 } }} spacing={0.5}>
-                <Button onClick={() => onLocateSource(boundSource.id)}>定位上游</Button>
-                <Button data-binding-edit="" autoFocus={changingSource === false} onClick={() => setChangingSource(true)}>更换绑定</Button>
+                <Button onClick={() => onLocateSource(boundSource.id)}>{t('designer.inspector.locateUpstream')}</Button>
+                <Button data-binding-edit="" autoFocus={changingSource === false} onClick={() => setChangingSource(true)}>{t('designer.inspector.changeBinding')}</Button>
               </Stack>
             </Stack>
           ) : (
-            <TextField fullWidth select label={`输入 · ${inputPort.label}`} value={boundSourceIds[0] ?? ''}
+            <TextField fullWidth select label={t('designer.inspector.inputLabel', { label: inputPort.label })} value={boundSourceIds[0] ?? ''}
               slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, open: !!changingSource,
                 onOpen: () => setChangingSource(true), onClose: () => setChangingSource(false) } }}
               onChange={(event) => onBindSingle(event.target.value)}>
-              <MenuItem value="">未绑定</MenuItem>
-              {boundSourceIds[0] && !boundSource && <MenuItem disabled value={boundSourceIds[0]}>来源不可用 · {boundSourceIds[0]}</MenuItem>}
+              <MenuItem value="">{t('designer.inspector.unbound')}</MenuItem>
+              {boundSourceIds[0] && !boundSource && <MenuItem disabled value={boundSourceIds[0]}>{t('designer.inspector.sourceUnavailable', { id: boundSourceIds[0] })}</MenuItem>}
               {sources.map(node => <MenuItem key={node.id} value={node.id}>{sourceName(node)}</MenuItem>)}
             </TextField>
           )}
@@ -431,11 +449,11 @@ function NodeInspector({
       {inputPort?.multiple && (
         <Box component="fieldset" data-field="binding" sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
           <FormLabel component="legend" sx={{ ...typography.labelSm, mb: 0.5 }}>
-            输入 · {inputPort.label} ({boundSourceIds.length} 项已绑定)
+            {t('designer.inspector.inputMultiLabel', { label: inputPort.label, count: boundSourceIds.length })}
           </FormLabel>
           <FormGroup>
             {sources.length === 0 && (
-              <Typography variant="caption" color="text.secondary">暂无可绑定的计算节点</Typography>
+              <Typography variant="caption" color="text.secondary">{t('designer.inspector.noCalculators')}</Typography>
             )}
             {sources.map(node => {
               const bound = boundSourceIds.includes(node.id);
@@ -445,8 +463,8 @@ function NodeInspector({
                   <FormControlLabel sx={{ minWidth: 0 }} disableTypography
                     control={<Checkbox size="small" checked={bound} onChange={(event) => onToggleMultiBind(node.id, event.target.checked)} />}
                     label={<Typography variant="body2" noWrap title={label}>{label}</Typography>} />
-                  {bound && <Button sx={{ flexShrink: 0 }} aria-label={`定位上游 · ${label}`}
-                    onClick={() => onLocateSource(node.id)}>定位上游</Button>}
+                  {bound && <Button sx={{ flexShrink: 0 }} aria-label={t('designer.inspector.locateUpstreamAria', { label })}
+                    onClick={() => onLocateSource(node.id)}>{t('designer.inspector.locateUpstream')}</Button>}
                 </Stack>
               );
             })}
@@ -457,19 +475,19 @@ function NodeInspector({
       {step.typeId === 'processing.scientific' && 'steps' in step.config
         ? <FormulaSummary compact formula={step.config} spectrum={draftSpectrum(definition, methodRevisions, step.id)}
             revision={formulaRevision} onLocateRegistration={onLocateRegistration} />
-        : outputPort && <Typography variant="body2" color="text.secondary">输出 · {outputPort.label}</Typography>}
+        : outputPort && <Typography variant="body2" color="text.secondary">{t('designer.inspector.outputLabel', { label: outputPort.label })}</Typography>}
 
-      <Typography variant="h3" sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>控制流</Typography>
+      <Typography variant="h3" sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>{t('designer.inspector.controlFlow')}</Typography>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <TextField
           fullWidth
-          label="控制前驱节点"
-          value={incomingSource ? (incomingSource.title || incomingSource.id) : '无（起点或未连接）'}
+          label={t('designer.inspector.predecessor')}
+          value={incomingSource ? (incomingSource.title || incomingSource.id) : t('designer.inspector.noPredecessor')}
           slotProps={{ input: { readOnly: true } }}
         />
         {incomingEdge && (
           <Button size="small" variant="outlined" onClick={onDisconnectIncoming} sx={{ flexShrink: 0 }}>
-            断开前驱
+            {t('designer.inspector.disconnectPredecessor')}
           </Button>
         )}
       </Stack>
@@ -478,18 +496,18 @@ function NodeInspector({
         <TextField
           select
           fullWidth
-          data-field="control" label="控制后继节点"
+          data-field="control" label={t('designer.inspector.successor')}
           value={currentNextId}
           onChange={(event) => onSetControlNext(event.target.value)}
         >
-          <MenuItem value="">无（终点或未连接）</MenuItem>
+          <MenuItem value="">{t('designer.inspector.noSuccessor')}</MenuItem>
           {connectableTargets.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
         </TextField>
         {currentNextId && (
           <Button size="small" variant="outlined" onClick={() => onSetControlNext('')} sx={{ flexShrink: 0 }}>
-            断开后继
+            {t('designer.inspector.disconnectSuccessor')}
           </Button>
         )}
       </Stack>
@@ -497,14 +515,14 @@ function NodeInspector({
       {insertableAfterNodes.length > 0 && (
         <TextField
           select
-          label="插入到节点之后"
+          label={t('designer.inspector.insertAfter')}
           value=""
           slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
           onChange={(event) => {
             if (event.target.value) onInsertAfter(event.target.value);
           }}
         >
-          <MenuItem value="">选择前驱以插入线性路径…</MenuItem>
+          <MenuItem value="">{t('designer.inspector.insertAfterPlaceholder')}</MenuItem>
           {insertableAfterNodes.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
@@ -520,7 +538,7 @@ function NodeInspector({
             disabled={linearPosition === 0}
             onClick={() => onReorder(-1)}
           >
-            前移
+            {t('designer.inspector.moveEarlier')}
           </Button>
           <Button
             size="small"
@@ -529,12 +547,12 @@ function NodeInspector({
             disabled={linearPosition >= linearLength - 1}
             onClick={() => onReorder(1)}
           >
-            后移
+            {t('designer.inspector.moveLater')}
           </Button>
         </Stack>
       )}
 
-      <Button color="error" sx={{ alignSelf: 'start' }} onClick={onRemove}>移除节点</Button>
+      <Button color="error" sx={{ alignSelf: 'start' }} onClick={onRemove}>{t('designer.inspector.removeNode')}</Button>
     </Stack>
   );
 }
@@ -550,6 +568,7 @@ function EdgeInspector({
   onInsertBetween: (nodeId: string) => void;
   onRemoveEdge: () => void;
 }) {
+  const { t } = useTranslation('workflows');
   const sourceTitle = definition.nodes.find((node) => node.id === edge.source)?.title || edge.source;
   const targetTitle = definition.nodes.find((node) => node.id === edge.target)?.title || edge.target;
   const unattachedNodes = definition.nodes.filter((node) =>
@@ -558,35 +577,36 @@ function EdgeInspector({
   return (
     <Stack spacing={1.5}>
       <Box>
-        <Typography variant="h3">控制边属性</Typography>
+        <Typography variant="h3">{t('designer.edgeInspector.title')}</Typography>
         <Typography variant="caption" color="text.secondary">{sourceTitle} → {targetTitle}</Typography>
       </Box>
-      <TextField label="源节点" value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
-      <TextField label="目标节点" value={targetTitle} slotProps={{ input: { readOnly: true } }} />
+      <TextField label={t('designer.edgeInspector.sourceNode')} value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
+      <TextField label={t('designer.edgeInspector.targetNode')} value={targetTitle} slotProps={{ input: { readOnly: true } }} />
       {unattachedNodes.length > 0 && (
         <TextField
           select
-          label="在边中间插入节点"
+          label={t('designer.edgeInspector.insertBetween')}
           value=""
           slotProps={{ select: { displayEmpty: true } }}
           onChange={(event) => {
             if (event.target.value) onInsertBetween(event.target.value);
           }}
         >
-          <MenuItem value="">选择未连接节点…</MenuItem>
+          <MenuItem value="">{t('designer.edgeInspector.insertPlaceholder')}</MenuItem>
           {unattachedNodes.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
         </TextField>
       )}
       <Button color="error" variant="outlined" sx={{ alignSelf: 'start' }} onClick={onRemoveEdge}>
-        删除控制边
+        {t('designer.edgeInspector.deleteEdge')}
       </Button>
     </Stack>
   );
 }
 
 export function WorkflowDesigner({ document, visible = true }: { document: WorkflowDocument; visible?: boolean }) {
+  const { t } = useTranslation('workflows');
   const canvas = useRef<HTMLDivElement>(null);
   const flowRef = useRef<ReactFlowInstance<CanvasNode> | null>(null);
   const inspector = useRef<HTMLDivElement>(null);
@@ -675,9 +695,9 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
         {loadState === 'error' ? (
           <>
             <Alert severity="error">{error}</Alert>
-            <Button variant="outlined" onClick={() => void document.load()}>重新读取草稿</Button>
+            <Button variant="outlined" onClick={() => void document.load()}>{t('designer.load.retry')}</Button>
           </>
-        ) : <Typography role="status">正在读取 Chianti 草稿…</Typography>}
+        ) : <Typography role="status">{t('designer.load.loading')}</Typography>}
       </Stack>
     );
   }
@@ -697,8 +717,11 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
   const issueCount = selectedIssues.length;
   const registrationIssue = selectedIssues.find(issue => issue.code === 'ResultRequired');
   const firstIssue = registrationIssue ?? selectedIssues[0];
-  const validationLabel = busy === 'validate' ? '校验中' : !issues ? validation ? '需重新校验' : '未校验'
-    : issueCount ? `${issueCount} 项问题` : issues.length ? '流程有问题' : serverBacked ? '校验通过' : '拓扑通过';
+  const validationLabel = busy === 'validate' ? t('designer.panel.statusValidating')
+    : !issues ? validation ? t('designer.panel.statusRevalidate') : t('designer.panel.statusUnvalidated')
+    : issueCount ? t('designer.panel.statusIssueCount', { count: issueCount })
+    : issues.length ? t('designer.panel.statusFlowIssues')
+    : serverBacked ? t('designer.panel.statusValid') : t('designer.panel.statusTopologyValid');
   const StatusIcon = busy === 'validate' || !issues ? CircleDashed : issues.length ? CircleAlert : CheckCircle2;
   const statusColor = busy === 'validate' || !issues ? 'text.secondary' : issues.length ? 'error.main' : 'success.main';
   const definitionJson = JSON.stringify(definition, null, 2);
@@ -732,12 +755,22 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
 
   function issueLocation(issue: WorkflowIssue) {
     if (issue.binding?.from && issue.binding.to) {
-      return `${nodeLabel(issue.binding.from.nodeId)} → ${nodeLabel(issue.binding.to.nodeId)} · 数据绑定`;
+      return t('designer.panel.locationBinding', {
+        from: nodeLabel(issue.binding.from.nodeId),
+        to: nodeLabel(issue.binding.to.nodeId),
+      });
     }
     const edge = edges.find(({ id }) => id === issue.edgeId);
-    if (edge) return `${nodeLabel(edge.source)} → ${nodeLabel(edge.target)} · 控制边`;
-    if (!issue.nodeId) return issue.code === 'WorkflowTitleRequired' ? '工作流名称' : issue.edgeId;
-    const row = issue.stepNumber ? `第 ${issue.stepNumber} 步` : issue.variableRow ? `变量 ${issue.variableRow}` : null;
+    if (edge) {
+      return t('designer.panel.locationEdge', {
+        from: nodeLabel(edge.source),
+        to: nodeLabel(edge.target),
+      });
+    }
+    if (!issue.nodeId) return issue.code === 'WorkflowTitleRequired' ? t('designer.panel.locationTitle') : issue.edgeId;
+    const row = issue.stepNumber
+      ? t('designer.panel.locationStep', { number: issue.stepNumber })
+      : issue.variableRow ? t('designer.panel.locationVariable', { row: issue.variableRow }) : null;
     return [nodeLabel(issue.nodeId), row, issue.field].filter(Boolean).join(' · ');
   }
 
@@ -796,50 +829,50 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100%', height: { md: '100%' } }}>
-      <Box role="toolbar" aria-label="工作流命令" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+      <Box role="toolbar" aria-label={t('designer.toolbar.ariaLabel')} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         minHeight: 'var(--wb-toolbar)', gap: 0.5, flexWrap: 'wrap', px: 1.5, py: 0.5, bgcolor: 'background.paper',
         borderBottom: 1, borderColor: 'divider' }}>
         <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
           {serverBacked && (
             <Button variant="contained" disabled={closeState !== 'clean' || published || !!issues?.length}
-              onClick={() => void document.publish()}>发布修订</Button>
+              onClick={() => void document.publish()}>{t('designer.toolbar.publish')}</Button>
           )}
-          {document.listRevisions && document.getRevision && <Button onClick={() => setShowRevisions(true)}>已发布修订</Button>}
-          <Button variant="outlined" disabled={closeState !== 'dirty'} onClick={() => void session.save()}>保存草稿</Button>
+          {document.listRevisions && document.getRevision && <Button onClick={() => setShowRevisions(true)}>{t('designer.toolbar.publishedRevisions')}</Button>}
+          <Button variant="outlined" disabled={closeState !== 'dirty'} onClick={() => void session.save()}>{t('designer.toolbar.saveDraft')}</Button>
           <Button variant="outlined" startIcon={<CheckCircle2 size={16} />} disabled={!!busy}
-            onClick={() => void document.validate()}>{serverBacked ? '校验定义' : '校验拓扑'}</Button>
+            onClick={() => void document.validate()}>{serverBacked ? t('designer.toolbar.validateDefinition') : t('designer.toolbar.validateTopology')}</Button>
           <Button component="a" variant={serverBacked ? 'text' : 'contained'} startIcon={<Download size={16} />} disabled={!canExport}
             href={canExport ? `data:application/json;charset=utf-8,${encodeURIComponent(definitionJson)}` : undefined}
-            download={`${definition.definitionId}.workflow.json`}>导出定义</Button>
+            download={`${definition.definitionId}.workflow.json`}>{t('designer.toolbar.exportDefinition')}</Button>
           {serverBacked && (
             <Button variant="text" startIcon={<RefreshCw size={15} />} disabled={!!busy}
-              onClick={() => void document.refreshCatalogs()}>刷新目录</Button>
+              onClick={() => void document.refreshCatalogs()}>{t('designer.toolbar.refreshCatalogs')}</Button>
           )}
         </Stack>
         <Typography role="status" variant="caption" color={issues?.length ? 'error.main' : 'text.secondary'}>
-          {busy === 'save' ? '正在保存草稿…' : busy === 'validate' ? '正在校验定义…' : busy === 'publish' ? '正在发布修订…'
-            : closeState === 'dirty' ? '草稿有未保存的修改' : issues?.length ? '请修正校验错误后发布。' : ''}
+          {busy === 'save' ? t('designer.toolbar.saving') : busy === 'validate' ? t('designer.toolbar.validating') : busy === 'publish' ? t('designer.toolbar.publishing')
+            : closeState === 'dirty' ? t('designer.toolbar.dirty') : issues?.length ? t('designer.toolbar.fixErrors') : ''}
         </Typography>
       </Box>
       {error && <Alert severity="error">{error}</Alert>}
 
       <Group disabled={!wide} orientation={wide ? 'horizontal' : 'vertical'} style={{ flex: 1, minHeight: wide ? 0 : 740 }}>
         <Panel minSize={wide ? 260 : 360}>
-        <Box component="section" aria-label="流程画布" sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <Box component="section" aria-label={t('designer.canvas.ariaLabel')} sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
           <Stack direction="row" component="header" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1.5, px: 1.5, py: 0.5,
             bgcolor: 'background.paper', borderBottom: 1, borderColor: 'divider' }}>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <Box component="span" aria-hidden="true" sx={{ width: 16, borderBottom: `2px solid ${palette.borderStrong}` }} />控制流
+              <Box component="span" aria-hidden="true" sx={{ width: 16, borderBottom: `2px solid ${palette.borderStrong}` }} />{t('designer.canvas.controlFlow')}
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <Box component="span" aria-hidden="true" sx={{ width: 16, borderBottom: `2px dashed ${bindingStroke}` }} />数据绑定
+              <Box component="span" aria-hidden="true" sx={{ width: 16, borderBottom: `2px dashed ${bindingStroke}` }} />{t('designer.canvas.dataBinding')}
             </Typography>
             {selected && !(selected.typeId === 'processing.scientific' && 'steps' in selected.config) && (
               <Typography variant="caption" color="text.secondary" noWrap>
-                {stepSummary(selected, methodRevisions, processingConfigs, bindings)}
+                {stepSummary(selected, methodRevisions, processingConfigs, bindings, t)}
               </Typography>
             )}
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>画布位置独立于定义</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>{t('designer.canvas.positionNote')}</Typography>
           </Stack>
           <Box ref={canvas} sx={{ flex: 1, minHeight: 0,
             '& .react-flow': { '--xy-background-color-default': palette.canvas,
@@ -868,7 +901,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               onEdgeClick={() => store.setState({ tab: 0 })}
               onConnectStart={() => setConnectionMessage('')}
               onConnectEnd={(_, connection) => {
-                if (connection.toHandle && !connection.isValid) setConnectionMessage('一个节点只能有一条入边和一条出边，且连接不能形成环。');
+                if (connection.toHandle && !connection.isValid) setConnectionMessage(t('designer.canvas.connectionInvalid'));
               }}
               isValidConnection={({ source, target }) => canConnect(edges, source, target)}
               onInit={(flow) => {
@@ -882,33 +915,33 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               }}
               minZoom={0.3} deleteKeyCode="Delete" edgesReconnectable={false}>
               <Background color={palette.border} gap={20} size={1} />
-              <Controls position="bottom-left" showInteractive={false} aria-label="画布缩放" />
+              <Controls position="bottom-left" showInteractive={false} aria-label={t('designer.canvas.zoomAria')} />
             </ReactFlow>
           </Box>
         </Box>
         </Panel>
-        {wide && <Separator className="wb-splitter" aria-label="调整流程画布和检查器空间" />}
+        {wide && <Separator className="wb-splitter" aria-label={t('designer.canvas.splitterAria')} />}
         <Panel defaultSize={shell.inspectorWidth} minSize={wide ? 280 : 260} maxSize={wide ? '50%' : '65%'}
           groupResizeBehavior="preserve-pixel-size">
-        <Box component="aside" aria-label="流程检查器" sx={{ height: '100%', bgcolor: 'background.paper', display: 'flex',
+        <Box component="aside" aria-label={t('designer.panel.ariaLabel')} sx={{ height: '100%', bgcolor: 'background.paper', display: 'flex',
           flexDirection: 'column', borderTop: wide ? 0 : 1, borderColor: 'divider' }}>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0, px: 1.5, py: 1,
             bgcolor: palette.surfaceSubtle, borderBottom: 1, borderColor: 'divider' }}>
             <Typography component="h2" variant="h3" noWrap title={selected?.title} sx={{ flex: 1 }}>{selected
-              ? `节点检查器 · ${selected.title || '未命名节点'}`
+              ? t('designer.panel.nodeHeading', { title: selected.title || t('designer.stepCard.unnamed') })
               : selectedEdge
-                ? `控制边检查器 · ${nodeLabel(selectedEdge.source)} → ${nodeLabel(selectedEdge.target)}`
-                : '流程检查器'}</Typography>
+                ? t('designer.panel.edgeHeading', { source: nodeLabel(selectedEdge.source), target: nodeLabel(selectedEdge.target) })
+                : t('designer.panel.defaultHeading')}</Typography>
             <Typography variant="caption" aria-live="polite"
               sx={{ color: statusColor, display: 'inline-flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
               <StatusIcon size={14} aria-hidden="true" />{validationLabel}
             </Typography>
           </Stack>
-          <Tabs value={tab} onChange={(_, next: number) => store.setState({ tab: next })} aria-label="检查器视图"
+          <Tabs value={tab} onChange={(_, next: number) => store.setState({ tab: next })} aria-label={t('designer.panel.tabsAria')}
             sx={{ borderBottom: 1, borderColor: 'divider', flexShrink: 0, '& .MuiTab-root': { minWidth: 0, px: 1.5 } }}>
-            <Tab label="属性" id="workflow-tab-0" aria-controls="workflow-inspector" />
-            <Tab label="定义 JSON" id="workflow-tab-1" aria-controls="workflow-inspector" />
-            <Tab label={issueCount ? `校验 (${issueCount})` : '校验'} id="workflow-tab-2" aria-controls="workflow-inspector" />
+            <Tab label={t('designer.panel.tabProperties')} id="workflow-tab-0" aria-controls="workflow-inspector" />
+            <Tab label={t('designer.panel.tabJson')} id="workflow-tab-1" aria-controls="workflow-inspector" />
+            <Tab label={issueCount ? t('designer.panel.tabValidationCount', { count: issueCount }) : t('designer.panel.tabValidation')} id="workflow-tab-2" aria-controls="workflow-inspector" />
           </Tabs>
           <Box ref={inspector} key={`${tab}:${selected?.id ?? selectedEdge?.id ?? ''}`} id="workflow-inspector" role="tabpanel"
             aria-labelledby={`workflow-tab-${tab}`} tabIndex={tab === 1 ? 0 : -1}
@@ -916,8 +949,8 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
             {tab === 0 && firstIssue && (
               <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', mb: 1.5, color: 'error.main' }}>
                 <Typography variant="body2" sx={{ flex: 1 }}>{firstIssue.message}</Typography>
-                {issueLocation(firstIssue) && <Button aria-label={`定位 · ${issueLocation(firstIssue)} · ${firstIssue.message}`}
-                  onClick={() => locateIssue(firstIssue)}>定位</Button>}
+                {issueLocation(firstIssue) && <Button aria-label={t('designer.panel.locateAria', { location: issueLocation(firstIssue), message: firstIssue.message })}
+                  onClick={() => locateIssue(firstIssue)}>{t('designer.panel.locate')}</Button>}
               </Stack>
             )}
             {tab === 0 && (selected ? <NodeInspector
@@ -929,7 +962,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
               formulaRevision={savedFormulaRevision}
               onEditFormula={() => setFormulaDialog({ nodeId: selected.id })}
               onLocateRegistration={!registrationIssue && selected.typeId === 'processing.scientific' && 'steps' in selected.config ? () =>
-                locateIssue({ code: 'ResultRequired', message: '至少将一个步骤登记为结果。', nodeId: selected.id,
+                locateIssue({ code: 'ResultRequired', message: t('formula.resultRequired'), nodeId: selected.id,
                   stepNumber: 1, field: 'registerResult' }) : undefined}
               linearPosition={orderMap?.get(selected.id) ?? null}
               linearLength={definition.nodes.length}
@@ -955,13 +988,13 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
                     onInsertBetween={(nodeId) => document.insertNodeAfter(nodeId, selectedEdge.source)}
                     onRemoveEdge={() => document.removeEdge(selectedEdge.id)}
                   />
-                : <TextField data-field="title" fullWidth label="工作流名称" value={title}
+                : <TextField data-field="title" fullWidth label={t('designer.panel.workflowTitle')} value={title}
                     onChange={(event) => store.setState({ title: event.target.value })} />)}
             {tab === 1 && <Box component="pre" sx={{ m: 0, ...typography.code, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {definitionJson}
             </Box>}
-            {tab === 2 && (!issues ? <Typography color="text.secondary">{busy === 'validate' ? '正在校验定义…'
-              : validation ? '定义已修改，请重新校验。' : '尚未校验当前定义。'}</Typography>
+            {tab === 2 && (!issues ? <Typography color="text.secondary">{busy === 'validate' ? t('designer.panel.validationInProgress')
+              : validation ? t('designer.panel.validationStale') : t('designer.panel.validationNone')}</Typography>
               : issues.length > 0 ? (
                 <Box component="ul" sx={{ m: 0, pl: 2.5, color: 'error.main' }}>
                   {[...selectedIssues, ...issues.filter(issue => !affectsSelection(issue))].map((issue, index) => {
@@ -970,14 +1003,14 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
                       <Box component="li" key={`${issue.code}-${index}`} sx={{ mb: 1 }}>
                         {location && <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                           <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>{location}</Typography>
-                          <Button aria-label={`定位 · ${location} · ${issue.message}`} onClick={() => locateIssue(issue)}>定位</Button>
+                          <Button aria-label={t('designer.panel.locateAria', { location, message: issue.message })} onClick={() => locateIssue(issue)}>{t('designer.panel.locate')}</Button>
                         </Stack>}
                         <Typography variant="body2">{issue.message}</Typography>
                       </Box>
                     );
                   })}
                 </Box>
-              ) : <Typography color="success.main">定义校验通过。</Typography>)}
+              ) : <Typography color="success.main">{t('designer.panel.validationPassed')}</Typography>)}
           </Box>
           {editing?.typeId === 'processing.scientific' && 'steps' in editing.config &&
             <FormulaEditor key={editing.id} title={editing.title} initial={editing.config}
@@ -992,15 +1025,15 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1,
         minHeight: 'var(--wb-panel-header)', px: 1.5, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
         <Typography variant="caption" color={connectionMessage ? 'error.main' : 'text.secondary'} aria-live="polite">
-          {connectionMessage || `${nodes.length} 个节点 · ${edges.length} 条控制边 · ${bindings.length} 个数据绑定`}
+          {connectionMessage || t('designer.footer.counts', { nodes: nodes.length, edges: edges.length, bindings: bindings.length })}
         </Typography>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Typography variant="caption" color="text.secondary">
-            {serverBacked ? `草稿版本 ${version}` : 'Schema v1 · 会话草稿'}
+            {serverBacked ? t('designer.footer.draftVersion', { version }) : t('designer.footer.sessionDraft')}
           </Typography>
           {latestRevision && (
             <Typography variant="caption" color="success.main" title={latestRevision.revisionId}>
-              已发布 V{latestRevision.revisionNumber}
+              {t('designer.footer.publishedVersion', { version: latestRevision.revisionNumber })}
             </Typography>
           )}
         </Stack>
@@ -1010,6 +1043,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
 }
 
 export function WorkflowExplorer({ document }: { document: WorkflowDocument }) {
+  const { t } = useTranslation('workflows');
   const { palette: { mode } } = useTheme();
   const palette = colors[mode];
   const title = useStore(document.store, (state) => state.title);
@@ -1017,22 +1051,22 @@ export function WorkflowExplorer({ document }: { document: WorkflowDocument }) {
 
   return (
     <Box sx={{ minWidth: 0 }}>
-      <h2 className="wb-explorer-heading">工作流</h2>
+      <h2 className="wb-explorer-heading">{t('designer.explorer.heading')}</h2>
       <Box sx={{ p: 0.5, borderBottom: 1, borderColor: 'divider' }}>
-        <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>流程定义</Typography>
+        <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5 }}>{t('designer.explorer.definition')}</Typography>
         <Button fullWidth disabled={!ready} onClick={document.showDefinition} sx={{ display: 'flex', justifyContent: 'space-between', gap: 0.5,
           bgcolor: 'action.selected', border: 1, borderColor: palette.accentBorder, color: 'text.primary', px: 1 }}>
-          <Typography variant="caption" noWrap>{title || '未命名工作流'}</Typography>
-          <Typography variant="caption" color="warning.main" sx={{ flexShrink: 0 }}>草稿</Typography>
+          <Typography variant="caption" noWrap>{title || t('designer.explorer.unnamed')}</Typography>
+          <Typography variant="caption" color="warning.main" sx={{ flexShrink: 0 }}>{t('designer.explorer.draftBadge')}</Typography>
         </Button>
       </Box>
-      <Box aria-label="节点库" role="group" sx={{ p: 1 }}>
-        <Typography component="h3" variant="caption" color="text.secondary" sx={{ mb: 1 }}>节点库</Typography>
+      <Box aria-label={t('designer.explorer.nodeLibrary')} role="group" sx={{ p: 1 }}>
+        <Typography component="h3" variant="caption" color="text.secondary" sx={{ mb: 1 }}>{t('designer.explorer.nodeLibrary')}</Typography>
         <Stack direction={{ xs: 'row', md: 'column' }} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
           {(Object.keys(nodeTypes) as NodeTypeId[]).map((typeId) => {
             const Icon = icons[typeId];
             return <Button key={typeId} variant="outlined" startIcon={<Icon size={16} />} endIcon={<Plus size={14} />}
-              disabled={!ready} onClick={() => document.addNode(typeId)} aria-label={`添加${nodeTypes[typeId].title}`}
+              disabled={!ready} onClick={() => document.addNode(typeId)} aria-label={t('designer.explorer.addNodeAria', { title: nodeTypes[typeId].title })}
               sx={{ justifyContent: 'flex-start', bgcolor: palette.surfaceSubtle, borderColor: 'divider', px: 1,
                 '& .MuiButton-endIcon': { ml: 'auto', pl: 1 } }}>{nodeTypes[typeId].title}</Button>;
           })}

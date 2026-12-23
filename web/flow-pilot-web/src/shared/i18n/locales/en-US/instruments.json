@@ -1,0 +1,84 @@
+{
+  "workspace": {
+    "unavailable": "Instrument management is currently unavailable. Verify that Server is reachable and try again."
+  },
+  "sectionAriaLabel": "Instrument management",
+  "toolbar": {
+    "add": "Add instrument",
+    "summary": "{{total}} registered · {{defaults}} default · {{connected}} connected"
+  },
+  "empty": "No instruments registered.",
+  "errors": {
+    "load": "Unable to load instruments.",
+    "save": "Unable to save instrument.",
+    "select": "Unable to change the current instrument.",
+    "setDefault": "Unable to set default instrument.",
+    "archive": "Unable to remove instrument registration."
+  },
+  "status": {
+    "connectedReady": "Connected · Ready",
+    "connected": "Connected",
+    "notReady": "Connection not ready",
+    "disabled": "Disabled",
+    "incomplete": "Connection details required",
+    "disconnected": "Disconnected",
+    "unverified": "Unverified"
+  },
+  "actions": {
+    "disconnect": "Disconnect",
+    "connect": "Connect",
+    "verify": "Verify connection",
+    "complete": "Complete setup",
+    "more": "More actions for {{name}}",
+    "cardAction": "{{action}} {{name}}",
+    "setDefault": "Set as default",
+    "edit": "Edit",
+    "remove": "Remove registration"
+  },
+  "card": {
+    "unregisteredModel": "Unregistered model",
+    "tierHighEnd": "High-end",
+    "tierMidRange": "Mid-range",
+    "tierModel": "{{tier}} · {{model}}",
+    "sourceSimulator": "Simulator",
+    "sourcePhysical": "Physical instrument",
+    "defaultBadge": "Default",
+    "connection": "Connection",
+    "serialNumber": "Serial number"
+  },
+  "archive": {
+    "title": "Remove instrument registration",
+    "body": "Remove \"{{name}}\" from the list. Historical measurements remain searchable.",
+    "cancel": "Cancel",
+    "confirm": "Remove registration"
+  },
+  "dialog": {
+    "titleAdd": "Add instrument",
+    "titleEdit": "Edit instrument",
+    "titleComplete": "Complete setup",
+    "close": "Close dialog",
+    "model": "Instrument model",
+    "unregisteredModel": "Unregistered model",
+    "connectionType": "Connection type",
+    "host": "Host address",
+    "port": "Port",
+    "displayName": "Instrument name",
+    "serialAuto": "Serial number (auto)",
+    "serialPlaceholder": "Read during connection test",
+    "location": "Location (optional)",
+    "notes": "Notes (optional)",
+    "simulator": "Simulator",
+    "testValidationError": "Enter a host address and a valid TCP port.",
+    "testFailed": "Connection test failed.",
+    "testing": "Testing connection…",
+    "verified": "Verified · {{serial}}",
+    "disconnectBeforeTest": "Disconnect the current instrument before testing a connection.",
+    "parametersChanged": "Connection parameters changed. Run the test again.",
+    "previouslyVerified": "Verified.",
+    "unverifiedHint": "Not yet verified. Instrument details can still be saved.",
+    "testAction": "Test connection",
+    "cancel": "Cancel",
+    "submitAdd": "Add instrument",
+    "submitSave": "Save instrument"
+  }
+}

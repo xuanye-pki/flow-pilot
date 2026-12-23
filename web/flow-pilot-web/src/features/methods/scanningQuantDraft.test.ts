@@ -57,7 +57,7 @@ describe('Scanning Quant drafts', () => {
     const invalid = parseScanningQuant(base, range, raw);
     expect(invalid.configuration).toBeNull();
     expect(invalid.issues).toEqual([{ severity: 'error', field: quantPaths.componentName, code: 'InvalidScanningQuantField',
-      message: '分析物名称不能包含空字符。' }]);
+      message: 'Analyte name cannot contain NUL characters.' }]);
     expect(raw.componentName).toBe('DNA\0label');
     const ordinary = parseScanningQuant(base, range, { ...raw, componentName: '  总 DNA · 样品  ' });
     expect(ordinary.configuration?.quant?.componentName).toBe('总 DNA · 样品');

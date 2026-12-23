@@ -133,7 +133,7 @@ it('hides telemetry readings while SignalR is reconnecting or disconnected and r
 
   render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
 
-  const readout = () => within(screen.getByRole('status', { name: '仪器状态' }));
+  const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('260.25')).toBeInTheDocument());
 
   act(() => {
@@ -168,7 +168,7 @@ it('does not let a stale HTTP system status snapshot overwrite a newer SignalR t
   } as unknown as FlowPilotApiClient;
 
   render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
-  const readout = () => within(screen.getByRole('status', { name: '仪器状态' }));
+  const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('300.00')).toBeInTheDocument());
 
   act(() => {
@@ -200,7 +200,7 @@ it('clears telemetry when SignalR sends null or when instrumentId switches', asy
   } as unknown as FlowPilotApiClient;
 
   render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
-  const readout = () => within(screen.getByRole('status', { name: '仪器状态' }));
+  const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('250.00')).toBeInTheDocument());
 
   act(() => {
@@ -244,7 +244,7 @@ it('keeps telemetry empty when a stale HTTP snapshot finishes after SignalR clea
   } as unknown as FlowPilotApiClient;
 
   render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
-  const readout = () => within(screen.getByRole('status', { name: '仪器状态' }));
+  const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('300.00')).toBeInTheDocument());
 
   act(() => {
@@ -275,7 +275,7 @@ it('clears stale telemetry when same-instrument HTTP resync returns CONNECTED wi
   } as unknown as FlowPilotApiClient;
 
   render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
-  const readout = () => within(screen.getByRole('status', { name: '仪器状态' }));
+  const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('280.00')).toBeInTheDocument());
 
   act(() => {

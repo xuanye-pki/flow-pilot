@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { i18n } from '../../../shared/i18n';
 import { duplicateWavelengthIds, duplicateWavelengthMessage } from '../../../shared/scientific-ui/wavelength/wavelengthDraft';
 import { compareNumberDrafts, numberIssueText, parseNumberDraft, type NumberRules } from '../../../shared/ui/inputs/numberDraft';
 import { rangeOrderIssue } from '../../../shared/ui/inputs/rangeDraft';
@@ -36,7 +37,7 @@ function quantitySchema(unit: string, rules: NumberRules) {
   return quantity.superRefine((value, context) => {
     const result = parseNumberDraft(value.magnitude, rules);
     if (result.status === 'invalid') context.addIssue({ code: 'custom', message: numberIssueText(result.issue, rules) });
-    if (value.unit !== unit) context.addIssue({ code: 'custom', message: `请输入以 ${unit} 为单位的数值。` });
+    if (value.unit !== unit) context.addIssue({ code: 'custom', message: i18n.t('methods:demo.unitMismatch', { unit }) });
   });
 }
 
@@ -54,7 +55,7 @@ const sectionSchemas = {
     interval: quantitySchema('s', intervalRules),
   }),
   program: z.object({
-    rows: z.array(wavelength.extend({ wavelength: numberSchema(wavelengthRules) })).min(1, '至少添加一行波长。')
+    rows: z.array(wavelength.extend({ wavelength: numberSchema(wavelengthRules) })).min(1, i18n.t('methods:demo.atLeastOneRow'))
       .superRefine((rows, context) => {
         const duplicates = duplicateWavelengthIds(rows, wavelengthRules);
         rows.forEach((row, index) => {

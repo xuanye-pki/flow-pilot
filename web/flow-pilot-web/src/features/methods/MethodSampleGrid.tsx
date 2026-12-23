@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEvent, type Ref } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
   SelectEditorModule, TextEditorModule, RowApiModule,
@@ -61,6 +62,7 @@ export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
   onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, registerPendingEdit, onEditingChange, effectiveConcentrations,
 }: MethodSampleGridProps) {
+  const { t } = useTranslation('methods');
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
   const dissolved = quantified && usesPreparedConcentration(template);
@@ -187,7 +189,7 @@ export function MethodSampleGrid({
   function cell(definition: ReturnType<typeof samplePasteColumns>[number]): ColDef<SampleRow> {
     const { id: key, title, unit, custom, numeric, choices: values, required } = definition;
     const effective = dissolved && key === 'concentration';
-    const headerName = effective ? '浓度 (mg/mL)' : title + (unit ? ` (${unit})` : '');
+    const headerName = effective ? t('sampleGrid.effectiveConcentrationHeader') : title + (unit ? ` (${unit})` : '');
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     const inspectable = preview ? configurableSampleColumn(definition) : custom;
     const needsConcentration = (row: SampleRow | undefined) =>
@@ -195,7 +197,7 @@ export function MethodSampleGrid({
     return {
       colId: key, headerName, editable: !preview && !effective,
       headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
-      headerTooltip: inspectable ? preview ? '查看此列的显示格式' : '选择列标题可查看定义' : undefined,
+      headerTooltip: inspectable ? preview ? t('sampleGrid.headerTooltipPreview') : t('sampleGrid.headerTooltipInspect') : undefined,
       suppressHeaderKeyboardEvent: inspectable ? ({ event }) => {
         if (event.key !== 'Enter') return false;
         onInspectColumn(key);
@@ -203,10 +205,10 @@ export function MethodSampleGrid({
       } : undefined,
       valueGetter: ({ data }) => effective ? (data ? effectiveConcentrations?.[data.id] : undefined) : rowValue(data, key),
       valueFormatter: ({ data, value }) => {
-        if (needsConcentration(data)) return '必填';
+        if (needsConcentration(data)) return t('common.required');
         if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;
-        if (key === 'autoSampler.returnPosition') return definition.sampler?.returns[0] ?? '默认';
-        return key === SAMPLE_TEMPERATURE || definition.sipper || (definition.sampler && key !== 'autoSampler.position') ? '默认' : '—';
+        if (key === 'autoSampler.returnPosition') return definition.sampler?.returns[0] ?? t('common.default');
+        return key === SAMPLE_TEMPERATURE || definition.sipper || (definition.sampler && key !== 'autoSampler.position') ? t('common.default') : '—';
       },
       cellEditor: choices ? 'agSelectCellEditor' : 'agTextCellEditor',
       cellEditorParams: choices ? { values: choices } : undefined,
@@ -241,7 +243,7 @@ export function MethodSampleGrid({
             <Box component="span" sx={{
               position: 'absolute', width: '1px', height: '1px', overflow: 'hidden',
               clipPath: 'inset(50%)', whiteSpace: 'nowrap',
-            }}>，第 {ordinal} 次，共 {members.length} 次</Box>
+            }}>{t('sampleGrid.replicateSr', { ordinal, total: members.length })}</Box>
           </>;
         },
       };
@@ -255,7 +257,7 @@ export function MethodSampleGrid({
   ];
 
   return (
-    <Box aria-label={preview ? "样品表显示预览" : "方法样品模板"} onPaste={preview ? undefined : handlePaste} onBlurCapture={(event) => {
+    <Box aria-label={preview ? t('sampleGrid.ariaPreview') : t('sampleGrid.ariaTemplate')} onPaste={preview ? undefined : handlePaste} onBlurCapture={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) flushEditor();
     }} sx={{
       height: preview ? '100%' : 'clamp(280px, 43vh, 520px)',
@@ -267,7 +269,7 @@ export function MethodSampleGrid({
         modules={modules} theme={gridTheme} rowData={template.rows} columnDefs={colDefs} defaultColDef={defaultColDef}
         getRowId={getRowId} rowSelection={rowSelection} animateRows={false}
         singleClickEdit={!preview} readOnlyEdit stopEditingWhenCellsLoseFocus
-        overlayNoRowsTemplate="<span>暂无默认样品行。可仅定义输入列，在运行时录入样品。</span>"
+        overlayNoRowsTemplate={`<span>${t('sampleGrid.emptyOverlay')}</span>`}
         onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); focusPasteIssue(api); }}
         onRowDataUpdated={({ api }) => { syncSelection(api); focusPasteIssue(api); }}
         onCellEditingStarted={syncEditing}

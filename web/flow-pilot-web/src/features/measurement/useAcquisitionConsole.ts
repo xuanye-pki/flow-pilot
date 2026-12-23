@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
+import { i18n } from '../../shared/i18n';
 import type { RegisteredInstrument } from '../instruments/instrumentApi';
 import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
 import {
@@ -93,7 +94,7 @@ function formatError(err: unknown): string {
   if (err instanceof Error) {
     return err.message;
   }
-  return 'Unexpected error occurred.';
+  return i18n.t('measurement:console.unexpectedError');
 }
 
 export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: injectedRealtime }: AcquisitionClients = {},
@@ -577,7 +578,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         if (isActiveAcquisitionState(latest.state)) {
           await realtime?.subscribeAcquisition(latest.acquisitionId);
         }
-        setActionNotice(`已定位既有扫描记录 (${latest.acquisitionId.slice(0, 8)})：${latest.state}。`);
+        setActionNotice(i18n.t('measurement:console.locatedExisting', { shortId: latest.acquisitionId.slice(0, 8), state: latest.state }));
         return;
       }
 
@@ -607,7 +608,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       setArtifactInfo(null);
       setIsLivePreview(true);
       await realtime?.subscribeAcquisition(created.acquisitionId);
-      setActionNotice(`Scan accepted (${created.acquisitionId.slice(0, 8)}).`);
+      setActionNotice(i18n.t('measurement:console.scanAccepted', { shortId: created.acquisitionId.slice(0, 8) }));
     },
     [realtime, resyncAll, updatePendingUnknownScan],
   );
@@ -621,7 +622,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       try {
         if (!api.getAcquisitionByIdempotencyKey) {
           await resyncAll(selectedIdRef.current);
-          setActionError(`无法核对原扫描请求 (${target.idempotencyKey.slice(0, 8)})：当前客户端未提供只读核对接口。`);
+          setActionError(i18n.t('measurement:console.reconcileUnsupported', { shortId: target.idempotencyKey.slice(0, 8) }));
           return 'still-pending';
         }
 
@@ -637,19 +638,17 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
           if (isActiveAcquisitionState(latest.state)) {
             await realtime?.subscribeAcquisition(latest.acquisitionId);
           }
-          setActionNotice(`已核对原扫描请求 (${latest.acquisitionId.slice(0, 8)})：当前状态为 ${latest.state}。`);
+          setActionNotice(i18n.t('measurement:console.reconcileFound', { shortId: latest.acquisitionId.slice(0, 8), state: latest.state }));
           return 'resolved';
         }
 
         await resyncAll(selectedIdRef.current);
         updatePendingUnknownScan({ ...target, lastLookupStatus: 'not-found' });
-        setActionError(
-          `服务端暂未查到原扫描请求 (${target.idempotencyKey.slice(0, 8)})，原提交可能仍在事务中或未送达；已保留原请求身份并锁定新扫描，请再次核对或按原幂等键重试原请求。`,
-        );
+        setActionError(i18n.t('measurement:console.reconcileNotFound', { shortId: target.idempotencyKey.slice(0, 8) }));
         return 'still-pending';
       } catch (err) {
         updatePendingUnknownScan({ ...target, lastLookupStatus: 'error' });
-        setActionError(`原扫描请求 (${target.idempotencyKey.slice(0, 8)}) 结果未知，核对失败：${formatError(err)}`);
+        setActionError(i18n.t('measurement:console.reconcileError', { shortId: target.idempotencyKey.slice(0, 8), error: formatError(err) }));
         await resyncAll(selectedIdRef.current);
         return 'still-pending';
       } finally {
@@ -711,7 +710,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       }
 
       updatePendingUnknownScan(pending);
-      setActionError(`扫描提交结果未知 (${formatError(err)})，正在向服务端核对原请求...`);
+      setActionError(i18n.t('measurement:console.submitUnknown', { error: formatError(err) }));
       const outcome = await reconcilePendingScan(pending);
       return outcome === 'resolved' ? 'reconciled' : 'unknown';
     } finally {
@@ -742,9 +741,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       const retryError = formatError(err);
       const outcome = await reconcilePendingScan(target);
       if (outcome === 'still-pending') {
-        setActionError(
-          `重试未完成 (${retryError})，原扫描请求 (${target.idempotencyKey.slice(0, 8)}) 仍保留锁定以便继续核对。`,
-        );
+        setActionError(i18n.t('measurement:console.retryStillPending', { error: retryError, shortId: target.idempotencyKey.slice(0, 8) }));
       }
     } finally {
       setStarting(false);
@@ -756,7 +753,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     setActionError(null);
     try {
       await api.stopAcquisition(acquisitionId, 'Operator clicked Stop in Workbench');
-      setActionNotice('Controlled stop requested; preserving reliable partial spectrum.');
+      setActionNotice(i18n.t('measurement:console.stopRequested'));
     } catch (err) {
       setActionError(formatError(err));
     } finally {

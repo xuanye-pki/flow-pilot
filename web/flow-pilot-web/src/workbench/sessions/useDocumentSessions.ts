@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { i18n } from '../../shared/i18n';
 import type { createDocumentStore, DocumentDescriptor } from '../documents';
 
 export interface DocumentSession {
@@ -50,13 +51,15 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
 
   function flushSkippedNotice(skippedBusy: readonly string[]) {
     if (skippedBusy.length > 0) {
-      setBatchNotice(`已跳过正在处理中的文档：${skippedBusy.join('、')}`);
+      setBatchNotice(i18n.t('shell:sessions.skippedBusy', { names: skippedBusy.join(', ') }));
     }
   }
 
   function unresolvedNotice(document: TDocument, skippedBusy: readonly string[] = []) {
-    return `请先应用或取消「${document.title ?? document.key}」中的编辑。${skippedBusy.length
-      ? `已跳过正在处理中的文档：${skippedBusy.join('、')}` : ''}`;
+    const title = document.title ?? document.key;
+    return skippedBusy.length
+      ? i18n.t('shell:sessions.resolveEditWithSkipped', { title, names: skippedBusy.join(', ') })
+      : i18n.t('shell:sessions.resolveEdit', { title });
   }
 
   async function switchToDocument(key: string) {
@@ -129,7 +132,7 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
       await session.commitPendingEdit();
       switch (session.closeState()) {
         case 'saving':
-          setBatchNotice(`无法关闭正在处理中的文档：${document.title ?? document.key}`);
+          setBatchNotice(i18n.t('shell:sessions.cannotCloseBusy', { title: document.title ?? document.key }));
           return;
         case 'resolve-edit':
           await switchToDocument(document.key);
@@ -160,8 +163,12 @@ export function useDocumentSessions<TDocument extends SessionDocument>(
       }
       if (!save && session.closeState() === 'saving') {
         const skipped = pendingBatch.current.skippedBusy;
-        setBatchNotice(`无法关闭正在处理中的文档：${closeTarget.title ?? closeTarget.key}${
-          skipped.length ? `。已跳过正在处理中的文档：${skipped.join('、')}` : ''}`);
+        const title = closeTarget.title ?? closeTarget.key;
+        setBatchNotice(
+          skipped.length
+            ? i18n.t('shell:sessions.cannotCloseBusyWithSkipped', { title, names: skipped.join(', ') })
+            : i18n.t('shell:sessions.cannotCloseBusy', { title }),
+        );
         pendingBatch.current = emptyBatch;
         return;
       }

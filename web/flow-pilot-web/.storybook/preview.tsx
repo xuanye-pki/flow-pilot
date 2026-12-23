@@ -4,6 +4,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Preview } from '@storybook/react-vite';
 import { createWorkbenchTheme } from '../src/app/theme';
+import '../src/shared/i18n';
 import { spacing } from '../src/shared/tokens/designTokens';
 
 const themes = {
@@ -13,8 +14,8 @@ const themes = {
 
 const preview: Preview = {
   globalTypes: {
-    mode: { name: '主题', toolbar: { icon: 'mirror', items: ['light', 'dark'], dynamicTitle: true } },
-    density: { name: '密度', toolbar: { icon: 'component', items: ['standard', 'compact'], dynamicTitle: true } },
+    mode: { name: 'Theme', toolbar: { icon: 'mirror', items: ['light', 'dark'], dynamicTitle: true } },
+    density: { name: 'Density', toolbar: { icon: 'component', items: ['standard', 'compact'], dynamicTitle: true } },
   },
   initialGlobals: { mode: 'light', density: 'standard' },
   parameters: { layout: 'fullscreen' },
@@ -23,7 +24,7 @@ const preview: Preview = {
     const density = globals.density === 'compact' ? 'compact' : 'standard';
     return <ThemeProvider theme={themes[mode][density]}>
       <CssBaseline enableColorScheme />
-      <Box component="main" lang="zh-CN" sx={{ p: `${spacing.workspacePadding}px`, maxWidth: '56rem', mx: 'auto' }}>
+      <Box component="main" lang="en-US" sx={{ p: `${spacing.workspacePadding}px`, maxWidth: '56rem', mx: 'auto' }}>
         <Story />
       </Box>
     </ThemeProvider>;

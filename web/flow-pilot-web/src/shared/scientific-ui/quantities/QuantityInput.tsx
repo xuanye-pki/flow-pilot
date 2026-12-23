@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import NativeSelect from '@mui/material/NativeSelect';
 import OutlinedInput from '@mui/material/OutlinedInput';
@@ -16,15 +17,17 @@ export interface QuantityInputProps extends FieldProps<QuantityDraft>, QuantityC
 }
 
 export function QuantityInput({ id, name, value, onChange, units, quantityKind, convert, unitReadOnly, unitName,
-  unitLabel = '单位', helperText, error, ...field }: QuantityInputProps) {
+  unitLabel, helperText, error, ...field }: QuantityInputProps) {
+  const { t } = useTranslation('common');
+  const resolvedUnitLabel = unitLabel ?? t('quantity.unitLabel');
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const [failedConversion, setFailedConversion] = useState<{ magnitude: string; unit: string }>();
   const selectedUnit = units.find((unit) => unit.id === value.unit);
-  const unknownUnit = selectedUnit ? undefined : '当前单位不适用于此科学量。';
+  const unknownUnit = selectedUnit ? undefined : t('quantity.invalidUnit');
   const fixedUnit = field.readOnly || unitReadOnly || units.length < 2;
   const conversionFailed = failedConversion?.magnitude === value.magnitude && failedConversion?.unit === value.unit;
-  const unitIssue = unknownUnit ?? (conversionFailed ? '无法在保留物理量的情况下切换单位。' : undefined);
+  const unitIssue = unknownUnit ?? (conversionFailed ? t('quantity.conversionFailed') : undefined);
   const number = <NumberInput {...field} id={controlId} name={name ? `${name}.magnitude` : undefined}
     error={error || Boolean(unknownUnit)} helperText={fixedUnit && unitIssue ? <>{helperText}{helperText ? <br /> : null}{unitIssue}</> : helperText}
     value={value.magnitude} onChange={(magnitude) => { setFailedConversion(undefined); onChange({ ...value, magnitude }); }}
@@ -33,7 +36,7 @@ export function QuantityInput({ id, name, value, onChange, units, quantityKind, 
   return <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 1 }} data-quantity-kind={quantityKind}>
     <Box sx={{ flex: '3 1 9rem', minWidth: 0 }}>{number}</Box>
     <Box sx={{ flex: '1 1 6rem', minWidth: 0 }}>
-      <FormField id={`${controlId}-unit`} label={unitLabel} disabled={field.disabled} error={Boolean(unitIssue)} helperText={unitIssue}>
+      <FormField id={`${controlId}-unit`} label={resolvedUnitLabel} disabled={field.disabled} error={Boolean(unitIssue)} helperText={unitIssue}>
         {(attributes) => <NativeSelect fullWidth disabled={field.disabled} value={value.unit}
           input={<OutlinedInput size="small" error={Boolean(unitIssue)} sx={formControlSx} />}
           inputProps={{ ...attributes, name: unitName ?? (name && `${name}.unit`) }}
@@ -46,7 +49,7 @@ export function QuantityInput({ id, name, value, onChange, units, quantityKind, 
               setFailedConversion({ magnitude: value.magnitude, unit: value.unit });
             }
           }}>
-          {unknownUnit ? <option value={value.unit} disabled>{value.unit || '请选择单位'}</option> : null}
+          {unknownUnit ? <option value={value.unit} disabled>{value.unit || t('quantity.selectUnit')}</option> : null}
           {units.map((unit) => <option key={unit.id} value={unit.id}>{unit.label}</option>)}
         </NativeSelect>}
       </FormField>

@@ -52,17 +52,17 @@ it('keeps numeric drafts, the caret and wheel behavior and associates diagnostic
   fireEvent.wheel(input, { deltaY: -100 });
   await user.tab();
   expect(input).toHaveValue('1e-');
-  expect(input).toHaveAccessibleDescription('请输入完整的数值。');
+  expect(input).toHaveAccessibleDescription('Enter a complete number.');
   await user.clear(input);
   await user.paste('12.34');
   expect(input).toHaveValue('12.34');
-  expect(input).toHaveAccessibleDescription('请输入不大于 2 的数值。');
+  expect(input).toHaveAccessibleDescription('Enter a value less than or equal to 2.');
   fireEvent.compositionStart(input);
   fireEvent.change(input, { target: { value: '一' } });
   expect(input).not.toHaveAccessibleDescription();
   fireEvent.compositionEnd(input);
   expect(input).toHaveValue('一');
-  expect(input).toHaveAccessibleDescription('请输入有效数值，小数点使用 .。');
+  expect(input).toHaveAccessibleDescription('Enter a valid number using . as the decimal point.');
 });
 
 it('keeps readonly values selectable and leaves invalid range endpoints in their entered order', () => {
@@ -78,7 +78,7 @@ it('keeps readonly values selectable and leaves invalid range endpoints in their
   expect(sample.selectionEnd).toEqual(sample.value.length);
   expect(screen.getByRole('textbox', { name: 'From' })).toHaveValue('10');
   expect(screen.getByRole('textbox', { name: 'To' })).toHaveValue('2');
-  expect(screen.getByRole('textbox', { name: 'To' })).toHaveAccessibleDescription('结束值必须大于起始值。');
+  expect(screen.getByRole('textbox', { name: 'To' })).toHaveAccessibleDescription('End value must be greater than start value.');
   expect(change).not.toHaveBeenCalled();
 });
 
@@ -90,7 +90,7 @@ it('converts a quantity through its contract while blocking unsupported or incom
   }
   const { rerender } = render(<Fixture />);
   const magnitude = screen.getByRole('textbox', { name: 'Wavelength' });
-  const unit = screen.getByRole('combobox', { name: '单位' });
+  const unit = screen.getByRole('combobox', { name: 'Unit' });
   await user.selectOptions(unit, 'um');
   expect(magnitude).toHaveValue('0.54610000000000001');
   await user.clear(magnitude);
@@ -98,7 +98,7 @@ it('converts a quantity through its contract while blocking unsupported or incom
   await user.selectOptions(unit, 'nm');
   expect(magnitude).toHaveValue('1.');
   expect(unit).toHaveValue('um');
-  expect(unit).toHaveAccessibleDescription('无法在保留物理量的情况下切换单位。');
+  expect(unit).toHaveAccessibleDescription('Cannot switch units while preserving the physical quantity.');
   await user.clear(magnitude);
   await user.type(magnitude, '0.6');
   rerender(<Fixture contract={{ ...wavelength, convert: undefined }} />);
@@ -112,8 +112,8 @@ it('compares mixed units after explicit conversion and keeps display rounding se
     <QuantityRangeInput {...wavelength} value={value} onChange={vi.fn()} startLabel="From" endLabel="To" unitReadOnly />
     <ScientificValueDisplay label="Measurement" value={value.start} formatMagnitude={() => '546.10'} />
   </>);
-  expect(screen.getByRole('textbox', { name: 'To' })).toHaveAccessibleDescription('结束值必须大于起始值。');
-  expect(screen.queryByRole('combobox', { name: '单位' })).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'To' })).toHaveAccessibleDescription('End value must be greater than start value.');
+  expect(screen.queryByRole('combobox', { name: 'Unit' })).toBeNull();
   expect(screen.getByText('546.10 nm')).toHaveAttribute('title', '546.10000000000001 nm');
   expect(value.start.magnitude).toBe('546.10000000000001');
 });
@@ -126,12 +126,12 @@ it('preserves the selected ID while loading and identifies an unavailable refere
   const { rerender } = render(<SearchSelect label="Resource" options={[]} value="known-id" selectedOption={selected} onChange={onChange} loading />);
   const input = screen.getByRole('combobox', { name: 'Resource' });
   expect(input).toHaveValue('Known resource');
-  expect(input).toHaveAccessibleDescription('正在加载选项…');
+  expect(input).toHaveAccessibleDescription('Loading options…');
   rerender(<SearchSelect label="Resource" options={[available]} value="known-id" onChange={onChange} />);
   expect(input).toHaveValue('known-id');
-  expect(input).toHaveAccessibleDescription('已选引用不可用，请重新选择。');
+  expect(input).toHaveAccessibleDescription('Selected reference is unavailable. Choose another.');
   expect(onChange).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '打开选项' }));
+  await user.click(screen.getByRole('button', { name: 'Open options' }));
   await user.click(screen.getByRole('option', { name: 'Next resource' }));
   expect(onChange).toHaveBeenLastCalledWith('next-id');
 });
@@ -145,15 +145,15 @@ it('adds, reorders and removes wavelength rows using stable ids, retaining the r
   }
   render(<Fixture />);
   const list = within(screen.getByRole('list', { name: 'Wavelengths' }));
-  const second = list.getByRole('textbox', { name: '波长 2' });
-  await user.click(list.getByRole('button', { name: '上移第 2 行' }));
-  expect(list.getByRole('textbox', { name: '波长 1' })).toBe(second);
+  const second = list.getByRole('textbox', { name: 'Wavelength 2' });
+  await user.click(list.getByRole('button', { name: 'Move row 2 up' }));
+  expect(list.getByRole('textbox', { name: 'Wavelength 1' })).toBe(second);
   expect(second).toHaveAccessibleDescription('检查此波长。');
-  await user.click(screen.getByRole('button', { name: '新增行' }));
-  const added = list.getByRole('textbox', { name: '波长 3' });
+  await user.click(screen.getByRole('button', { name: 'Add row' }));
+  const added = list.getByRole('textbox', { name: 'Wavelength 3' });
   await user.type(added, '500.0');
-  expect(added).toHaveAccessibleDescription('波长不得重复。');
-  await user.click(list.getByRole('button', { name: '删除第 2 行' }));
-  expect(list.getByRole('textbox', { name: '波长 2' })).toBe(added);
+  expect(added).toHaveAccessibleDescription('Wavelengths must be unique.');
+  await user.click(list.getByRole('button', { name: 'Delete row 2' }));
+  expect(list.getByRole('textbox', { name: 'Wavelength 2' })).toBe(added);
   expect(added).not.toHaveAccessibleDescription();
 });

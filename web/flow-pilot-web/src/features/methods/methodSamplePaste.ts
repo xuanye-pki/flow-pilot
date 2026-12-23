@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { sipperColumnId, sipperPasteValue, sipperRowColumns, sipperRowField, sampleSipperValue, withSipperRowValue } from './methodFluidics';
 import { projectSampleColumns } from './sampleTableDisplay';
 import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
@@ -31,9 +32,9 @@ export interface SamplePasteResult {
 }
 
 const CELL_SLOT_HEADERS = ['Cell', 'Cell Changer Position'];
-const CELL_SLOT_TITLE = '池架槽位';
+const getCellSlotTitle = () => i18n.t('methods:samplePaste.cellSlotTitle');
 
-const SAMPLE_TARGET_TITLE = '样品目标温度';
+const getSampleTargetTitle = () => i18n.t('methods:temperature.sampleTargetTitle');
 const SAMPLE_TARGET_ALIASES = ['Target Temperature', 'Target Temperature C'];
 
 export interface PasteColumn {
@@ -52,10 +53,10 @@ export interface PasteColumn {
 
 export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null, autoSampler?: SamplerLayout, sipper = false): PasteColumn[] {
   return [
-    { id: 'sampleId', title: '样品名称', aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
-    ...(cellSlots ? [{ id: 'cell', title: CELL_SLOT_TITLE, aliases: CELL_SLOT_HEADERS,
+    { id: 'sampleId', title: i18n.t('methods:samplePaste.columns.sampleId'), aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
+    ...(cellSlots ? [{ id: 'cell', title: getCellSlotTitle(), aliases: CELL_SLOT_HEADERS,
       choices: cellSlots.map(String), required: true, maxLength: 2 }] : []),
-    ...(targetTemperature !== undefined ? [{ id: SAMPLE_TEMPERATURE, title: SAMPLE_TARGET_TITLE,
+    ...(targetTemperature !== undefined ? [{ id: SAMPLE_TEMPERATURE, title: getSampleTargetTitle(),
       aliases: SAMPLE_TARGET_ALIASES, unit: '°C', numeric: true, maxLength: 64 }] : []),
     ...(autoSampler ? samplerRowColumns.map((column) => ({
       id: samplerColumnId(column.field), title: column.title, aliases: [...column.aliases],
@@ -67,13 +68,13 @@ export function samplePasteColumns(template: SampleTemplate, quantified: boolean
     ...(sipper ? sipperRowColumns.map(({ field, title, aliases }) => ({
       id: sipperColumnId(field), title, aliases: [...aliases], unit: 's', numeric: true, maxLength: 64, sipper: true,
     })) : []),
-    { id: 'type', title: '类型', aliases: ['Type', 'Sample Type', '样品类型'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
-    { id: 'description', title: '说明', aliases: ['Description', '样品说明'], maxLength: 1000 },
-    ...(quantified ? [{ id: 'concentration', title: '浓度', aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
-    ...(factorVisible ? [{ id: 'factor', title: '因子', aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
-    { id: 'comments', title: '备注', aliases: ['Comments'], maxLength: 1000 },
+    { id: 'type', title: i18n.t('methods:samplePaste.columns.type'), aliases: ['Type', 'Sample Type'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
+    { id: 'description', title: i18n.t('methods:samplePaste.columns.description'), aliases: ['Description'], maxLength: 1000 },
+    ...(quantified ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
+    ...(factorVisible ? [{ id: 'factor', title: i18n.t('methods:samplePaste.columns.factor'), aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
+    { id: 'comments', title: i18n.t('methods:samplePaste.columns.comments'), aliases: ['Comments'], maxLength: 1000 },
     ...template.columns.map((column, index) => ({
-      id: column.id, title: column.name || `未命名列 ${index + 1}`, custom: true,
+      id: column.id, title: column.name || i18n.t('methods:common.unnamedColumn', { index: index + 1 }), custom: true,
       unit: column.unit, numeric: column.fieldType === 'Number', required: column.required,
       choices: column.fieldType === 'Enum' ? column.choices : undefined, maxLength: 1000,
     })),
@@ -98,7 +99,7 @@ function clipboardDelimiter(text: string): ',' | '\t' | undefined {
 type TableParse = { rows: string[][]; error?: never } | { rows?: never; error: string };
 
 export function parseSampleClipboard(raw: string): TableParse {
-  if (raw.length > SAMPLE_PASTE_MAX_CHARS) return { error: '一次粘贴最多支持 2 Mi 个字符。' };
+  if (raw.length > SAMPLE_PASTE_MAX_CHARS) return { error: i18n.t('methods:samplePaste.maxCharsError') };
   const text = raw.replace(/^\uFEFF/u, '');
   const delimiter = clipboardDelimiter(text);
   const rows: string[][] = [];
@@ -127,21 +128,21 @@ export function parseSampleClipboard(raw: string): TableParse {
         cell += '\n';
       } else cell += ch;
     } else if (ch === delimiter || newline) {
-      if (!finishCell()) return { error: '一次粘贴最多支持 100,000 个单元格。' };
+      if (!finishCell()) return { error: i18n.t('methods:samplePaste.maxCellsError') };
       if (newline) {
         if (ch === '\r' && text[i + 1] === '\n') i++;
         rows.push(row);
         row = [];
       }
     } else if (closedQuote || (ch === '"' && cell.length > 0)) {
-      return { error: `粘贴第 ${rows.length + 1} 行、第 ${row.length + 1} 列的引号格式无效。` };
+      return { error: i18n.t('methods:samplePaste.invalidQuoteFormat', { row: rows.length + 1, column: row.length + 1 }) };
     } else if (ch === '"') quoted = true;
     else cell += ch;
   }
 
-  if (quoted) return { error: `粘贴第 ${rows.length + 1} 行、第 ${row.length + 1} 列的引号未闭合。` };
+  if (quoted) return { error: i18n.t('methods:samplePaste.unclosedQuote', { row: rows.length + 1, column: row.length + 1 }) };
   if (cell.length || closedQuote || row.length) {
-    if (!finishCell()) return { error: '一次粘贴最多支持 100,000 个单元格。' };
+    if (!finishCell()) return { error: i18n.t('methods:samplePaste.maxCellsError') };
     rows.push(row);
   }
   while (rows.at(-1)?.every((value) => value.trim() === '')) rows.pop();
@@ -164,7 +165,7 @@ function mapHeaders(firstRow: string[], columns: PasteColumn[]) {
   const normalized = firstRow.map(normalizeHeader);
   // Hidden accessory headers (including ids) or wrong units must not become positional data.
   const accessoryHeaders = [
-    CELL_SLOT_TITLE, ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, SAMPLE_TARGET_TITLE, ...SAMPLE_TARGET_ALIASES,
+    getCellSlotTitle(), ...CELL_SLOT_HEADERS, SAMPLE_TEMPERATURE, getSampleTargetTitle(), ...SAMPLE_TARGET_ALIASES,
     ...sipperRowColumns.flatMap(({ field, title, aliases }) => [sipperColumnId(field), title, ...aliases]),
     ...samplerRowColumns.flatMap(({ field, title, aliases }) => [samplerColumnId(field), title, ...aliases]),
   ].map(normalizeHeader);
@@ -190,31 +191,31 @@ function validValue(raw: string, column: PasteColumn, concentrationRequired: boo
   const value = raw.trim();
   if (column.sipper) {
     const parsed = sipperPasteValue(raw);
-    return parsed === undefined ? { reason: 'Sipper 时间须使用方法默认值，或 0 至 9999 s。' } : { value: parsed };
+    return parsed === undefined ? { reason: i18n.t('methods:samplePaste.invalidSipperValue') } : { value: parsed };
   }
   const samplerField = samplerRowField(column.id);
   if (samplerField && column.sampler) {
     const parsed = samplerPasteValue(samplerField, raw, column.sampler);
-    return parsed === undefined ? { reason: '自动进样器的值与托盘、归位选项或有效范围不符。' } : { value: parsed };
+    return parsed === undefined ? { reason: i18n.t('methods:samplePaste.invalidSamplerValue') } : { value: parsed };
   }
   if (column.id === SAMPLE_TEMPERATURE) {
     const temperature = sampleTargetValue(value);
-    return temperature === undefined ? { reason: '目标温度应为默认值，或 −5 至 100 °C。' } : { value: temperature ?? '' };
+    return temperature === undefined ? { reason: i18n.t('methods:samplePaste.invalidTemperatureValue') } : { value: temperature ?? '' };
   }
-  if (value.length > column.maxLength || value.includes('\u0000')) return { reason: '值过长或含无效字符。' };
-  if (!value && (column.required || concentrationRequired)) return { reason: '此列不能为空。' };
+  if (value.length > column.maxLength || value.includes('\u0000')) return { reason: i18n.t('methods:samplePaste.tooLongOrInvalid') };
+  if (!value && (column.required || concentrationRequired)) return { reason: i18n.t('methods:samplePaste.requiredEmpty') };
   if (!value) return { value };
   if (column.choices) {
     const exact = column.choices.includes(value) ? value : undefined;
     const matches = column.choices.filter((choice) => choice.toLowerCase() === value.toLowerCase());
-    if (!exact && matches.length !== 1) return { reason: '请选择此列定义的选项。' };
+    if (!exact && matches.length !== 1) return { reason: i18n.t('methods:samplePaste.invalidChoice') };
     return { value: exact ?? matches[0] };
   }
   if (column.numeric) {
     const number = parseNumberDraft(value.replace(/\.(?=[eE]|$)/u, '.0'), { allowScientificNotation: true });
     if (number.status !== 'valid' || number.decimal.order > 28 ||
         (number.decimal.order === 28 && number.decimal.digits.padEnd(29, '0') > '79228162514264337593543950335'))
-      return { reason: '请输入有效数值。' };
+      return { reason: i18n.t('methods:samplePaste.invalidNumber') };
   }
   return { value };
 }
@@ -233,7 +234,7 @@ export function planSamplePaste(
   if (!table.length) return result;
 
   const start = anchor.rowId ? template.rows.findIndex((row) => row.id === anchor.rowId) : template.rows.length;
-  if (start < 0) return { ...result, fatal: '原目标样品行已不在表格中，请重新定位后粘贴。' };
+  if (start < 0) return { ...result, fatal: i18n.t('methods:samplePaste.anchorMissing') };
   const visibleColumns = projectSampleColumns(columns, template.display);
   const focusedColumn = visibleColumns.findIndex(({ id }) => id === anchor.columnId);
   const inferredHeader = table.length > 1 ? mapHeaders(table[0]!, columns) : undefined;
@@ -249,13 +250,13 @@ export function planSamplePaste(
     table.every(([name, type, ...extra]) => name !== undefined && type !== undefined && extra.length === 0 &&
       validValue(name, nameColumn, false).value !== undefined && validValue(type, typeColumn, false).value !== undefined);
   if (interpretSampleIdentityAsData && !canRetry)
-    return { ...result, fatal: '无法从当前行按样品名称和类型粘贴，请重新定位后粘贴。' };
+    return { ...result, fatal: i18n.t('methods:samplePaste.cannotRetryIdentity') };
   if (badHeader >= 0 && !interpretSampleIdentityAsData)
-    return { ...result, fatal: `第 ${badHeader + 1} 列的表头未知、已隐藏、重复或有歧义，请使用可见列的唯一名称后再粘贴。`,
+    return { ...result, fatal: i18n.t('methods:samplePaste.unknownHeader', { column: badHeader + 1 }),
       ...(canRetry ? { canRetrySampleIdentityAsData: true } : {}) };
   const mapping = interpretSampleIdentityAsData ? undefined : headers;
   if (!mapping && anchor.columnId && anchor.columnId !== 'sequence' && focusedColumn < 0)
-    return { ...result, fatal: '原目标列已移除或隐藏。请重新选择目标单元格，或使用明确的表头。' };
+    return { ...result, fatal: i18n.t('methods:samplePaste.anchorColumnMissing') };
   const offset = Math.max(0, focusedColumn);
 
   const rows = [...template.rows];
@@ -286,13 +287,13 @@ export function planSamplePaste(
   function issue(sourceRow: number, sourceColumn: number, reason: string, row?: SampleRow, column?: PasteColumn) {
     result.issues.push({
       sourceRow, sourceColumn, reason, rowId: row?.id, columnId: column?.id,
-      label: column?.title ?? `第 ${sourceColumn} 列`,
+      label: column?.title ?? i18n.t('methods:samplePaste.columnLabel', { column: sourceColumn }),
     });
   }
 
   const first = mapping ? 1 : 0;
   if (table.length - first > SAMPLE_PASTE_MAX_ROWS)
-    return { ...result, fatal: '一次粘贴最多支持 10,000 个数据行。' };
+    return { ...result, fatal: i18n.t('methods:samplePaste.maxRowsError') };
   const existing = rows.length;
   for (let r = first; r < table.length; r++) {
     const values = table[r]!;
@@ -308,7 +309,7 @@ export function planSamplePaste(
     for (const [c, rawValue] of values.entries()) {
       const column = mapping ? mapping[c] : visibleColumns[offset + c];
       if (!column) {
-        if (rawValue.trim()) issue(r + 1, c + 1, '没有对应的可编辑列。', idRow);
+        if (rawValue.trim()) issue(r + 1, c + 1, i18n.t('methods:samplePaste.noEditableColumn'), idRow);
         continue;
       }
       const candidate = validValue(rawValue, column,
@@ -316,17 +317,17 @@ export function planSamplePaste(
       if (candidate.value === undefined) {
         if (column.id === 'cell') {
           rejectedPlacement = true;
-          issue(r + 1, c + 1, '槽位无效，未粘贴此行。请选择已启用的槽位。', idRow, column);
+          issue(r + 1, c + 1, i18n.t('methods:samplePaste.invalidCellRow'), idRow, column);
         } else if (column.sipper) {
           rejectedPlacement = true;
-          issue(r + 1, c + 1, 'Sipper 时间无效，未粘贴此行。', idRow, column);
+          issue(r + 1, c + 1, i18n.t('methods:samplePaste.invalidSipperRow'), idRow, column);
         } else if (column.sampler) {
           rejectedPlacement = true;
-          issue(r + 1, c + 1, '自动进样器设置无效，未粘贴此行。', idRow, column);
+          issue(r + 1, c + 1, i18n.t('methods:samplePaste.invalidSamplerRow'), idRow, column);
         } else if (column.id === SAMPLE_TEMPERATURE) {
           rejectedPlacement = true;
-          issue(r + 1, c + 1, '目标温度无效，未粘贴此行。请输入默认值或 −5 至 100 °C。', idRow, column);
-        } else issue(r + 1, c + 1, candidate.reason ?? '值无效。', idRow, column);
+          issue(r + 1, c + 1, i18n.t('methods:samplePaste.invalidTemperatureRow'), idRow, column);
+        } else issue(r + 1, c + 1, candidate.reason ?? i18n.t('methods:samplePaste.invalidValue'), idRow, column);
       } else accepted.push({ sourceRow: r + 1, sourceColumn: c + 1, column, value: candidate.value });
     }
     if (rejectedPlacement || !accepted.length) continue;
@@ -355,7 +356,7 @@ export function planSamplePaste(
         const groupKey = `${group}:${key}`;
         const previous = groupEdits.get(groupKey);
         if (idRow && members.length > 1 && previous !== undefined && value !== previous) {
-          issue(sourceRow, sourceColumn, '同一重复组不能粘贴互相冲突的名称或类型。', idRow, column);
+          issue(sourceRow, sourceColumn, i18n.t('methods:samplePaste.conflictingGroupIdentity'), idRow, column);
           continue;
         }
         if (value === row[key]) {
@@ -364,7 +365,7 @@ export function planSamplePaste(
         }
         if (key === 'sampleId') {
           if ([...nameOwners.get(value) ?? []].some((owner) => owner !== group)) {
-            issue(sourceRow, sourceColumn, '不同样品组不能使用相同的名称。', idRow, column);
+            issue(sourceRow, sourceColumn, i18n.t('methods:samplePaste.duplicateGroupName'), idRow, column);
             continue;
           }
           nameOwners.get(row.sampleId.trim())?.delete(group);
@@ -422,7 +423,7 @@ export function planSamplePaste(
 
   if (result.lastRowId) {
     const expanded = expandConfiguredSampleGroups(template, rows, methodType, makeId);
-    if (!expanded) return { template, issues: [], editedCells: 0, addedRows: 0, fatal: '无法生成重复样品行，未应用此次粘贴。' };
+    if (!expanded) return { template, issues: [], editedCells: 0, addedRows: 0, fatal: i18n.t('methods:samplePaste.expandReplicatesFailed') };
     result.template = { ...template, rows: expanded };
     result.addedRows += expanded.length - rows.length;
   }

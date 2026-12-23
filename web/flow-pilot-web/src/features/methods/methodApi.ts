@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
 import type { components, operations } from '../../infrastructure/http/generated/schema';
@@ -101,7 +102,7 @@ async function runMethodCommand<T>(
         throw new MethodCommandError(
           error.status,
           error.code,
-          `草稿版本已过期（服务器当前草稿版本 ${extensions.currentDraftVersion}）。当前编辑已保留，请先核对服务器版本或重新打开后再操作。`,
+          i18n.t('methods:api.draftVersionConflict', { version: extensions.currentDraftVersion }),
           [],
           extensions.currentDraftVersion,
           currentDraft,

@@ -13,7 +13,7 @@ function makeMethodRevision(revisionNumber: number, revisionId: string): MethodR
     revisionId,
     methodId: '22222222-2222-2222-2222-222222222201',
     methodCode: 'CHIANTI-VIS',
-    methodName: 'Chianti 可见光方法',
+    methodName: 'Chianti visible method',
     acquisitionType: 'MpWavelengthScan',
     revisionNumber,
     draftVersion: revisionNumber,
@@ -52,25 +52,25 @@ describe('WorkflowDesigner', () => {
     }
     render(<><WorkflowExplorer document={doc} /><WorkflowDesigner document={doc} /></>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '添加科学计算' }));
-    expect(screen.queryByLabelText('调整流程画布和检查器空间')).toBeNull();
-    expect(screen.getByText('草稿提示：至少将一个步骤登记为结果。')).toBeVisible();
-    await user.click(await screen.findByRole('button', { name: '去登记' }));
+    await user.click(screen.getByRole('button', { name: 'Add Scientific calculation' }));
+    expect(screen.queryByLabelText('Resize workflow canvas and inspector')).toBeNull();
+    expect(screen.getByText('Draft hint: Register at least one step as a result.')).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Register now' }));
     const editor = screen.getByRole('dialog');
-    expect(within(editor).getByText('至少将一个步骤登记为结果。')).toBeInTheDocument();
-    const add = within(editor).getByRole('button', { name: '新步骤' });
+    expect(within(editor).getByText('Register at least one step as a result.')).toBeInTheDocument();
+    const add = within(editor).getByRole('button', { name: 'New step' });
     await waitFor(() => expect(add).toHaveFocus());
     await user.click(add);
-    await user.type(within(editor).getByRole('combobox', { name: '表达式' }), '42');
-    await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
-    expect(within(editor).queryByText('至少将一个步骤登记为结果。')).not.toBeInTheDocument();
-    expect(screen.getByText('草稿提示：至少将一个步骤登记为结果。')).toBeInTheDocument();
-    await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
-    expect(screen.queryByText('草稿提示：至少将一个步骤登记为结果。')).toBeNull();
-    expect(screen.getByRole('region', { name: '处理过程摘要' })).toHaveTextContent('Step1');
-    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
-    expect(screen.getByRole('combobox', { name: '表达式' })).toHaveValue('42');
-    expect(screen.getByRole('checkbox', { name: '登记为结果' })).toBeChecked();
+    await user.type(within(editor).getByRole('combobox', { name: 'Expression' }), '42');
+    await user.click(within(editor).getByRole('checkbox', { name: 'Register as result' }));
+    expect(within(editor).queryByText('Register at least one step as a result.')).not.toBeInTheDocument();
+    expect(screen.getByText('Draft hint: Register at least one step as a result.')).toBeInTheDocument();
+    await user.click(within(editor).getByRole('button', { name: 'Apply to draft' }));
+    expect(screen.queryByText('Draft hint: Register at least one step as a result.')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Processing summary' })).toHaveTextContent('Step1');
+    await user.click(screen.getByRole('button', { name: 'Edit processing steps…' }));
+    expect(screen.getByRole('combobox', { name: 'Expression' })).toHaveValue('42');
+    expect(screen.getByRole('checkbox', { name: 'Register as result' })).toBeChecked();
   });
 
   it('shows inline steps without loading or exposing legacy configuration', async () => {
@@ -90,20 +90,20 @@ describe('WorkflowDesigner', () => {
     const doc = createWorkflowDocument(client);
     render(<WorkflowDesigner document={doc} />);
     await waitFor(() => expect(doc.store.getState().loadState).toBe('ready'));
-    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
-    const summary = within(await screen.findByRole('region', { name: '处理过程摘要' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflow canvas' })).getByText('Colour intensity calculation'));
+    const summary = within(await screen.findByRole('region', { name: 'Processing summary' }));
     expect(summary.getByText('A')).toBeInTheDocument();
     expect(summary.queryByText('YVal(420)')).not.toBeInTheDocument();
-    expect(summary.queryByText('读取位置')).not.toBeInTheDocument();
-    fireEvent.click(summary.getByRole('button', { name: '处理详情' }));
-    expect(summary.getByText('读取位置')).toBeVisible();
-    expect(screen.queryByLabelText(/光程/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: '处理配置' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '刷新目录' }));
+    expect(summary.queryByText('Read positions')).not.toBeInTheDocument();
+    fireEvent.click(summary.getByRole('button', { name: 'Processing details' }));
+    expect(summary.getByText('Read positions')).toBeVisible();
+    expect(screen.queryByLabelText(/Path length/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Processing config' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh catalogs' }));
     await waitFor(() => expect(paths.filter(path => path === '/api/methods/revisions').length).toBeGreaterThan(1));
     expect(paths).not.toContain('/api/scientific-calculations/configs');
-    fireEvent.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
-    expect(screen.getByRole('combobox', { name: '表达式' })).toHaveValue('YVal(420)');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit processing steps…' }));
+    expect(screen.getByRole('combobox', { name: 'Expression' })).toHaveValue('YVal(420)');
   });
 
   it('displays the Server revision only for a matching frozen draft', async () => {
@@ -120,7 +120,7 @@ describe('WorkflowDesigner', () => {
         if (path.endsWith('/draft')) return Response.json({ version: 1, definition, positions: {}, latestRevision });
         if (path.endsWith('/revisions') && path.includes('/workflows/')) return Response.json([latestRevision]);
         if (path.endsWith('/snapshot-revision')) return Response.json({ ...latestRevision, plan: { steps: [{
-          id: 'colour', title: '色强计算', processing: { processingConfigSnapshot: {
+          id: 'colour', title: 'Colour intensity calculation', processing: { processingConfigSnapshot: {
             formulaRevision: 'supplied-by-server', sampleFields: [], steps,
             spectrum: { name: 'Spectrum', source: { nodeId: 'scan', portId: 'spectrum' }, unit: 'Abs' },
           } },
@@ -131,47 +131,47 @@ describe('WorkflowDesigner', () => {
     }));
     render(<WorkflowDesigner document={createWorkflowDocument(client)} />);
     const user = userEvent.setup();
-    fireEvent.click(await within(await screen.findByRole('region', { name: '流程画布' })).findByText('色强计算'));
-    await user.click(screen.getByRole('button', { name: '处理详情' }));
+    fireEvent.click(await within(await screen.findByRole('region', { name: 'Workflow canvas' })).findByText('Colour intensity calculation'));
+    await user.click(screen.getByRole('button', { name: 'Processing details' }));
     expect(await screen.findByTitle('supplied-by-server')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
-    fireEvent.change(screen.getByRole('combobox', { name: '表达式' }), { target: { value: 'YVal(424)' } });
-    await user.click(screen.getByRole('button', { name: '应用到草稿' }));
+    await user.click(screen.getByRole('button', { name: 'Edit processing steps…' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Expression' }), { target: { value: 'YVal(424)' } });
+    await user.click(screen.getByRole('button', { name: 'Apply to draft' }));
     expect(screen.queryByTitle('supplied-by-server')).not.toBeInTheDocument();
-    expect(screen.getByText('未冻结')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
-    expect(screen.getByRole('combobox', { name: '表达式' })).toHaveValue('YVal(424)');
-    await user.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.getByText('Not frozen')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Edit processing steps…' }));
+    expect(screen.getByRole('combobox', { name: 'Expression' })).toHaveValue('YVal(424)');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
 
-    await user.click(screen.getByRole('button', { name: '已发布修订' }));
-    await user.click(await screen.findByRole('button', { name: '查看处理步骤…' }));
-    expect(screen.getByLabelText('表达式')).toHaveValue('YVal(420)');
-    expect(screen.getByLabelText('表达式')).toHaveAttribute('readonly');
-    expect(screen.queryByRole('button', { name: '应用到草稿' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Published revisions' }));
+    await user.click(await screen.findByRole('button', { name: 'View processing steps…' }));
+    expect(screen.getByLabelText('Expression')).toHaveValue('YVal(420)');
+    expect(screen.getByLabelText('Expression')).toHaveAttribute('readonly');
+    expect(screen.queryByRole('button', { name: 'Apply to draft' })).not.toBeInTheDocument();
   });
 
   it('locates an upstream node without editing and only rebinds the chosen input', async () => {
     const doc = createWorkflowDocument();
     render(<WorkflowDesigner document={doc} />);
     const user = userEvent.setup();
-    const canvas = within(screen.getByRole('region', { name: '流程画布' }));
-    fireEvent.click(canvas.getByText('色强计算'));
-    await user.click(screen.getByRole('button', { name: '定位上游' }));
-    expect(screen.getByRole('combobox', { name: '已发布采集方法' })).toBeVisible();
+    const canvas = within(screen.getByRole('region', { name: 'Workflow canvas' }));
+    fireEvent.click(canvas.getByText('Colour intensity calculation'));
+    await user.click(screen.getByRole('button', { name: 'Locate upstream' }));
+    expect(screen.getByRole('combobox', { name: 'Published acquisition method' })).toBeVisible();
     expect(doc.session.closeState()).toBe('clean');
 
-    fireEvent.click(canvas.getByText('色强计算'));
-    await user.click(screen.getByRole('button', { name: '更换绑定' }));
+    fireEvent.click(canvas.getByText('Colour intensity calculation'));
+    await user.click(screen.getByRole('button', { name: 'Change binding' }));
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.getByRole('button', { name: '更换绑定' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change binding' })).toHaveFocus());
     expect(doc.session.closeState()).toBe('clean');
-    await user.click(screen.getByRole('button', { name: '更换绑定' }));
-    await user.click(await screen.findByRole('option', { name: '未绑定' }));
+    await user.click(screen.getByRole('button', { name: 'Change binding' }));
+    await user.click(await screen.findByRole('option', { name: 'Unbound' }));
     expect(doc.store.getState().bindings).toEqual([chiantiDefinition.bindings[1]]);
     fireEvent.click(canvas.getByText('result.register'));
-    expect(screen.getByRole('checkbox', { name: '色强计算' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Colour intensity calculation' })).toBeChecked();
     fireEvent.click(canvas.getByText('manual.confirm'));
-    expect(screen.getByLabelText('确认说明')).toHaveValue('完成制样并确认样品已就绪。');
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Complete sample preparation and confirm the sample is ready.');
   });
 
   it('locates current node and expression errors, then invalidates a pass after an edit', async () => {
@@ -184,8 +184,8 @@ describe('WorkflowDesigner', () => {
       ],
     };
     const issues = [
-      { code: 'MethodRequired', message: '请选择采集方法。', nodeId: 'scan', field: 'methodRevisionId' },
-      { code: 'Unknown', message: '变量不存在。', nodeId: 'colour', stepNumber: 2, field: 'expression', start: 6, length: 9 },
+      { code: 'MethodRequired', message: 'Select an acquisition method.', nodeId: 'scan', field: 'methodRevisionId' },
+      { code: 'Unknown', message: 'Variable does not exist.', nodeId: 'colour', stepNumber: 2, field: 'expression', start: 6, length: 9 },
     ];
     const client = createWorkflowClient(createApiClient({
       fetchImpl: async input => {
@@ -197,31 +197,31 @@ describe('WorkflowDesigner', () => {
     }));
     render(<WorkflowDesigner document={createWorkflowDocument(client)} />);
     const user = userEvent.setup();
-    const inspector = within(await screen.findByRole('complementary', { name: '流程检查器' }));
-    expect(inspector.getByText('未校验')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    expect(await inspector.findByRole('tab', { name: /校验.*1/ })).toBeVisible();
-    await user.click(inspector.getByRole('tab', { name: '属性' }));
-    expect(inspector.getByText('请选择采集方法。')).toBeVisible();
-    await user.click(inspector.getByRole('button', { name: /定位.*请选择采集方法/ }));
-    await waitFor(() => expect(inspector.getByRole('combobox', { name: '已发布采集方法' })).toHaveFocus());
+    const inspector = within(await screen.findByRole('complementary', { name: 'Workflow inspector' }));
+    expect(inspector.getByText('Unvalidated')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Validate definition' }));
+    expect(await inspector.findByRole('tab', { name: /Validation.*1/ })).toBeVisible();
+    await user.click(inspector.getByRole('tab', { name: 'Properties' }));
+    expect(inspector.getByText('Select an acquisition method.')).toBeVisible();
+    await user.click(inspector.getByRole('button', { name: /Locate.*Select an acquisition method/ }));
+    await waitFor(() => expect(inspector.getByRole('combobox', { name: 'Published acquisition method' })).toHaveFocus());
 
-    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
-    expect(inspector.getByText('变量不存在。')).toBeVisible();
-    await user.click(inspector.getByRole('button', { name: /定位.*变量不存在/ }));
-    const expression = screen.getByRole('combobox', { name: '表达式' }) as HTMLTextAreaElement;
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflow canvas' })).getByText('Colour intensity calculation'));
+    expect(inspector.getByText('Variable does not exist.')).toBeVisible();
+    await user.click(inspector.getByRole('button', { name: /Locate.*Variable does not exist/ }));
+    const expression = screen.getByRole('combobox', { name: 'Expression' }) as HTMLTextAreaElement;
     await waitFor(() => expect(expression).toHaveFocus());
     expect(expression.value.slice(expression.selectionStart, expression.selectionEnd)).toBe('[Missing]');
-    await user.click(screen.getByRole('button', { name: '关闭' }));
+    await user.click(screen.getByRole('button', { name: 'Close' }));
 
     issues.length = 0;
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    expect(await inspector.findByText('定义校验通过。')).toBeVisible();
-    await user.click(inspector.getByRole('tab', { name: '属性' }));
-    expect(inspector.getByText('校验通过')).toBeVisible();
-    fireEvent.change(inspector.getByLabelText('节点名称'), { target: { value: '新计算' } });
-    expect(inspector.getByText('需重新校验')).toBeVisible();
-    expect(inspector.queryByText('校验通过')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Validate definition' }));
+    expect(await inspector.findByText('Definition is valid.')).toBeVisible();
+    await user.click(inspector.getByRole('tab', { name: 'Properties' }));
+    expect(inspector.getByText('Valid')).toBeVisible();
+    fireEvent.change(inspector.getByLabelText('Node name'), { target: { value: 'New calculation' } });
+    expect(inspector.getByText('Needs revalidation')).toBeVisible();
+    expect(inspector.queryByText('Valid')).not.toBeInTheDocument();
   });
 
   it('keeps the registration hint local until validation, then shows the server diagnosis once and locates its control', async () => {
@@ -229,9 +229,9 @@ describe('WorkflowDesigner', () => {
     definition.nodes[2].config = {
       numericVariables: [], steps: [{ name: 'A', expression: '1', registerResult: false }],
     };
-    const message = '至少将一个步骤登记为结果。';
+    const message = 'Register at least one step as a result.';
     const issues = [
-      { code: 'MethodRequired', message: '请选择采集方法。', nodeId: 'scan', field: 'methodRevisionId' },
+      { code: 'MethodRequired', message: 'Select an acquisition method.', nodeId: 'scan', field: 'methodRevisionId' },
       { code: 'ResultRequired', message, nodeId: 'colour', stepNumber: 1, field: 'registerResult' },
     ];
     const client = createWorkflowClient(createApiClient({ fetchImpl: async input => {
@@ -242,27 +242,27 @@ describe('WorkflowDesigner', () => {
     } }));
     render(<WorkflowDesigner document={createWorkflowDocument(client)} />);
     const user = userEvent.setup();
-    const inspector = within(await screen.findByRole('complementary', { name: '流程检查器' }));
-    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
-    expect(inspector.getByText('未校验')).toBeVisible();
-    expect(inspector.getByRole('tab', { name: '校验' })).toBeVisible();
-    expect(inspector.getByText(`草稿提示：${message}`)).toBeVisible();
-    await user.click(inspector.getByRole('button', { name: '去登记' }));
+    const inspector = within(await screen.findByRole('complementary', { name: 'Workflow inspector' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflow canvas' })).getByText('Colour intensity calculation'));
+    expect(inspector.getByText('Unvalidated')).toBeVisible();
+    expect(inspector.getByRole('tab', { name: 'Validation' })).toBeVisible();
+    expect(inspector.getByText(`Draft hint: ${message}`)).toBeVisible();
+    await user.click(inspector.getByRole('button', { name: 'Register now' }));
     let editor = within(screen.getByRole('dialog'));
-    await waitFor(() => expect(editor.getByRole('checkbox', { name: '登记为结果' })).toHaveFocus());
-    await user.click(editor.getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(editor.getByRole('checkbox', { name: 'Register as result' })).toHaveFocus());
+    await user.click(editor.getByRole('button', { name: 'Close' }));
 
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    await user.click(await inspector.findByRole('tab', { name: '校验 (1)' }));
-    expect(inspector.getByRole('button', { name: /定位 · 色强计算.*登记为结果/ })).toBeVisible();
-    expect(inspector.getByRole('button', { name: /定位 · .*请选择采集方法/ })).toBeVisible();
-    await user.click(inspector.getByRole('tab', { name: '属性' }));
-    expect(inspector.queryByText(`草稿提示：${message}`)).toBeNull();
-    expect(inspector.queryByRole('button', { name: '去登记' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Validate definition' }));
+    await user.click(await inspector.findByRole('tab', { name: 'Validation (1)' }));
+    expect(inspector.getByRole('button', { name: /Locate · Colour intensity calculation.*result/ })).toBeVisible();
+    expect(inspector.getByRole('button', { name: /Locate · .*Select an acquisition method/ })).toBeVisible();
+    await user.click(inspector.getByRole('tab', { name: 'Properties' }));
+    expect(inspector.queryByText(`Draft hint: ${message}`)).toBeNull();
+    expect(inspector.queryByRole('button', { name: 'Register now' })).toBeNull();
     expect(inspector.getAllByText(message)).toHaveLength(1);
-    await user.click(inspector.getByRole('button', { name: /定位 · 色强计算.*登记为结果/ }));
+    await user.click(inspector.getByRole('button', { name: /Locate · Colour intensity calculation.*result/ }));
     editor = within(screen.getByRole('dialog'));
-    await waitFor(() => expect(editor.getByRole('checkbox', { name: '登记为结果' })).toHaveFocus());
+    await waitFor(() => expect(editor.getByRole('checkbox', { name: 'Register as result' })).toHaveFocus());
   });
 
   it('keeps pathlengthDraft as a string when typing 0, decimals, or invalid text without snapping', async () => {
@@ -273,13 +273,13 @@ describe('WorkflowDesigner', () => {
 
     render(<WorkflowDesigner document={doc} />);
 
-    const input = screen.getByLabelText(/光程 \(mm\)/) as HTMLInputElement;
+    const input = screen.getByLabelText(/Path length \(mm\)/) as HTMLInputElement;
     expect(input.value).toBe('2');
 
     // Typing '0' must keep '0' visible instead of snapping to ''
     fireEvent.change(input, { target: { value: '0' } });
     expect(input.value).toBe('0');
-    expect(screen.getByText('光程须大于 0。')).toBeInTheDocument();
+    expect(screen.getByText('Path length must be greater than 0.')).toBeInTheDocument();
 
     // Typing '0.' then '0.5' must not snap back to '' or 0
     fireEvent.change(input, { target: { value: '0.' } });
@@ -316,7 +316,7 @@ describe('WorkflowDesigner', () => {
 
     let revisions = [rev1];
     const configs: PublishedProcessingConfigSummary[] = [
-      { configId: 'wine-colour-intensity/v1', displayName: '红酒色强 (v1)', formulaRevision: 'wine-colour-intensity/v1', outputUnit: 'Abs', referencePathLengthMm: 10 },
+      { configId: 'wine-colour-intensity/v1', displayName: 'Wine colour intensity (v1)', formulaRevision: 'wine-colour-intensity/v1', outputUnit: 'Abs', referencePathLengthMm: 10 },
     ];
     const draft: WorkflowDraftResponse = {
       version: 1,
@@ -361,10 +361,10 @@ describe('WorkflowDesigner', () => {
 
     // Subtle manual refresh button refreshes catalogs
     revisions = [rev1, rev2, rev3, rev4];
-    await user.click(screen.getByRole('button', { name: '刷新目录' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh catalogs' }));
     await waitFor(() => expect(doc.store.getState().methodRevisions).toHaveLength(4));
 
-    await user.click(screen.getByRole('combobox', { name: '已发布采集方法' }));
+    await user.click(screen.getByRole('combobox', { name: 'Published acquisition method' }));
     const listbox = await screen.findByRole('listbox');
     expect(within(listbox).getByText(/V4/)).toBeInTheDocument();
   });
@@ -392,23 +392,23 @@ describe('WorkflowDesigner', () => {
 
     const open = createWorkflowDocument(client);
     const first = render(<WorkflowDesigner document={open} visible />);
-    const picker = () => screen.getByRole('combobox', { name: '已发布采集方法' });
-    expect(await screen.findByRole('combobox', { name: '已发布采集方法' })).toHaveTextContent('V1');
+    const picker = () => screen.getByRole('combobox', { name: 'Published acquisition method' });
+    expect(await screen.findByRole('combobox', { name: 'Published acquisition method' })).toHaveTextContent('V1');
     act(() => open.markMethodArchived(pinned.methodId));
-    expect(picker()).toHaveTextContent('已归档，固定修订');
+    expect(picker()).toHaveTextContent('archived, pinned');
     await act(() => open.refreshCatalogs()); // Simulate an older response already in flight.
-    expect(picker()).toHaveTextContent('已归档，固定修订');
+    expect(picker()).toHaveTextContent('archived, pinned');
     expect(open.session.closeState()).toBe('clean');
     first.unmount();
 
     vi.mocked(client.listMethodRevisions).mockResolvedValue([archivedPin, active]);
     const reopened = createWorkflowDocument(client);
     render(<WorkflowDesigner document={reopened} visible />);
-    expect(await screen.findByRole('combobox', { name: '已发布采集方法' })).toHaveTextContent('已归档，固定修订');
+    expect(await screen.findByRole('combobox', { name: 'Published acquisition method' })).toHaveTextContent('archived, pinned');
     expect(reopened.session.closeState()).toBe('clean');
     await user.click(picker());
     const options = within(await screen.findByRole('listbox'));
-    expect(options.getByRole('option', { name: /V1.*已归档/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(options.getByRole('option', { name: /V1.*archived/ })).toHaveAttribute('aria-disabled', 'true');
     await user.click(options.getByRole('option', { name: /Active revision.*V2/ }));
     expect(picker()).toHaveTextContent('Active revision');
     await user.click(picker());

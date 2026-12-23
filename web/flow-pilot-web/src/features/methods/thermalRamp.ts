@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft, shiftDecimal, type NumberRules } from '../../shared/ui/inputs/numberDraft';
 import type { MethodValidationIssue } from './methodApi';
@@ -12,14 +13,14 @@ export const thermalPath = 'configuration.ramp';
 export const thermalWavelengthPath = 'configuration.wavelengthNm';
 export const maxThermalStages = 100;
 export const thermalColumns = [
-  { field: 'startTemperatureC', label: '起始', units: '°C' },
-  { field: 'targetTemperatureC', label: '终止', units: '°C' },
-  { field: 'rampRateCPerMin', label: '速率', units: '°C/min' },
-  { field: 'intervalTemperatureC', label: '采点间隔', units: '°C' },
-  { field: 'toleranceTemperatureC', label: '容差', units: '°C' },
-  { field: 'waitSeconds', label: '等待', units: 'min' },
-  { field: 'holdSeconds', label: '保温', units: 'min' },
-  { field: 'cycles', label: '循环次数', units: '' },
+  { field: 'startTemperatureC', get label() { return i18n.t('methods:thermalRamp.columns.startTemperatureC'); }, units: '°C' },
+  { field: 'targetTemperatureC', get label() { return i18n.t('methods:thermalRamp.columns.targetTemperatureC'); }, units: '°C' },
+  { field: 'rampRateCPerMin', get label() { return i18n.t('methods:thermalRamp.columns.rampRateCPerMin'); }, units: '°C/min' },
+  { field: 'intervalTemperatureC', get label() { return i18n.t('methods:thermalRamp.columns.intervalTemperatureC'); }, units: '°C' },
+  { field: 'toleranceTemperatureC', get label() { return i18n.t('methods:thermalRamp.columns.toleranceTemperatureC'); }, units: '°C' },
+  { field: 'waitSeconds', get label() { return i18n.t('methods:thermalRamp.columns.waitSeconds'); }, units: 'min' },
+  { field: 'holdSeconds', get label() { return i18n.t('methods:thermalRamp.columns.holdSeconds'); }, units: 'min' },
+  { field: 'cycles', get label() { return i18n.t('methods:thermalRamp.columns.cycles'); }, units: '' },
 ] as const;
 export type ThermalField = typeof thermalColumns[number]['field'];
 type DurationField = 'waitSeconds' | 'holdSeconds';
@@ -93,7 +94,7 @@ function invalid(field: string, message: string): MethodValidationIssue {
 export function readThermalWavelength(raw: string) {
   const text = normalizeThermalDecimal(raw, { min: 190, max: 1100 });
   return text !== null ? { text, value: Number(text), issues: [] }
-    : { text: null, value: null, issues: [invalid(thermalWavelengthPath, '波长须为 190 到 1100 nm。')] };
+    : { text: null, value: null, issues: [invalid(thermalWavelengthPath, i18n.t('methods:thermalRamp.draft.invalidWavelength'))] };
 }
 
 export type CompleteThermalStage = ThermalStage & {
@@ -124,37 +125,38 @@ export function readThermalDraft(rows: readonly ThermalDraftRow[]) {
   const stages: CompleteThermalStage[] = [];
   const decimalText: ThermalRampDecimalText[] = [];
   if (!rows.length || rows.length > maxThermalStages) {
-    issues.push(invalid(thermalPath, '温度程序需要 1 到 100 个阶段。'));
+    issues.push(invalid(thermalPath, i18n.t('methods:thermalRamp.draft.invalidStageCount')));
     return { issues, stages, decimalText };
   }
   const ids = new Set<string>();
   rows.forEach((row, index) => {
-    const issue = (field: string, message: string) => issues.push(invalid(thermalStagePath(index, field), `阶段 ${index + 1}：${message}`));
+    const issue = (field: string, message: string) =>
+      issues.push(invalid(thermalStagePath(index, field), i18n.t('methods:thermalRamp.draft.stagePrefix', { index: index + 1, message })));
     const before = issues.length;
-    if (!row.id || ids.has(row.id)) issue('id', '需要唯一阶段标识。');
+    if (!row.id || ids.has(row.id)) issue('id', i18n.t('methods:thermalRamp.draft.uniqueId'));
     ids.add(row.id);
     const range = (field: ThermalField, min: number, max: number, message: string) => {
       const value = normalizeThermalDecimal(row[field], { min, max, integer: field === 'cycles' });
       if (value === null) issue(field, message);
       return value;
     };
-    const start = range('startTemperatureC', -5, 100, '起始温度须为 -5 到 100 °C。');
-    const end = range('targetTemperatureC', -5, 100, '终止温度须为 -5 到 100 °C。');
-    const rate = range('rampRateCPerMin', 0, 100, '速率须大于 0 且不超过 100 °C/min。');
-    if (rate === '0') issue('rampRateCPerMin', '速率须大于 0 °C/min。');
-    const interval = range('intervalTemperatureC', 0, Infinity, '采点间隔须大于 0 °C。');
-    if (interval === '0') issue('intervalTemperatureC', '采点间隔须大于 0 °C。');
+    const start = range('startTemperatureC', -5, 100, i18n.t('methods:thermalRamp.draft.invalidStart'));
+    const end = range('targetTemperatureC', -5, 100, i18n.t('methods:thermalRamp.draft.invalidEnd'));
+    const rate = range('rampRateCPerMin', 0, 100, i18n.t('methods:thermalRamp.draft.invalidRate'));
+    if (rate === '0') issue('rampRateCPerMin', i18n.t('methods:thermalRamp.draft.ratePositive'));
+    const interval = range('intervalTemperatureC', 0, Infinity, i18n.t('methods:thermalRamp.draft.intervalPositive'));
+    if (interval === '0') issue('intervalTemperatureC', i18n.t('methods:thermalRamp.draft.intervalPositive'));
     // Server retains the existing CLR Decimal subtraction and is authoritative at this boundary.
     else if (interval !== null && start !== null && end !== null && Number(interval) > Math.abs(Number(end) - Number(start)))
-      issue('intervalTemperatureC', '采点间隔不能超过升降温范围。');
-    const tolerance = range('toleranceTemperatureC', 0.1, 2, '容差须为 0.1 到 2 °C。');
+      issue('intervalTemperatureC', i18n.t('methods:thermalRamp.draft.intervalExceedsSpan'));
+    const tolerance = range('toleranceTemperatureC', 0.1, 2, i18n.t('methods:thermalRamp.draft.invalidTolerance'));
     if (tolerance !== null && interval !== null && interval !== '0' && scaledDecimal(tolerance) >= scaledDecimal(interval))
-      issue('toleranceTemperatureC', '容差须小于采点间隔。');
+      issue('toleranceTemperatureC', i18n.t('methods:thermalRamp.draft.toleranceLessThanInterval'));
     const wait = readDuration(row, 'waitSeconds');
-    if (wait === null) issue('waitSeconds', '等待须为 0 到 60 分钟内的有效数值。');
+    if (wait === null) issue('waitSeconds', i18n.t('methods:thermalRamp.draft.invalidWait'));
     const hold = readDuration(row, 'holdSeconds');
-    if (hold === null) issue('holdSeconds', '保温须为 0 到 60 分钟内的有效数值。');
-    const cycles = range('cycles', 1, 100, '循环次数须为 1 到 100 的整数。');
+    if (hold === null) issue('holdSeconds', i18n.t('methods:thermalRamp.draft.invalidHold'));
+    const cycles = range('cycles', 1, 100, i18n.t('methods:thermalRamp.draft.invalidCycles'));
     if (issues.length !== before || start === null || end === null || rate === null || interval === null
       || tolerance === null || wait === null || hold === null || cycles === null) return;
     decimalText.push({ id: row.id, startTemperatureC: start, targetTemperatureC: end, rampRateCPerMin: rate,

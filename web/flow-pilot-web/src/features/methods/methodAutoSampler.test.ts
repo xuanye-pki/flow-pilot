@@ -62,7 +62,7 @@ describe('legacy autosampler method configuration', () => {
     const hidden = samplePasteColumns(template, false, true);
     for (const name of ['autoSampler.position', 'asSampleCell', 'ASPROBEDEPTH (mm) *']) {
       const rejected = planSamplePaste(template, name + '\n13', hidden, anchor);
-      expect(rejected.fatal).toContain('表头未知');
+      expect(rejected.fatal).toContain('unknown, hidden, duplicate, or ambiguous');
       expect(rejected.template).toBe(template);
     }
     const visible = samplePasteColumns(template, false, true, undefined, undefined, samplerLayout(active, capability));

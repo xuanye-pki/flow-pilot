@@ -1,0 +1,132 @@
+{
+  "brand": {
+    "name": "Flow Pilot"
+  },
+  "nav": {
+    "activityBarAriaLabel": "Workbench activity bar",
+    "explorerAriaLabel": "Workspace navigation",
+    "collapseHint": "Collapse (Ctrl+B)",
+    "collapseTooltip": "Collapse navigation (Ctrl+B)",
+    "expandTooltip": "Expand navigation (Ctrl+B)",
+    "collapseAriaLabel": "Collapse system navigation",
+    "expandAriaLabel": "Expand system navigation",
+    "openItem": "Open {{title}}",
+    "groups": {
+      "laboratory": "Laboratory",
+      "workflow": "Workflows",
+      "system": "Devices & System"
+    },
+    "documents": {
+      "measurement": "Standalone Measurement",
+      "instruments": "Instruments",
+      "history": "Acquisition History",
+      "recovery": "Status & Recovery",
+      "methods": "Method Library",
+      "workflowDesigner": "Workflow Designer",
+      "workflowRuns": "Workflow Runs",
+      "workflowRunTitle": "Run · {{sample}}"
+    }
+  },
+  "toolbar": {
+    "mockEnvironment": "Mock environment",
+    "densityStandard": "Standard density",
+    "densityCompact": "Compact density",
+    "switchToStandard": "Switch to standard density",
+    "switchToCompact": "Switch to compact density",
+    "switchToLight": "Switch to light theme",
+    "switchToDark": "Switch to dark theme"
+  },
+  "telemetry": {
+    "regionAriaLabel": "Instrument status",
+    "wavelength": "λ",
+    "signal": "Signal",
+    "slit": "Slit",
+    "accessoryDetails": "Accessory details",
+    "warning": "Warning",
+    "lampUv": "UV lamp (deuterium)",
+    "lampVisible": "Visible lamp (tungsten)",
+    "lampState": "{{name}}: {{state}}",
+    "on": "On",
+    "off": "Off",
+    "temperature": "Temp",
+    "controller": "Controller",
+    "monitorChannel": "Monitor channel",
+    "targetTemp": "Target temp",
+    "blockTemp": "Block temp",
+    "probe1": "Probe 1",
+    "probe2": "Probe 2",
+    "status": "Status",
+    "vial": "Vial",
+    "autoSampler": "Autosampler",
+    "probeDepth": "Probe depth",
+    "cell": "Cell",
+    "cellChangerModel": "Cell changer model",
+    "stirrer": "Stirrer",
+    "sipper": "Sipper"
+  },
+  "tabs": {
+    "listAriaLabel": "Workbench documents",
+    "readOnlyTitle": "{{title}} (Read-only)",
+    "dirtyTitle": "{{title}} (Unsaved changes)",
+    "unsavedIndicator": "Unsaved changes",
+    "unpinNamed": "Unpin {{title}}",
+    "unpin": "Unpin",
+    "pinNamed": "Pin {{title}}",
+    "pinTab": "Pin tab",
+    "unpinTab": "Unpin tab",
+    "closeNamed": "Close {{title}}",
+    "closeFromListNamed": "Close {{title}} from list",
+    "close": "Close",
+    "scrollLeft": "Scroll tabs left",
+    "scrollRight": "Scroll tabs right",
+    "allOpenTabs": "All open tabs",
+    "closeOtherUnpinned": "Close other unpinned tabs"
+  },
+  "statusBar": {
+    "ariaLabel": "Workbench status",
+    "mockData": "Mock data · No instrument connected",
+    "shortcutsWithSession": "Ctrl+S Save · Ctrl+Z / Ctrl+Y Undo/Redo · Ctrl+B Sidebar",
+    "shortcutsDefault": "Ctrl+B Sidebar",
+    "serverStatus": "Server {{state}}",
+    "serverOk": "available",
+    "serverCheck": "needs check",
+    "signalRStatus": "SignalR {{state}}",
+    "signalConnecting": "connecting",
+    "signalConnected": "connected",
+    "signalReconnecting": "reconnecting",
+    "signalDisconnected": "disconnected",
+    "acceptingWork": "Accepting acquisitions",
+    "workRestricted": "Acquisitions restricted",
+    "noInstrument": "No instrument selected"
+  },
+  "loading": {
+    "explorer": "Opening explorer…",
+    "document": "Opening document…"
+  },
+  "closeDialog": {
+    "title": "Save draft for {{title}}?",
+    "body": "Document <1>{{title}}</1> has unsaved changes.",
+    "consequencesHeading": "Consequences",
+    "consequenceSave": "Saving stores the current draft only; it does not publish a revision or start acquisition.",
+    "consequenceClose": "Closing this tab does not stop active acquisitions or workflow runs.",
+    "cancel": "Cancel close",
+    "discard": "Discard changes",
+    "saveAndClose": "Save & close"
+  },
+  "sessions": {
+    "skippedBusy": "Skipped documents currently being processed: {{names}}",
+    "resolveEdit": "Apply or cancel edits in \"{{title}}\" first.",
+    "resolveEditWithSkipped": "Apply or cancel edits in \"{{title}}\" first. Skipped documents currently being processed: {{names}}",
+    "cannotCloseBusy": "Cannot close document currently being processed: {{title}}",
+    "cannotCloseBusyWithSkipped": "Cannot close document currently being processed: {{title}}. Skipped documents currently being processed: {{names}}"
+  },
+  "desktop": {
+    "controlsAriaLabel": "Window controls",
+    "minimize": "Minimize",
+    "restore": "Restore window",
+    "maximize": "Maximize",
+    "close": "Close window",
+    "saveBeforeExit": "Save or close documents with unfinished edits before exiting.",
+    "actionFailed": "Window action failed."
+  }
+}

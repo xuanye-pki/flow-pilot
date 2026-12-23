@@ -186,20 +186,20 @@ it('opens single-entry live workspaces without a sidebar', async () => {
   });
   render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
-  const activity = within(screen.getByRole('navigation', { name: '工作台活动栏' }));
-  const navButtons = activity.getAllByRole('button').filter((button) => button.getAttribute('aria-label')?.startsWith('打开'));
-  expect(navButtons.at(-1)).toHaveAccessibleName('打开 仪器管理');
-  expect(activity.getByRole('button', { name: '收起系统导航' })).toBeInTheDocument();
-  expect(activity.getByText('实验室')).toBeInTheDocument();
-  expect(activity.getByText('工作流')).toBeInTheDocument();
-  expect(activity.getByText('设备与系统')).toBeInTheDocument();
-  expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
-  for (const title of ['采集历史', '仪器管理', '状态与恢复', '独立测量']) {
-    const entry = activity.getByRole('button', { name: `打开 ${title}` });
+  const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
+  const navButtons = activity.getAllByRole('button').filter((button) => button.getAttribute('aria-label')?.startsWith('Open '));
+  expect(navButtons.at(-1)).toHaveAccessibleName('Open Instruments');
+  expect(activity.getByRole('button', { name: 'Collapse system navigation' })).toBeInTheDocument();
+  expect(activity.getByText('Laboratory')).toBeInTheDocument();
+  expect(activity.getByText('Workflows')).toBeInTheDocument();
+  expect(activity.getByText('Devices & System')).toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
+  for (const title of ['Acquisition History', 'Instruments', 'Status & Recovery', 'Standalone Measurement']) {
+    const entry = activity.getByRole('button', { name: `Open ${title}` });
     await user.click(entry);
     expect(entry).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('tab', { name: title })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
   }
 }, 15_000);
 
@@ -230,22 +230,22 @@ it('opens an independent historical document without changing the live scan or s
 
   render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
   await waitFor(() => expect(realtime.subscribedAcquisitions).toContain(live.acquisitionId));
-  await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
-  await screen.findByRole('heading', { name: '采集历史', level: 1 }, { timeout: 5_000 });
+  await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+  await screen.findByRole('heading', { name: 'Acquisition History', level: 1 }, { timeout: 5_000 });
   await user.click(await screen.findByRole('button', { name: 'Archive-01' }, { timeout: 5_000 }));
   expect(await screen.findByRole('heading', { name: 'Archive-01', level: 1 })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('link', { name: 'Download .sp' })).toHaveAttribute('href', file.downloadUrl));
   expect(realtime.subscribedAcquisitions).not.toContain(history.acquisitionId);
 
-  const openHistory = screen.getByRole('button', { name: '打开 采集历史' });
+  const openHistory = screen.getByRole('button', { name: 'Open Acquisition History' });
   expect(openHistory).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.queryByRole('complementary', { name: '工作区导航' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
   await user.click(openHistory);
-  expect(screen.getByRole('tab', { name: '采集历史' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Acquisition History' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('tab', { name: 'Archive-01' })).toBeInTheDocument();
 
-  await user.click(screen.getByRole('tab', { name: '独立测量' }));
-  await user.click(screen.getByRole('button', { name: '停止扫描' }));
+  await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+  await user.click(screen.getByRole('button', { name: 'Stop scan' }));
   expect(apiClient.stopAcquisition).toHaveBeenCalledWith(live.acquisitionId, expect.any(String));
 }, 12_000);
 
@@ -323,15 +323,15 @@ describe('Workbench acquisition', () => {
 
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
 
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Open Status & Recovery' }));
     expect(await screen.findByText('Online')).toBeInTheDocument();
     expect(await screen.findByText(/GA · S\/N L35-9901/)).toBeInTheDocument();
     expect(screen.getByText('host-1 (Gen 2/1)')).toBeInTheDocument();
     expect(screen.getByText(/Blocked \(Persistence not configured\)/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
+    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
     expect(await screen.findByRole('alert', {}, { timeout: 5_000 })).toHaveTextContent(/PostgreSQL persistence is not configured/);
-    expect(screen.queryByText('暂无采集记录')).not.toBeInTheDocument();
+    expect(screen.queryByText('No acquisitions yet')).not.toBeInTheDocument();
   });
 
   it('marks failed status as unknown, blocks stale readiness, and recovers after manual resync', async () => {
@@ -347,7 +347,7 @@ describe('Workbench acquisition', () => {
       return Response.json({ items: [], totalCount: 0 });
     });
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
+    await user.click(screen.getByRole('button', { name: 'Open Status & Recovery' }));
     await screen.findByText('Open (Ready)');
 
     failStatus = true;
@@ -356,11 +356,11 @@ describe('Workbench acquisition', () => {
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.queryByText(/GA · S\/N L35-9901/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Unknown')).toHaveLength(2);
-    await user.click(screen.getByRole('tab', { name: '独立测量' }));
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
 
     failStatus = false;
-    await user.click(screen.getByRole('tab', { name: '状态与恢复' }));
+    await user.click(screen.getByRole('tab', { name: 'Status & Recovery' }));
     await user.click(screen.getByRole('button', { name: /Resync Authoritative State/i }));
     expect(await screen.findByText('Open (Ready)')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -446,13 +446,13 @@ describe('Workbench acquisition', () => {
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
     });
 
-    const sampleInput = screen.getByLabelText(/样品名称/);
+    const sampleInput = screen.getByLabelText(/Sample name/);
     await user.clear(sampleInput);
     await user.type(sampleInput, 'Live-Wine-Sample');
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
 
     await waitFor(() => {
       expect(apiClient.startAcquisition).toHaveBeenCalledTimes(1);
@@ -488,11 +488,11 @@ describe('Workbench acquisition', () => {
       });
     });
 
-    expect(await screen.findByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
-    expect(screen.getByText('实时预览', { exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'Spectrum plot, 3 data points' })).toBeInTheDocument();
+    expect(screen.getByText('Live preview', { exact: true })).toBeInTheDocument();
 
     // Click Stop button while Running.
-    const stopButton = screen.getByRole('button', { name: '停止扫描' });
+    const stopButton = screen.getByRole('button', { name: 'Stop scan' });
     expect(stopButton).toBeEnabled();
     await user.click(stopButton);
     expect(apiClient.stopAcquisition).toHaveBeenCalledWith(runningAcq.acquisitionId, expect.any(String));
@@ -518,7 +518,7 @@ describe('Workbench acquisition', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
+      expect(screen.getByText('Recorded acquisition', { exact: true })).toBeInTheDocument();
       expect(screen.getByText(/deadbeef0123456789abcdef/i)).toBeInTheDocument();
     });
   });
@@ -583,7 +583,7 @@ describe('Workbench acquisition', () => {
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
     await waitFor(() => {
-      expect(screen.getByRole('img', { name: '光谱图，1 个数据点' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 1 data points' })).toBeInTheDocument();
     });
 
     const statusCallsBefore = vi.mocked(apiClient.getSystemStatus).mock.calls.length;
@@ -595,7 +595,7 @@ describe('Workbench acquisition', () => {
     await act(async () => {
       realtime.emitReconnecting();
     });
-    expect(screen.getByRole('button', { name: 'SignalR 正在重连' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'SignalR reconnecting' })).toBeInTheDocument();
 
     await act(async () => {
       realtime.emitReconnected();
@@ -605,7 +605,7 @@ describe('Workbench acquisition', () => {
       expect(vi.mocked(apiClient.getSystemStatus).mock.calls.length).toBeGreaterThan(statusCallsBefore);
       expect(vi.mocked(apiClient.listAcquisitions).mock.calls.length).toBeGreaterThan(listCallsBefore);
       expect(vi.mocked(apiClient.getSpectrum).mock.calls.length).toBeGreaterThan(spectrumCallsBefore);
-      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 3 data points' })).toBeInTheDocument();
     });
   });
 
@@ -719,8 +719,8 @@ describe('Workbench acquisition', () => {
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
 
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Open Status & Recovery' }));
     await screen.findByText(/PreSecurityTechnicalConfirmation Required/i);
 
     await user.type(screen.getByLabelText(/Operator Name/i), 'Alice');
@@ -737,8 +737,8 @@ describe('Workbench acquisition', () => {
       });
       expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
     });
-    await user.click(screen.getByRole('tab', { name: '独立测量' }));
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
   it('closes initial GET-to-SignalR-subscribe race via post-subscribe compensating HTTP resync', async () => {
@@ -815,7 +815,7 @@ describe('Workbench acquisition', () => {
 
     // Even with zero SignalR events emitted, the post-subscribe compensating GET brings UI to Completed (5 pts).
     await waitFor(() => {
-      expect(screen.getByRole('img', { name: '光谱图，5 个数据点' })).toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 5 data points' })).toBeInTheDocument();
       expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
     });
   });
@@ -886,7 +886,7 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
     hostBlocked = true;
     await act(async () => {
@@ -898,9 +898,9 @@ describe('Workbench acquisition', () => {
       });
     });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled());
-    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
-    expect(await screen.findByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled());
+    await user.click(screen.getByRole('button', { name: 'Open Status & Recovery' }));
+    expect(await screen.findByText(/Server confirmation is recorded; no need to submit again\. Follow the DeviceHost next step below/)).toBeInTheDocument();
     expect(screen.getByText('INSTRUMENT_OFFLINE')).toBeInTheDocument();
   });
 
@@ -971,20 +971,20 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '打开 状态与恢复' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Open Status & Recovery' }));
     await screen.findByText('POLLING_TIMEOUT_HOLD');
 
-    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
+    await user.click(screen.getByRole('button', { name: 'Rebuild instrument session' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '确认重建' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm rebuild' }));
 
     await waitFor(() => {
       expect(apiClient.rebuildInstrumentSession).toHaveBeenCalledTimes(1);
       expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
     });
-    await user.click(screen.getByRole('tab', { name: '独立测量' }));
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
   it('shows prominent historical Unknown banner with confirmation operator and timestamp in AcquisitionDetailPanel', async () => {
@@ -1116,13 +1116,13 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
     // 1. POST times out and first lookup returns 404 -> must remain locked (must NOT unlock on 404).
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
-    const reconcileBtn = await screen.findByRole('button', { name: '核对原请求结果' });
-    expect(screen.getByRole('button', { name: '按原幂等键重试原请求' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
+    const reconcileBtn = await screen.findByRole('button', { name: 'Reconcile original request' });
+    expect(screen.getByRole('button', { name: 'Retry with original key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     expect(apiClient.startAcquisition).toHaveBeenCalledTimes(1);
 
     // 2. Subsequent lookup finds the committed Completed acquisition -> unlocks and renders authoritative data.
@@ -1130,15 +1130,15 @@ describe('Workbench acquisition', () => {
     await user.click(reconcileBtn);
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
-      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
-      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reconcile original request' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 3 data points' })).toBeInTheDocument();
+      expect(screen.getByText('Recorded acquisition', { exact: true })).toBeInTheDocument();
     });
-    expect(screen.queryByText('实时预览')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    expect(screen.queryByText('Live preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
 
     // 3. Starting another scan with identical parameters rotates to a fresh idempotencyKey.
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
     await waitFor(() => expect(apiClient.startAcquisition).toHaveBeenCalledTimes(2));
     const firstKey = vi.mocked(apiClient.startAcquisition).mock.calls[0][0].idempotencyKey;
     const secondKey = vi.mocked(apiClient.startAcquisition).mock.calls[1][0].idempotencyKey;
@@ -1239,9 +1239,9 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
+    await user.click(screen.getByRole('button', { name: 'Open Instruments' }));
     // Case 1: Timeout where server finished switching AND InstrumentLinkState is CONNECTED -> error clears.
-    await user.click(await screen.findByRole('button', { name: '连接 Instrument B' }));
+    await user.click(await screen.findByRole('button', { name: 'Connect Instrument B' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
     });
@@ -1249,7 +1249,7 @@ describe('Workbench acquisition', () => {
 
     // Case 2: Timeout where ID persisted as inst-a, but linkState is OFFLINE_RETRYING -> error stays visible.
     selectMode = 'timeout-offline';
-    await user.click(screen.getByRole('button', { name: '连接 Instrument A' }));
+    await user.click(screen.getByRole('button', { name: 'Connect Instrument A' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument A · SN-A' })).toBeInTheDocument();
     });
@@ -1257,7 +1257,7 @@ describe('Workbench acquisition', () => {
 
     // Case 3: Confirmed 409 InstrumentConnectionFailed keeping inst-b -> real error MUST stay visible.
     selectMode = 'reject-409';
-    await user.click(screen.getByRole('button', { name: '连接 Instrument B' }));
+    await user.click(screen.getByRole('button', { name: 'Connect Instrument B' }));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Instrument B failed to connect/);
     });
@@ -1319,27 +1319,27 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
-    const retryBtn = await screen.findByRole('button', { name: '按原幂等键重试原请求' });
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
+    const retryBtn = await screen.findByRole('button', { name: 'Retry with original key' });
     const firstKey = vi.mocked(apiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
 
     // Retry gets 409 CurrentInstrumentChanged while lookup still returns 404 -> lock & key MUST remain!
     await user.click(retryBtn);
     await waitFor(() => expect(apiClient.startAcquisition).toHaveBeenCalledTimes(2));
     expect(vi.mocked(apiClient.startAcquisition).mock.calls[1][0].idempotencyKey).toBe(firstKey);
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     expect(screen.getByText(firstKey)).toBeInTheDocument();
 
     // Once lookup finds the committed acquisition on the original instrument, reconcile unlocks cleanly.
     lookupPhase = 'found';
-    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    await user.click(screen.getByRole('button', { name: 'Reconcile original request' }));
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
-      expect(screen.getByRole('img', { name: '光谱图，2 个数据点' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reconcile original request' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 2 data points' })).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
   it('does not downgrade a Completed acquisition or double-increment totalCount when late key lookup returns an older Running snapshot', async () => {
@@ -1411,9 +1411,9 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
     await waitFor(() => expect(resolveLateLookup).toBeDefined());
 
     // Authoritative resync already sees Completed (version 5) before the late lookup resolves with Running (version 2).
@@ -1423,11 +1423,11 @@ describe('Workbench acquisition', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('img', { name: '光谱图，3 个数据点' })).toBeInTheDocument();
-      expect(screen.getByText('采集记录', { exact: true })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 3 data points' })).toBeInTheDocument();
+      expect(screen.getByText('Recorded acquisition', { exact: true })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
     });
-    expect(screen.queryByText('实时预览')).not.toBeInTheDocument();
+    expect(screen.queryByText('Live preview')).not.toBeInTheDocument();
     expect(screen.getAllByText(/^Completed$/i).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -1473,10 +1473,10 @@ describe('Workbench acquisition', () => {
     };
 
     const firstRender = render(<Workbench apiClient={firstApiClient} realtimeClient={new FakeRealtimeClient()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
-    await screen.findByRole('button', { name: '核对原请求结果' });
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
+    await screen.findByRole('button', { name: 'Reconcile original request' });
     const persistedKey = vi.mocked(firstApiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
 
     // Simulate browser refresh: unmount and mount a fresh Workbench instance.
@@ -1512,16 +1512,16 @@ describe('Workbench acquisition', () => {
       expect(secondApiClient.getAcquisitionByIdempotencyKey).toHaveBeenCalledWith(persistedKey);
     });
     expect(secondApiClient.startAcquisition).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     expect(screen.getByText(persistedKey)).toBeInTheDocument();
 
     lookupFound = true;
-    await user.click(screen.getByRole('button', { name: '核对原请求结果' }));
+    await user.click(screen.getByRole('button', { name: 'Reconcile original request' }));
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
-      expect(screen.getByRole('img', { name: '光谱图，2 个数据点' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reconcile original request' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: 'Spectrum plot, 2 data points' })).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   }, 12_000);
 
   it('persists idempotency key before first POST settles so remounting mid-flight reconciles by the same key without replaying POST', async () => {
@@ -1556,14 +1556,14 @@ describe('Workbench acquisition', () => {
     };
 
     const firstRender = render(<Workbench apiClient={firstApiClient} realtimeClient={new FakeRealtimeClient()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
     await waitFor(() => expect(firstApiClient.startAcquisition).toHaveBeenCalledTimes(1));
 
-    const submittingButton = screen.getByRole('button', { name: '正在受理' });
+    const submittingButton = screen.getByRole('button', { name: 'Accepting…' });
     expect(submittingButton).toBeDisabled();
-    expect(screen.queryByRole('button', { name: '核对原请求结果' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconcile original request' })).not.toBeInTheDocument();
 
     const inFlightKey = vi.mocked(firstApiClient.startAcquisition).mock.calls[0][0].idempotencyKey!;
 
@@ -1583,9 +1583,9 @@ describe('Workbench acquisition', () => {
       expect(secondApiClient.getAcquisitionByIdempotencyKey).toHaveBeenCalledWith(inFlightKey);
     });
     expect(secondApiClient.startAcquisition).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     expect(screen.getByText(inFlightKey)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '核对原请求结果' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reconcile original request' })).toBeInTheDocument();
   }, 12_000);
 
   it('clears persisted pending scan key after an explicit 4xx rejection', async () => {
@@ -1622,15 +1622,15 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={new FakeRealtimeClient()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled());
 
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
 
     await waitFor(() => {
       expect(screen.getByText(/ActiveAcquisitionExists/)).toBeInTheDocument();
     });
     expect(sessionStorage.getItem(PENDING_SCAN_STORAGE_KEY)).toBeNull();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
   it('clears stale timeout error even when SignalR already updated target instrument to CONNECTED before HTTP select timed out', async () => {
@@ -1719,8 +1719,8 @@ describe('Workbench acquisition', () => {
     };
 
     render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
-    await user.click(screen.getByRole('button', { name: '打开 仪器管理' }));
-    await user.click(await screen.findByRole('button', { name: '连接 Instrument B' }));
+    await user.click(screen.getByRole('button', { name: 'Open Instruments' }));
+    await user.click(await screen.findByRole('button', { name: 'Connect Instrument B' }));
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Instrument B · SN-B' })).toBeInTheDocument();
@@ -1819,17 +1819,17 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
 
   const open = async () => {
     const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
-    const field = await screen.findByRole('combobox', { name: '已发布采集方法' }, { timeout: 5_000 });
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    const field = await screen.findByRole('combobox', { name: 'Published acquisition method' }, { timeout: 5_000 });
     return { field, unmount: workbench.unmount };
   };
   const selectMethodAndSave = async (value: string, nextVersion: number) => {
-    await user.click(screen.getByRole('combobox', { name: '已发布采集方法' }));
+    await user.click(screen.getByRole('combobox', { name: 'Published acquisition method' }));
     await user.click(await screen.findByRole('option', {
-      name: value ? /Chianti 可见光方法/ : '请选择已发布方法修订',
+      name: value ? /Chianti 可见光方法/ : 'Select a published method revision',
     }));
-    await user.click(screen.getByRole('button', { name: '保存草稿' }));
-    expect(await screen.findByText('草稿版本 ' + nextVersion)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft version ' + nextVersion)).toBeInTheDocument();
   };
 
   try {
@@ -1840,24 +1840,24 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
     const reopened = await open();
     expect(reopened.field).toHaveTextContent('Chianti 可见光方法');
     await selectMethodAndSave('', 3);
-    await user.click(screen.getByRole('button', { name: '发布修订' }));
-    expect(await screen.findByText('工作流定义需要修正。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Publish revision' }));
+    expect(await screen.findByText('Workflow definition needs corrections.')).toBeInTheDocument();
     expect(await screen.findByText('请为「可见光扫描」选择已发布的采集方法修订。')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '发布修订' })).toBeDisabled();
-    const validation = screen.getByRole('tabpanel', { name: /校验/ });
-    await user.click(within(validation).getByRole('button', { name: /定位 · 可见光扫描/ }));
-    expect(screen.getByRole('combobox', { name: '已发布采集方法' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Publish revision' })).toBeDisabled();
+    const validation = screen.getByRole('tabpanel', { name: /Validation/ });
+    await user.click(within(validation).getByRole('button', { name: /Locate · Visible scan/ }));
+    expect(screen.getByRole('combobox', { name: 'Published acquisition method' })).toHaveFocus();
 
     await selectMethodAndSave(methodRev1, 4);
-    await user.click(screen.getByRole('button', { name: '发布修订' }));
-    expect(await screen.findByText('已发布 V1')).toHaveAttribute('title', revisionId);
+    await user.click(screen.getByRole('button', { name: 'Publish revision' }));
+    expect(await screen.findByText('Published V1')).toHaveAttribute('title', revisionId);
 
     draft = { ...draft, version: 5 };
-    await user.click(screen.getByRole('combobox', { name: '已发布采集方法' }));
-    await user.click(await screen.findByRole('option', { name: '请选择已发布方法修订' }));
-    await user.click(screen.getByRole('button', { name: '保存草稿' }));
-    expect(await screen.findByText('草稿版本冲突。服务器已有版本 5，本页修改已保留。')).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: '已发布采集方法' })).toHaveTextContent('请选择已发布方法修订');
+    await user.click(screen.getByRole('combobox', { name: 'Published acquisition method' }));
+    await user.click(await screen.findByRole('option', { name: 'Select a published method revision' }));
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft version conflict. Server has version 5; local changes are preserved.')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Published acquisition method' })).toHaveTextContent('Select a published method revision');
     expect(scanMethodValue()).toBe(methodRev1);
   } finally {
     vi.unstubAllGlobals();
@@ -2047,29 +2047,29 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
   vi.stubGlobal('fetch', fetchImpl);
   const open = async () => {
     const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
     return workbench;
   };
-  const panel = () => within(screen.getByRole('tabpanel', { name: /^(工作流运行|运行 · Chianti 1|运行 · Chianti Completed)$/ }));
+  const panel = () => within(screen.getByRole('tabpanel', { name: /^(Workflow Runs|Run · Chianti 1|Run · Chianti Completed)$/ }));
 
   try {
     const workbench = await open();
-    await user.type(await panel().findByLabelText('新样品名称', undefined, { timeout: 5_000 }), sample.name);
-    await user.click(panel().getByRole('button', { name: '录入样品' }));
+    await user.type(await panel().findByLabelText('New sample name', undefined, { timeout: 5_000 }), sample.name);
+    await user.click(panel().getByRole('button', { name: 'Add sample' }));
     expect(await panel().findByRole('option', { name: /Chianti 1/ })).toBeInTheDocument();
     await panel().findByRole('option', { name: /^V1/ });
-    await user.selectOptions(panel().getByLabelText('已发布修订'), revision.revisionId);
-    await user.click(panel().getByRole('button', { name: '启动运行' }));
+    await user.selectOptions(panel().getByLabelText('Published revision'), revision.revisionId);
+    await user.click(panel().getByRole('button', { name: 'Start run' }));
     expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
     workbench.unmount();
 
     await open();
-    await user.click(await panel().findByRole('button', { name: '打开运行 Chianti 1' }));
+    await user.click(await panel().findByRole('button', { name: 'Open run Chianti 1' }));
     expect(await screen.findByText(started.preparation.instruction, undefined, { timeout: 5_000 })).toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
-    await user.type(panel().getByLabelText('操作员姓名'), '李明');
-    const confirmPreparation = panel().getByRole('button', { name: '确认制样' });
+    await user.type(panel().getByLabelText('Operator name'), '李明');
+    const confirmPreparation = panel().getByRole('button', { name: 'Confirm preparation' });
     await waitFor(() => expect(confirmPreparation).toBeEnabled());
     if (dynamicFields) {
       const pathLength = panel().getByLabelText(/PathLength \(mm\)/);
@@ -2077,8 +2077,8 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
       await user.type(factor, '0');
       await user.click(confirmPreparation);
       expect(pathLength).toHaveFocus();
-      expect(pathLength).toHaveAccessibleDescription('此字段必填。');
-      expect(factor).toHaveAccessibleDescription('请输入有限正数。');
+      expect(pathLength).toHaveAccessibleDescription('This field is required.');
+      expect(factor).toHaveAccessibleDescription('Enter a finite positive number.');
       expect(confirmations).toHaveLength(0);
       await user.type(pathLength, '1.25');
       await user.clear(factor);
@@ -2090,7 +2090,7 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
       expect(factor).toHaveValue('2');
     }
     await user.click(confirmPreparation);
-    expect(await panel().findByText('等待确认扫描目标')).toBeInTheDocument();
+    expect(await panel().findByText('Waiting to confirm scan target')).toBeInTheDocument();
     expect(panel().getByText(/Chianti 可见光方法 · V1/)).toBeInTheDocument();
     expect(panel().queryByRole('button', { name: '启动扫描' })).not.toBeInTheDocument();
     expect(panel().getByText(started.runId)).toBeInTheDocument();
@@ -2103,10 +2103,10 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
     }
 
     // Open completed run from 结果历史 tab and verify /results traceability
-    await user.click(screen.getByRole('tab', { name: '工作流运行' }));
-    await user.click(await panel().findByRole('tab', { name: '结果历史' }));
-    await user.click(await panel().findByRole('button', { name: '打开结果 Chianti Completed' }));
-    expect(await panel().findByText(/已完成结果登记/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Workflow Runs' }));
+    await user.click(await panel().findByRole('tab', { name: 'Result history' }));
+    await user.click(await panel().findByRole('button', { name: 'Open result Chianti Completed' }));
+    expect(await panel().findByText(/Result registration completed/)).toBeInTheDocument();
     expect(panel().getByText('7.7 Abs')).toBeInTheDocument();
     expect(panel().getByText('wine-colour-intensity/v1 (wine-colour-intensity/v1)')).toBeInTheDocument();
     expect(panel().getByText('sha-calc-1')).toBeInTheDocument();
@@ -2195,50 +2195,50 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
-    await screen.findByRole('button', { name: '添加科学计算' }, { timeout: 5_000 });
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    await screen.findByRole('button', { name: 'Add Scientific calculation' }, { timeout: 5_000 });
 
-    await user.click(screen.getByRole('button', { name: '添加科学计算' }));
-    const titleInput = await screen.findByLabelText('节点名称');
+    await user.click(screen.getByRole('button', { name: 'Add Scientific calculation' }));
+    const titleInput = await screen.findByLabelText('Node name');
     await user.clear(titleInput);
     await user.type(titleInput, '色调计算');
 
-    await user.click(screen.getByRole('button', { name: '编辑处理步骤…' }));
+    await user.click(screen.getByRole('button', { name: 'Edit processing steps…' }));
     const editor = screen.getByRole('dialog');
-    await user.click(within(editor).getByRole('button', { name: '新步骤' }));
-    fireEvent.change(within(editor).getByRole('combobox', { name: '表达式' }), { target: { value: 'YVal(520)' } });
-    await user.click(within(editor).getByRole('checkbox', { name: '登记为结果' }));
-    await user.click(within(editor).getByRole('button', { name: '应用到草稿' }));
+    await user.click(within(editor).getByRole('button', { name: 'New step' }));
+    fireEvent.change(within(editor).getByRole('combobox', { name: 'Expression' }), { target: { value: 'YVal(520)' } });
+    await user.click(within(editor).getByRole('checkbox', { name: 'Register as result' }));
+    await user.click(within(editor).getByRole('button', { name: 'Apply to draft' }));
 
-    await user.click(screen.getByRole('combobox', { name: '输入 · 保存的原谱' }));
-    await user.click(await screen.findByRole('option', { name: '可见光扫描' }));
+    await user.click(screen.getByRole('combobox', { name: 'Input · Saved raw spectrum' }));
+    await user.click(await screen.findByRole('option', { name: 'Visible scan' }));
 
-    await user.click(screen.getByRole('combobox', { name: '插入到节点之后' }));
-    await user.click(await screen.findByRole('option', { name: '色强计算' }));
-    expect(screen.getByLabelText('控制前驱节点')).toHaveValue('色强计算');
+    await user.click(screen.getByRole('combobox', { name: 'Insert after node' }));
+    await user.click(await screen.findByRole('option', { name: 'Colour intensity calculation' }));
+    expect(screen.getByLabelText('Control predecessor')).toHaveValue('Colour intensity calculation');
 
     // Verify disconnecting and manually reconnecting via NodeInspector control-edge actions
-    await user.click(screen.getByRole('button', { name: '断开前驱' }));
-    expect(screen.getByLabelText('控制前驱节点')).toHaveValue('无（起点或未连接）');
-    await user.click(screen.getByRole('button', { name: '断开后继' }));
-    await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
-    await user.click(await screen.findByRole('option', { name: '结果登记' }));
-    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('色强计算'));
-    await user.click(screen.getByRole('combobox', { name: '控制后继节点' }));
+    await user.click(screen.getByRole('button', { name: 'Disconnect predecessor' }));
+    expect(screen.getByLabelText('Control predecessor')).toHaveValue('None (start or unconnected)');
+    await user.click(screen.getByRole('button', { name: 'Disconnect successor' }));
+    await user.click(screen.getByRole('combobox', { name: 'Control successor' }));
+    await user.click(await screen.findByRole('option', { name: 'Result registration' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflow canvas' })).getByText('Colour intensity calculation'));
+    await user.click(screen.getByRole('combobox', { name: 'Control successor' }));
     await user.click(await screen.findByRole('option', { name: '色调计算' }));
 
     // Select 结果登记 on canvas and bind both colour and hue
-    fireEvent.click(within(screen.getByRole('region', { name: '流程画布' })).getByText('result.register'));
-    const colourCheckbox = await screen.findByRole('checkbox', { name: '色强计算' });
+    fireEvent.click(within(screen.getByRole('region', { name: 'Workflow canvas' })).getByText('result.register'));
+    const colourCheckbox = await screen.findByRole('checkbox', { name: 'Colour intensity calculation' });
     const hueCheckbox = screen.getByRole('checkbox', { name: '色调计算' });
     expect(colourCheckbox).toBeChecked();
     expect(hueCheckbox).not.toBeChecked();
     await user.click(hueCheckbox);
     expect(hueCheckbox).toBeChecked();
-    expect(screen.getByText('输入 · 正式计算结果 (2 项已绑定)')).toBeInTheDocument();
+    expect(screen.getByText('Input · Formal calculation result (2 bound)')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '保存草稿' }));
-    expect(await screen.findByText('草稿版本 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft version 2')).toBeInTheDocument();
     expect(lastSavedDef).not.toBeNull();
     expect(lastSavedDef!.nodes).toHaveLength(5);
     expect(lastSavedDef!.edges).toHaveLength(4);
@@ -2246,10 +2246,10 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
     expect(lastSavedDef!.bindings.filter((b) => b.from.nodeId === 'scan' && b.from.portId === 'spectrum')).toHaveLength(2);
     expect(lastSavedDef!.bindings.filter((b) => b.to.nodeId === 'register' && b.to.portId === 'results')).toHaveLength(2);
 
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    expect(await screen.findByText('定义校验通过。')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '发布修订' }));
-    expect(await screen.findByText('已发布 V1')).toHaveAttribute('title', revisionId);
+    await user.click(screen.getByRole('button', { name: 'Validate definition' }));
+    expect(await screen.findByText('Definition is valid.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Publish revision' }));
+    expect(await screen.findByText('Published V1')).toHaveAttribute('title', revisionId);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -2455,29 +2455,29 @@ it('renders dual registered results sharing one raw spectrum and preserves compl
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
 
     // 1. Verify partial failure run displays completed 1st calc + failed 2nd calc + raw .sp without registration
-    await user.click(await screen.findByRole('button', { name: '打开运行 Chianti Partial' }, { timeout: 5_000 }));
-    const partialPanel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti Partial' }));
-    expect(await partialPanel.findByText('色强计算 · 已完成', undefined, { timeout: 5_000 })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Open run Chianti Partial' }, { timeout: 5_000 }));
+    const partialPanel = within(screen.getByRole('tabpanel', { name: 'Run · Chianti Partial' }));
+    expect(await partialPanel.findByText('色强计算 · Completed', undefined, { timeout: 5_000 })).toBeInTheDocument();
     expect(partialPanel.getByText('calc-partial-colour')).toBeInTheDocument();
-    expect(partialPanel.getByRole('link', { name: '下载计算产物' }))
+    expect(partialPanel.getByRole('link', { name: 'Download calculation artifact' }))
       .toHaveAttribute('href', '/api/scientific-calculations/calc-partial-colour/artifact');
-    expect(partialPanel.getByText('色调计算 · 待处置')).toBeInTheDocument();
+    expect(partialPanel.getByText('色调计算 · Needs attention')).toBeInTheDocument();
     expect(partialPanel.getByText('calc-partial-hue')).toBeInTheDocument();
     expect(partialPanel.getByText(/ExpressionEvaluationFailed · Division by zero in expression\./)).toBeInTheDocument();
-    expect(partialPanel.getByRole('link', { name: '下载原始 .sp' }))
+    expect(partialPanel.getByRole('link', { name: 'Download raw .sp' }))
       .toHaveAttribute('href', '/api/acquisitions/acq-partial-1/sp');
-    expect(partialPanel.queryByText(/已完成结果登记/)).not.toBeInTheDocument();
+    expect(partialPanel.queryByText(/Result registration completed/)).not.toBeInTheDocument();
 
     // 2. Verify completed dual-result run displays both results and shared spectrum ArtifactId
-    await user.click(screen.getByRole('tab', { name: '工作流运行' }));
-    const runsPanel = within(screen.getByRole('tabpanel', { name: '工作流运行' }));
-    await user.click(await runsPanel.findByRole('tab', { name: '结果历史' }));
-    await user.click(await runsPanel.findByRole('button', { name: '打开结果 Chianti Dual' }));
-    const dualPanel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti Dual' }));
-    expect(await dualPanel.findByText(/已完成结果登记（2 项正式结果/)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Workflow Runs' }));
+    const runsPanel = within(screen.getByRole('tabpanel', { name: 'Workflow Runs' }));
+    await user.click(await runsPanel.findByRole('tab', { name: 'Result history' }));
+    await user.click(await runsPanel.findByRole('button', { name: 'Open result Chianti Dual' }));
+    const dualPanel = within(screen.getByRole('tabpanel', { name: 'Run · Chianti Dual' }));
+    expect(await dualPanel.findByText(/Result registration completed \(2 formal result\(s\)/)).toBeInTheDocument();
     expect(dualPanel.getByText('7.7 Abs')).toBeInTheDocument();
     expect(dualPanel.getByText('0.9')).toBeInTheDocument();
     expect(dualPanel.getByText('calc-colour-1')).toBeInTheDocument();
@@ -2591,34 +2591,35 @@ it('configures manual.confirm review stage with independent instruction between 
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开工作流设计器' }));
-    await screen.findByRole('button', { name: '添加人工确认' }, { timeout: 5_000 });
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    await screen.findByRole('button', { name: 'Add Manual confirmation' }, { timeout: 5_000 });
 
-    await user.click(screen.getByRole('button', { name: '添加人工确认' }));
-    const titleInput = await screen.findByLabelText('节点名称');
+    await user.click(screen.getByRole('button', { name: 'Add Manual confirmation' }));
+    const titleInput = await screen.findByLabelText('Node name');
     await user.clear(titleInput);
     await user.type(titleInput, '复核门禁');
 
-    await user.click(screen.getByRole('combobox', { name: '确认阶段' }));
-    await user.click(await screen.findByRole('option', { name: /结果复核/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Confirmation stage' }));
+    await user.click(await screen.findByRole('option', { name: /Result review/ }));
 
-    const instructionInput = screen.getByLabelText('确认说明');
+    const instructionInput = screen.getByLabelText('Instructions');
     await user.clear(instructionInput);
     await user.type(instructionInput, '复核色强与色调结果，确认后再登记。');
 
-    expect(screen.getByText('结果复核 · 等待操作员确认')).toBeInTheDocument();
+    expect(screen.getByText('Result review · Awaiting operator confirmation')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('combobox', { name: '插入到节点之后' }));
+    await user.click(screen.getByRole('combobox', { name: 'Insert after node' }));
     await user.click(await screen.findByRole('option', { name: '色调计算' }));
-    expect(screen.getByLabelText('控制前驱节点')).toHaveValue('色调计算');
+    expect(screen.getByLabelText('Control predecessor')).toHaveValue('色调计算');
 
     // StepCards distinguish preparation vs review roles explicitly
-    const canvas = within(screen.getByRole('region', { name: '流程画布' }));
-    expect(canvas.getAllByText('制样确认').length).toBeGreaterThanOrEqual(2);
-    expect(canvas.getByText('结果复核')).toBeInTheDocument();
+    const canvas = within(screen.getByRole('region', { name: 'Workflow canvas' }));
+    expect(canvas.getByText('制样确认')).toBeInTheDocument();
+    expect(canvas.getByText('Preparation confirmation')).toBeInTheDocument();
+    expect(canvas.getByText('Result review')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '保存草稿' }));
-    expect(await screen.findByText('草稿版本 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft version 2')).toBeInTheDocument();
     expect(lastSavedDef).not.toBeNull();
     expect(lastSavedDef!.nodes).toHaveLength(6);
     const manualNodes = lastSavedDef!.nodes.filter((n) => n.typeId === 'manual.confirm');
@@ -2629,10 +2630,10 @@ it('configures manual.confirm review stage with independent instruction between 
     expect(lastSavedDef!.edges.some((e) => e.source === 'hue' && e.target === reviewNodeId)).toBe(true);
     expect(lastSavedDef!.edges.some((e) => e.source === reviewNodeId && e.target === 'register')).toBe(true);
 
-    await user.click(screen.getByRole('button', { name: '校验定义' }));
-    expect(await screen.findByText('定义校验通过。')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '发布修订' }));
-    expect(await screen.findByText('已发布 V2')).toHaveAttribute('title', revisionId);
+    await user.click(screen.getByRole('button', { name: 'Validate definition' }));
+    expect(await screen.findByText('Definition is valid.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Publish revision' }));
+    expect(await screen.findByText('Published V2')).toHaveAttribute('title', revisionId);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -2936,12 +2937,12 @@ it('transitions to WaitingForReview via polling, confirms review without instrum
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: '打开 工作流运行' }));
-    await user.click(await screen.findByRole('button', { name: '打开运行 Chianti V2 Review' }, { timeout: 5_000 }));
-    const panel = within(screen.getByRole('tabpanel', { name: '运行 · Chianti V2 Review' }));
+    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
+    await user.click(await screen.findByRole('button', { name: 'Open run Chianti V2 Review' }, { timeout: 5_000 }));
+    const panel = within(screen.getByRole('tabpanel', { name: 'Run · Chianti V2 Review' }));
 
     // Initially PendingCalculation, then automatically transitions to WaitingForReview via refetchInterval
-    const reviewCard = within(await panel.findByRole('region', { name: /结果复核/ }, { timeout: 4_000 }));
+    const reviewCard = within(await panel.findByRole('region', { name: /Result review/ }, { timeout: 4_000 }));
     expect(resultsGetCount).toBe(0);
     expect(scanTargetCalls).toBe(0);
 
@@ -2950,18 +2951,18 @@ it('transitions to WaitingForReview via polling, confirms review without instrum
     expect(prepCard.getByText('完成制样并确认样品已就绪。')).toBeInTheDocument();
     expect(prepCard.getByText(/Operator Chen/)).toBeInTheDocument();
 
-    expect(reviewCard.getByText('等待人工复核')).toBeInTheDocument();
+    expect(reviewCard.getByText('Waiting for manual review')).toBeInTheDocument();
     expect(reviewCard.getByText('复核色强与色调结果，确认后再登记。')).toBeInTheDocument();
     expect(reviewCard.queryByText(/扫描目标/)).not.toBeInTheDocument();
 
-    await user.type(reviewCard.getByLabelText('操作员姓名'), 'Reviewer Wang');
-    await user.click(reviewCard.getByRole('button', { name: '确认复核并登记' }));
+    await user.type(reviewCard.getByLabelText('Operator name'), 'Reviewer Wang');
+    await user.click(reviewCard.getByRole('button', { name: 'Confirm review & register' }));
 
     // Completes and displays both results + both confirmation receipts inside RegisteredResults traceability view
-    expect(await panel.findByText(/已完成结果登记（2 项正式结果/, undefined, { timeout: 4_000 })).toBeInTheDocument();
+    expect(await panel.findByText(/Result registration completed \(2 formal result\(s\)/, undefined, { timeout: 4_000 })).toBeInTheDocument();
     expect(panel.getByText('7.7 Abs')).toBeInTheDocument();
     expect(panel.getByText('0.9')).toBeInTheDocument();
-    const traceSection = within(panel.getByRole('region', { name: '确认与复核追溯' }));
+    const traceSection = within(panel.getByRole('region', { name: 'Confirmation & review trace' }));
     expect(traceSection.getByText(/Operator Chen/)).toBeInTheDocument();
     expect(traceSection.getByText(/Reviewer Wang/)).toBeInTheDocument();
     expect(traceSection.getByText('完成制样并确认样品已就绪。')).toBeInTheDocument();

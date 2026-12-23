@@ -12,6 +12,7 @@ import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { InstrumentRegistrationDialog } from './InstrumentRegistrationDialog';
 import type { InstrumentApiClient, RegisteredInstrument, WorkstationInstrumentSelection } from './instrumentApi';
@@ -37,6 +38,7 @@ export function InstrumentManagementPanel({
   onInstrumentsChanged,
   onSelectionChanged,
 }: InstrumentManagementPanelProps) {
+  const { t } = useTranslation('instruments');
   const [editing, setEditing] = useState<RegisteredInstrument | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -80,10 +82,10 @@ export function InstrumentManagementPanel({
         setLoaded(true);
       }
     }).catch((err: unknown) => {
-      if (!disposed) setError(err instanceof Error ? err.message : '无法加载仪器。');
+      if (!disposed) setError(err instanceof Error ? err.message : t('errors.load'));
     });
     return () => { disposed = true; };
-  }, [api, onInstrumentsChanged]);
+  }, [api, onInstrumentsChanged, t]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -121,7 +123,7 @@ export function InstrumentManagementPanel({
       onInstrumentsChanged(await api.list());
       await onSelectionChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '无法保存仪器。');
+      setError(err instanceof Error ? err.message : t('errors.save'));
     } finally {
       setSaving(false);
     }
@@ -138,7 +140,7 @@ export function InstrumentManagementPanel({
         unknownSelectionTargetRef.current = instrumentId;
       }
       const target = instruments.find((instrument) => instrument.instrumentId === instrumentId);
-      const message = err instanceof Error ? err.message : '无法更改当前仪器。';
+      const message = err instanceof Error ? err.message : t('errors.select');
       setError(target ? `${target.displayName ?? target.serialNumber ?? target.model ?? target.instrumentId}: ${message}` : message);
     } finally {
       try {
@@ -164,7 +166,7 @@ export function InstrumentManagementPanel({
       await api.setDefault(instrument.instrumentId);
       await onSelectionChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '无法设置默认仪器。');
+      setError(err instanceof Error ? err.message : t('errors.setDefault'));
     } finally {
       setSaving(false);
     }
@@ -179,7 +181,7 @@ export function InstrumentManagementPanel({
       onInstrumentsChanged(await api.list());
       await onSelectionChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : '无法删除仪器登记。');
+      setError(err instanceof Error ? err.message : t('errors.archive'));
     } finally {
       setSaving(false);
     }
@@ -188,16 +190,16 @@ export function InstrumentManagementPanel({
   const connectedId = instrumentLinkState === 'CONNECTED' && statusInstrumentId === activeId ? activeId : null;
 
   return (
-    <section className="wb-instrument-list" aria-label="仪器管理">
+    <section className="wb-instrument-list" aria-label={t('sectionAriaLabel')}>
       <header className="wb-instrument-toolbar">
         <Button variant="contained" startIcon={<AddIcon />} disabled={saving} onClick={() => openEditor(null)}>
-          新增仪器
+          {t('toolbar.add')}
         </Button>
-        <span>{instruments.length} 台已登记 · {defaultId ? 1 : 0} 台默认 · {connectedId ? 1 : 0} 台已连接</span>
+        <span>{t('toolbar.summary', { total: instruments.length, defaults: defaultId ? 1 : 0, connected: connectedId ? 1 : 0 })}</span>
       </header>
       <div className="wb-instrument-content">
         {error && !showForm && !archiveTarget && <Alert severity="error">{error}</Alert>}
-        {loaded && !instruments.length && <p className="empty-hint">暂无已登记仪器。</p>}
+        {loaded && !instruments.length && <p className="empty-hint">{t('empty')}</p>}
         <ul className="wb-instrument-cards">
           {instruments.map((instrument) => {
             const { instrumentId, displayName, model, serialNumber, host, port } = instrument;
@@ -205,15 +207,18 @@ export function InstrumentManagementPanel({
             const current = instrumentId === activeId;
             const connected = instrumentId === connectedId;
             const isDefault = instrumentId === defaultId;
-            const status = connected ? (canAcceptNewWork ? '已连接 · 就绪' : '已连接') : current ? '连接未就绪' :
-              !instrument.isEnabled ? '已停用' : !instrument.hasConnectionDetails ? '待补充连接信息' :
-                instrument.verifiedAtUtc ? '未连接' : '未验证';
-            const actionLabel = current ? '断开' : instrument.canConnect ? '连接'
-              : instrument.hasConnectionDetails ? '验证连接' : '补充登记';
-            const label = model ?? '型号未登记';
-            const modelLabel = instrument.tier ? `${instrument.tier === 'high-end' ? '高端' : '中端'} · ${label}` : label;
-            const sourceLabel = instrument.deviceSource === 'simulator' ? '模拟器' :
-              instrument.deviceSource === 'physical' ? '实体仪器' : null;
+            const unverified = !connected && !current && instrument.isEnabled && instrument.hasConnectionDetails && !instrument.verifiedAtUtc;
+            const status = connected ? (canAcceptNewWork ? t('status.connectedReady') : t('status.connected')) : current ? t('status.notReady') :
+              !instrument.isEnabled ? t('status.disabled') : !instrument.hasConnectionDetails ? t('status.incomplete') :
+                instrument.verifiedAtUtc ? t('status.disconnected') : t('status.unverified');
+            const actionLabel = current ? t('actions.disconnect') : instrument.canConnect ? t('actions.connect')
+              : instrument.hasConnectionDetails ? t('actions.verify') : t('actions.complete');
+            const label = model ?? t('card.unregisteredModel');
+            const modelLabel = instrument.tier
+              ? t('card.tierModel', { tier: instrument.tier === 'high-end' ? t('card.tierHighEnd') : t('card.tierMidRange'), model: label })
+              : label;
+            const sourceLabel = instrument.deviceSource === 'simulator' ? t('card.sourceSimulator') :
+              instrument.deviceSource === 'physical' ? t('card.sourcePhysical') : null;
             const address = host?.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
             return <li key={instrumentId} className="wb-instrument-card" data-default={isDefault || undefined}>
               <div className="wb-instrument-card-head">
@@ -223,25 +228,25 @@ export function InstrumentManagementPanel({
                   <h2 title={name}>{name}</h2>
                   <span title={modelLabel}>{modelLabel}</span>
                 </div>
-                <IconButton aria-label={`${name}的更多操作`} aria-haspopup="menu" size="small" disabled={saving}
+                <IconButton aria-label={t('actions.more', { name })} aria-haspopup="menu" size="small" disabled={saving}
                   aria-expanded={menu?.instrument.instrumentId === instrumentId}
                   onClick={(event) => setMenu({ anchor: event.currentTarget, instrument })}>
                   <MoreVertIcon fontSize="small" />
                 </IconButton>
               </div>
               <div className="wb-instrument-card-status">
-                {isDefault && <span className="wb-instrument-badge" data-default>默认</span>}
+                {isDefault && <span className="wb-instrument-badge" data-default>{t('card.defaultBadge')}</span>}
                 {sourceLabel && <span className="wb-instrument-badge">{sourceLabel}</span>}
-                <span data-tone={connected ? 'positive' : current || status === '未验证' ? 'caution' : undefined}>{status}</span>
+                <span data-tone={connected ? 'positive' : current || unverified ? 'caution' : undefined}>{status}</span>
               </div>
               <dl className="wb-instrument-card-details">
-                <dt>连接</dt><dd>{address && port ? `TCP/IP · ${address}:${port}` : '—'}</dd>
-                <dt>序列号</dt><dd>{serialNumber || '—'}</dd>
+                <dt>{t('card.connection')}</dt><dd>{address && port ? `TCP/IP · ${address}:${port}` : '—'}</dd>
+                <dt>{t('card.serialNumber')}</dt><dd>{serialNumber || '—'}</dd>
               </dl>
               <div className="wb-instrument-card-actions">
                 <Button variant="outlined" size="small" color={current ? 'inherit' : 'primary'}
                   disabled={saving || (!current && !instrument.isEnabled)}
-                  aria-label={`${actionLabel} ${name}`}
+                  aria-label={t('actions.cardAction', { action: actionLabel, name })}
                   onClick={() => {
                     if (current || instrument.canConnect) void changeSelection(current ? null : instrumentId);
                     else openEditor(instrument);
@@ -255,14 +260,14 @@ export function InstrumentManagementPanel({
       </div>
       <Menu anchorEl={menu?.anchor} open={menu !== null} onClose={() => setMenu(null)}>
         {menu && menu.instrument.instrumentId !== defaultId && <MenuItem onClick={() => void setDefault(menu.instrument)}>
-          设为默认
+          {t('actions.setDefault')}
         </MenuItem>}
         {menu && <MenuItem onClick={() => { openEditor(menu.instrument); setMenu(null); }}>
-          {menu.instrument.hasConnectionDetails ? '编辑' : '补充登记'}
+          {menu.instrument.hasConnectionDetails ? t('actions.edit') : t('actions.complete')}
         </MenuItem>}
         {menu && <MenuItem disabled={menu.instrument.instrumentId === activeId} sx={{ color: 'error.main' }}
           onClick={() => { setArchiveTarget(menu.instrument); setMenu(null); setError(null); }}>
-          删除登记
+          {t('actions.remove')}
         </MenuItem>}
       </Menu>
       {showForm && <InstrumentRegistrationDialog key={editing?.instrumentId ?? 'new'} instrument={editing}
@@ -271,15 +276,15 @@ export function InstrumentManagementPanel({
         onClose={() => { setShowForm(false); setError(null); }} />}
       {archiveTarget && <Dialog open aria-labelledby="archive-instrument-title"
         onClose={saving ? undefined : () => setArchiveTarget(null)}>
-        <DialogTitle id="archive-instrument-title">删除仪器登记</DialogTitle>
+        <DialogTitle id="archive-instrument-title">{t('archive.title')}</DialogTitle>
         <DialogContent dividers>
-          <p>将从列表移除「{archiveTarget.displayName ?? archiveTarget.serialNumber ?? archiveTarget.model ?? archiveTarget.instrumentId}」。历史测量仍可查询。</p>
+          <p>{t('archive.body', { name: archiveTarget.displayName ?? archiveTarget.serialNumber ?? archiveTarget.model ?? archiveTarget.instrumentId })}</p>
           {error && <Alert severity="error">{error}</Alert>}
         </DialogContent>
         <DialogActions>
-          <Button disabled={saving} onClick={() => setArchiveTarget(null)}>取消</Button>
+          <Button disabled={saving} onClick={() => setArchiveTarget(null)}>{t('archive.cancel')}</Button>
           <Button variant="contained" color="error" disabled={saving} onClick={() => void archive(archiveTarget)}>
-            删除登记
+            {t('archive.confirm')}
           </Button>
         </DialogActions>
       </Dialog>}

@@ -1,0 +1,56 @@
+{
+  "number": {
+    "required": "Enter a number.",
+    "incomplete": "Enter a complete number.",
+    "invalid": "Enter a valid number using . as the decimal point.",
+    "notation": "Scientific notation is not accepted in this field.",
+    "negative": "Enter a non-negative number.",
+    "integer": "Enter an integer.",
+    "representation": "Value is outside the supported magnitude range.",
+    "min": "Enter a value greater than or equal to {{min}}.",
+    "max": "Enter a value less than or equal to {{max}}."
+  },
+  "range": {
+    "startLabel": "Start",
+    "endLabel": "End",
+    "ascending": "End value must be greater than start value.",
+    "ascendingOrEqual": "End value must be greater than or equal to start value.",
+    "descending": "End value must be less than start value.",
+    "descendingOrEqual": "End value must be less than or equal to start value."
+  },
+  "quantity": {
+    "unitLabel": "Unit",
+    "invalidUnit": "This unit does not apply to the selected quantity.",
+    "conversionFailed": "Cannot switch units while preserving the physical quantity.",
+    "selectUnit": "Select unit",
+    "rangeConversionFailed": "Cannot convert start and end values to a common unit.",
+    "missing": "Missing"
+  },
+  "wavelength": {
+    "duplicate": "Wavelengths must be unique.",
+    "indexedLabel": "Wavelength {{index}}"
+  },
+  "select": {
+    "unavailable": "Selected reference is unavailable. Choose another.",
+    "disabled": "Selected reference cannot be chosen right now.",
+    "placeholder": "Select",
+    "loading": "Loading options…",
+    "noOptions": "No matching options",
+    "open": "Open options",
+    "close": "Close options",
+    "clear": "Clear selection"
+  },
+  "editableList": {
+    "moveUp": "Move row {{index}} up",
+    "moveDown": "Move row {{index}} down",
+    "delete": "Delete row {{index}}",
+    "addRow": "Add row"
+  },
+  "section": {
+    "collapse": "Collapse",
+    "expand": "Expand",
+    "collapseNamed": "Collapse {{name}}",
+    "expandNamed": "Expand {{name}}",
+    "parametersFallback": "parameter section"
+  }
+}

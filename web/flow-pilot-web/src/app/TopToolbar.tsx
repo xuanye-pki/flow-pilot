@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -34,6 +35,7 @@ export function TopToolbar({
   onToggleDensity,
   onToggleTheme,
 }: TopToolbarProps) {
+  const { t } = useTranslation('shell');
   const { systemStatus, instrumentTelemetry, serverReachable, realtimeState } = runtime;
   const readiness = systemStatus?.deviceHostReadiness;
   const telemetryConnected =
@@ -95,7 +97,7 @@ export function TopToolbar({
                 '@media (max-width: 679px)': { display: 'none' },
               }}
             >
-              Flow Pilot
+              {t('brand.name')}
             </Typography>
           )}
         </Stack>
@@ -115,7 +117,7 @@ export function TopToolbar({
           pr: desktop ? 1 : 0,
         }}
       >
-        {offlineWorkflow && <span className="wb-pill">模拟环境</span>}
+        {offlineWorkflow && <span className="wb-pill">{t('toolbar.mockEnvironment')}</span>}
         <Box
           sx={{
             width: '1px',
@@ -126,7 +128,7 @@ export function TopToolbar({
           }}
         />
 
-        <Tooltip title={dense ? '切换为标准密度' : '切换为紧凑密度'} describeChild>
+        <Tooltip title={dense ? t('toolbar.switchToStandard') : t('toolbar.switchToCompact')} describeChild>
           <Button
             color="inherit"
             onClick={onToggleDensity}
@@ -141,15 +143,15 @@ export function TopToolbar({
               bgcolor: dense ? 'var(--wb-selection)' : 'transparent',
             }}
           >
-            {dense ? '紧凑密度' : '标准密度'}
+            {dense ? t('toolbar.densityCompact') : t('toolbar.densityStandard')}
           </Button>
         </Tooltip>
 
-        <Tooltip title={dark ? '切换浅色主题' : '切换深色主题'}>
+        <Tooltip title={dark ? t('toolbar.switchToLight') : t('toolbar.switchToDark')}>
           <IconButton
             color="inherit"
             onClick={onToggleTheme}
-            aria-label={dark ? '切换浅色主题' : '切换深色主题'}
+            aria-label={dark ? t('toolbar.switchToLight') : t('toolbar.switchToDark')}
             sx={{ color: 'var(--wb-text)' }}
           >
             {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}

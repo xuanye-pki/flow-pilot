@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useTheme } from '@mui/material/styles';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
@@ -33,17 +34,21 @@ type FieldsProps = {
   feedback: (key: string) => { error: boolean; helperText?: string };
 };
 
-const choices = [
-  { value: 'MultiStandard', label: '多标准' }, { value: 'SingleStandard', label: '单标准' },
-  { value: 'Factor', label: '因子' }, { value: 'SlopeIntercept', label: '斜率与截距' },
-];
-const fitTypes = [
-  { value: 'Linear', label: '线性' }, { value: 'Quadratic', label: '二次' }, { value: 'Cubic', label: '三次' },
-];
-
 export function CalibrationModel({ value, onChange, inputRef, feedback }: FieldsProps) {
+  const { t } = useTranslation('methods');
   const [focusedLimit, setFocusedLimit] = useState<CalibrationLimitInput>();
   const multi = value.type === 'MultiStandard';
+  const choiceOptions = [
+    { value: 'MultiStandard', label: t('calibration.choices.MultiStandard') },
+    { value: 'SingleStandard', label: t('calibration.choices.SingleStandard') },
+    { value: 'Factor', label: t('calibration.choices.Factor') },
+    { value: 'SlopeIntercept', label: t('calibration.choices.SlopeIntercept') },
+  ];
+  const fitOptions = [
+    { value: 'Linear', label: t('calibration.fitTypes.Linear') },
+    { value: 'Quadratic', label: t('calibration.fitTypes.Quadratic') },
+    { value: 'Cubic', label: t('calibration.fitTypes.Cubic') },
+  ];
   const update = <K extends keyof CalibrationFields>(key: K, next: CalibrationFields[K]) => onChange({ ...value, [key]: next });
   const toggle = (key: 'forceRecalibration' | 'checkR2' | 'checkStandardTolerance' | 'checkControlTolerance' | 'allowExtrapolation', label: string) =>
     <FormControlLabel label={label} control={<Checkbox checked={value[key]} onChange={(_, checked) => update(key, checked)} />} />;
@@ -55,50 +60,51 @@ export function CalibrationModel({ value, onChange, inputRef, feedback }: Fields
       <NumberInput label={label} value={value[key]} onChange={text => update(key, text)}
         onBlur={() => setFocusedLimit(current => current === key ? undefined : current)}
         disabled={!enabled && valid && focusedLimit !== key}
-        warning={!enabled && !valid ? '关闭后仍需修正此值。' : undefined}
+        warning={!enabled && !valid ? t('calibration.inactiveInvalidWarning') : undefined}
         unitLabel={unitLabel} integer={key === 'recalDaysInput'} allowScientificNotation={key !== 'recalDaysInput'}
         inputRef={inputRef(field)} {...feedback(field)} />
     </Box>;
   };
 
   return <>
-    <FormSection title="校准模型与重校准">
+    <FormSection title={t('calibration.modelSection')}>
       <FormGrid>
-        <SearchSelect label="校准类型" required clearable={false} options={choices} value={value.type}
+        <SearchSelect label={t('calibration.type')} required clearable={false} options={choiceOptions} value={value.type}
           inputRef={inputRef(calibrationField('type'))} {...feedback(calibrationField('type'))}
           onChange={next => { if (next !== null) update('type', next); }} />
-        <SearchSelect label="曲线拟合" required clearable={false} options={fitTypes} value={value.curveType} disabled={!multi}
+        <SearchSelect label={t('calibration.curveType')} required clearable={false} options={fitOptions} value={value.curveType} disabled={!multi}
           inputRef={inputRef(calibrationField('curveType'))} {...feedback(calibrationField('curveType'))}
           onChange={next => { if (next !== null) update('curveType', next); }} />
-        <FormControlLabel label="强制过原点" control={<Checkbox disabled={!multi}
+        <FormControlLabel label={t('calibration.forceZero')} control={<Checkbox disabled={!multi}
           checked={multi ? value.forceZero : value.type !== 'SlopeIntercept'}
           onChange={(_, checked) => update('forceZero', checked)} />} />
         <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          {toggle('forceRecalibration', '强制定期重校准')}
-          {input('recalDaysInput', value.forceRecalibration, '重校准周期', '天')}
+          {toggle('forceRecalibration', t('calibration.forceRecalibration'))}
+          {input('recalDaysInput', value.forceRecalibration, t('calibration.recalDays'), t('calibration.recalDaysUnit'))}
         </Stack>
       </FormGrid>
     </FormSection>
-    <FormSection title="接受条件">
+    <FormSection title={t('calibration.acceptanceSection')}>
       <FormGrid>
-        {toggle('checkR2', '检查决定系数（R²）')}{input('r2Limit', value.checkR2, 'R² 阈值')}
-        {toggle('checkStandardTolerance', '检查标准容差')}{input('standardTolerance', value.checkStandardTolerance, '标准容差', '%')}
-        {toggle('checkControlTolerance', '检查质控容差')}{input('controlTolerance', value.checkControlTolerance, '质控容差', '%')}
-        {toggle('allowExtrapolation', '允许超出校准范围外推')}
+        {toggle('checkR2', t('calibration.checkR2'))}{input('r2Limit', value.checkR2, t('calibration.r2Limit'))}
+        {toggle('checkStandardTolerance', t('calibration.checkStandardTolerance'))}{input('standardTolerance', value.checkStandardTolerance, t('calibration.standardTolerance'), '%')}
+        {toggle('checkControlTolerance', t('calibration.checkControlTolerance'))}{input('controlTolerance', value.checkControlTolerance, t('calibration.controlTolerance'), '%')}
+        {toggle('allowExtrapolation', t('calibration.allowExtrapolation'))}
       </FormGrid>
     </FormSection>
   </>;
 }
 
-const messages: Record<string, string> = {
-  NoPositiveLevel: '请选择一个非零正浓度标准水平。',
-  IncompleteStandards: '请补齐参与拟合的标准浓度和响应。',
-  InsufficientIndependentLevels: '独立标准水平不足，无法拟合。',
-  UnrepresentablePreview: '当前输入无法生成有限、可显示的曲线。',
+const messageKeys: Record<string, 'calibration.messages.NoPositiveLevel' | 'calibration.messages.IncompleteStandards' | 'calibration.messages.InsufficientIndependentLevels' | 'calibration.messages.UnrepresentablePreview'> = {
+  NoPositiveLevel: 'calibration.messages.NoPositiveLevel',
+  IncompleteStandards: 'calibration.messages.IncompleteStandards',
+  InsufficientIndependentLevels: 'calibration.messages.InsufficientIndependentLevels',
+  UnrepresentablePreview: 'calibration.messages.UnrepresentablePreview',
 };
 const readable = (n: number) => String(Number(n.toPrecision(6)));
 
 function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; units: string }) {
+  const { t } = useTranslation('methods');
   const theme = useTheme();
   const element = useRef<HTMLDivElement>(null);
   const chart = useRef<EChartsType | null>(null);
@@ -118,16 +124,16 @@ function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; unit
     chart.current?.setOption({
       animation: false, color: [tokens.accent, colors.series.teal], tooltip: { trigger: 'item', renderMode: 'richText' },
       grid: { left: 64, right: 24, top: 23, bottom: 42 },
-      xAxis: { ...axisStyle, type: 'value', name: `浓度 (${units})`, nameLocation: 'middle', nameGap: 26 },
-      yAxis: { ...axisStyle, type: 'value', name: '响应' },
+      xAxis: { ...axisStyle, type: 'value', name: t('calibration.axisConcentration', { unit: units }), nameLocation: 'middle', nameGap: 26 },
+      yAxis: { ...axisStyle, type: 'value', name: t('calibration.axisResponse') },
       series: [
-        { name: '拟合曲线', type: 'line', showSymbol: false, data: preview.curve.map(point => [point.concentration, point.response]) },
-        { name: '标准响应', type: 'scatter', data: preview.points.map(point => [point.concentration, point.response]) },
+        { name: t('calibration.seriesFit'), type: 'line', showSymbol: false, data: preview.curve.map(point => [point.concentration, point.response]) },
+        { name: t('calibration.seriesStandards'), type: 'scatter', data: preview.points.map(point => [point.concentration, point.response]) },
       ],
     });
-  }, [preview, theme.palette.mode, units]);
+  }, [preview, theme.palette.mode, units, t]);
 
-  return <Box ref={element} role="img" aria-label={`校准预览图，${preview.points.length} 个标准响应`}
+  return <Box ref={element} role="img" aria-label={t('calibration.plotAria', { count: preview.points.length })}
     sx={{ height: 248, minWidth: 0 }} />;
 }
 
@@ -141,6 +147,7 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
   preserveEmptyResponseIds?: ReadonlySet<string>;
   explicitPreparedLevel?: boolean;
 }) {
+  const { t } = useTranslation('methods');
   const dissolved = usesPreparedConcentration(template);
   const rows = standardRows(template, value, effective);
   const { levels, selected } = standardLevels(rows, value);
@@ -166,23 +173,23 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
     value={value[key]} allowScientificNotation inputRef={inputRef(calibrationField(key))}
     {...feedback(calibrationField(key))} onChange={text => onChange({ ...value, [key]: text })} />;
   return <Stack spacing={1.5}>
-    <Typography variant="h2" ref={inputRef('calibration')} tabIndex={-1}>校准</Typography>
-    {(factor || manual) && <FormSection title={factor ? '浓度 = 响应 × 因子' : '响应 = 截距 + 斜率 × 浓度'}>
-      <FormGrid>{factor ? numeric('factor', '校准因子') : <>{numeric('slope', '斜率')}{numeric('intercept', '截距')}</>}</FormGrid>
+    <Typography variant="h2" ref={inputRef('calibration')} tabIndex={-1}>{t('calibration.title')}</Typography>
+    {(factor || manual) && <FormSection title={factor ? t('calibration.formulaFactor') : t('calibration.formulaSlopeIntercept')}>
+      <FormGrid>{factor ? numeric('factor', t('calibration.factor')) : <>{numeric('slope', t('calibration.slope'))}{numeric('intercept', t('calibration.intercept'))}</>}</FormGrid>
     </FormSection>}
-    <FormSection title="标准">
-      {single && levels.length > 0 && <SearchSelect label={`标准水平 (${units})`} clearable={false} value={selectedLevel}
-        warning={explicitPreparedLevel && !selectedLevel ? '切换为单标准后，请明确选择用于另存的标准水平。' : undefined}
+    <FormSection title={t('calibration.standardsSection')}>
+      {single && levels.length > 0 && <SearchSelect label={t('calibration.standardLevel', { unit: units })} clearable={false} value={selectedLevel}
+        warning={explicitPreparedLevel && !selectedLevel ? t('calibration.explicitPreparedLevelWarning') : undefined}
         options={levels.map(value => ({ value, label: value }))} inputRef={inputRef(calibrationField('standardLevel'))}
         {...feedback(calibrationField('standardLevel'))} onChange={standardLevel => {
           if (standardLevel !== null) onChange({ ...value, standardLevel });
         }} />}
-      {shown.length === 0 ? <Typography variant="body2" color="text.secondary">请在样品信息中添加标准样品。</Typography> :
+      {shown.length === 0 ? <Typography variant="body2" color="text.secondary">{t('calibration.emptyStandards')}</Typography> :
         <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label="标准响应">
+          <Table size="small" aria-label={t('calibration.standardResponsesLabel')}>
             <TableHead><TableRow>
-              <TableCell>样品名称</TableCell><TableCell align="right">浓度 ({units})</TableCell>
-              <TableCell>响应</TableCell><TableCell align="right">残差</TableCell><TableCell align="center">排除</TableCell>
+              <TableCell>{t('calibration.colSampleId')}</TableCell><TableCell align="right">{t('calibration.colConcentration', { unit: units })}</TableCell>
+              <TableCell>{t('calibration.colResponse')}</TableCell><TableCell align="right">{t('calibration.colResidual')}</TableCell><TableCell align="center">{t('calibration.colExclude')}</TableCell>
             </TableRow></TableHead>
             <TableBody>{shown.map(({ row, response, excluded, concentration }) => {
               const field = responseField(row.id);
@@ -195,29 +202,29 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
                 <TableCell sx={{ minWidth: 136, '& .MuiFormLabel-root': {
                   position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
                 } }}>
-                  <NumberInput label={`响应 · ${sample}`} value={response} disabled={excluded} allowScientificNotation
+                  <NumberInput label={t('calibration.responseInputLabel', { sample })} value={response} disabled={excluded} allowScientificNotation
                     inputRef={inputRef(field)} {...feedback(field)}
                     onChange={response => onChange(setStandard(value, row.id, { response }, preserveEmpty))} />
                 </TableCell>
                 <TableCell align="right" sx={typography.scientificNumber}>{residual == null ? '—' : readable(residual)}</TableCell>
                 <TableCell align="center"><Checkbox checked={excluded}
-                  slotProps={{ input: { 'aria-label': `排除 ${sample}` } }}
+                  slotProps={{ input: { 'aria-label': t('calibration.excludeAria', { sample }) } }}
                   onChange={(_, excluded) => onChange(setStandard(value, row.id, { excluded }, preserveEmpty))} /></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table>
         </Box>}
     </FormSection>
-    <FormSection title="校准曲线预览（非正式结果）">
+    <FormSection title={t('calibration.previewSection')}>
       {preview?.coefficients ? <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap' }}>
         {preview.coefficients.map((v, i) => <Typography key={i} variant="body2" sx={typography.scientificNumber}>a{i} = {readable(v)}</Typography>)}
         <Typography variant="body2" color={preview.rSquaredMeetsLimit === false ? 'error' : undefined}>
           R² = {preview.rSquared?.toFixed(6) ?? '—'}
-          {preview.rSquaredMeetsLimit === false ? '（低于阈值）' : ''}
+          {preview.rSquaredMeetsLimit === false ? t('calibration.belowLimit') : ''}
         </Typography>
       </Stack> : <Typography variant="body2" color="text.secondary" role="status">
-        {preview ? messages[preview.status] ?? '当前无可用预览。'
-          : previewReady ? '暂无预览，请检查配置。' : '正在核对校准配置…'}
+        {preview ? (messageKeys[preview.status] ? t(messageKeys[preview.status]) : t('calibration.noPreview'))
+          : previewReady ? t('calibration.checkConfig') : t('calibration.checkingConfig')}
       </Typography>}
       {preview && (preview.curve.length > 0 || preview.points.length > 0) && <CalibrationPlot preview={preview} units={units} />}
     </FormSection>

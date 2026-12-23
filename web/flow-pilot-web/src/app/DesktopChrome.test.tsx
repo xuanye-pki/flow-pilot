@@ -20,14 +20,14 @@ it('keeps browser and independent demo routes separate from the desktop host', (
 it('dispatches native controls and reflects the host window state', async () => {
   const user = userEvent.setup();
   render(<DesktopChrome />);
-  const controls = screen.getByRole('group', { name: '窗口控制' });
+  const controls = screen.getByRole('group', { name: 'Window controls' });
   await waitFor(() => expect(host.IsMaximised).toHaveBeenCalled());
   host.IsMaximised.mockResolvedValue(true);
-  await user.click(within(controls).getByRole('button', { name: '最大化' }));
-  expect(await within(controls).findByRole('button', { name: '还原窗口' })).toBeInTheDocument();
+  await user.click(within(controls).getByRole('button', { name: 'Maximize' }));
+  expect(await within(controls).findByRole('button', { name: 'Restore window' })).toBeInTheDocument();
   expect(host.ToggleMaximise).toHaveBeenCalledOnce();
-  await user.click(within(controls).getByRole('button', { name: '最小化' }));
+  await user.click(within(controls).getByRole('button', { name: 'Minimize' }));
   expect(host.Minimise).toHaveBeenCalledOnce();
-  await user.click(within(controls).getByRole('button', { name: '关闭窗口' }));
+  await user.click(within(controls).getByRole('button', { name: 'Close window' }));
   expect(host.Close).toHaveBeenCalledOnce();
 });

@@ -5,6 +5,7 @@ import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { getActiveLocale, i18n } from '../../shared/i18n';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import type { MethodFolder } from './methodApi';
 import { readRecentFolders, type FolderId } from './methodFolderPreferences';
@@ -27,8 +28,8 @@ export function folderChain(folders: MethodFolder[], folderId: FolderId): Method
 
 export function folderPath(folders: MethodFolder[], id: FolderId) {
   const chain = folderChain(folders, id);
-  if (id !== null && chain.length === 0) return '目录不可用';
-  return [chain[0]?.parentFolderId ? '上级目录不可用' : '方法库', ...chain.map((part) => part.name)].join(' / ');
+  if (id !== null && chain.length === 0) return i18n.t('methods:folderUi.folderUnavailable');
+  return [chain[0]?.parentFolderId ? i18n.t('methods:folderUi.parentUnavailable') : i18n.t('methods:folderUi.libraryRoot'), ...chain.map((part) => part.name)].join(' / ');
 }
 
 interface FolderPickerState {
@@ -50,7 +51,7 @@ export function renderFolderPicker(state: FolderPickerState) {
   const choices = [null, ...folders.map((folder) => folder.folderId)].map((id) => ({
     id, path: id === null && rootLabel ? rootLabel : folderPath(folders, id), reason: disabledReason?.(id),
   })).filter(({ path }) => terms.every((term) => path.toLocaleLowerCase().includes(term)))
-    .sort((left, right) => left.path.localeCompare(right.path, 'zh-CN', { numeric: true }));
+    .sort((left, right) => left.path.localeCompare(right.path, getActiveLocale(), { numeric: true }));
   const quickIds = terms.length ? [] : Array.from(new Set([current, ...readRecentFolders()]))
     .filter((id): id is FolderId => id !== undefined)
     .filter((id) => choices.some((choice) => choice.id === id && !choice.reason)).slice(0, 4);
@@ -67,34 +68,34 @@ export function renderFolderPicker(state: FolderPickerState) {
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{path}</Typography>
           {reason && <Typography variant="caption" color="text.secondary">{reason}</Typography>}
         </Box>
-        {prioritize && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{id === current ? '当前' : '最近'}</Typography>}
+        {prioritize && <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>{id === current ? i18n.t('methods:folderUi.current') : i18n.t('methods:folderUi.recent')}</Typography>}
       </ListItemButton>
     </ListItem>
   );
   return (
     <>
-      <TextField size="small" label="筛选文件夹路径" value={filter} onChange={(event) => setFilter(event.target.value)}
+      <TextField size="small" label={i18n.t('methods:folderUi.filterLabel')} value={filter} onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }} />
       {showPath && destination !== undefined ? (
-        <Box aria-label="完整目标路径" sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider', p: 1, overflowWrap: 'anywhere' }}>
+        <Box aria-label={i18n.t('methods:folderUi.fullPathLabel')} sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider', p: 1, overflowWrap: 'anywhere' }}>
           <Typography variant="body2">{folderPath(folders, destination)}</Typography>
         </Box>
-      ) : <List dense disablePadding aria-label="目标文件夹" sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider' }}>
+      ) : <List dense disablePadding aria-label={i18n.t('methods:folderUi.targetFoldersLabel')} sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider' }}>
         {quick.length > 0 && <>
-          {heading('当前和最近')}
+          {heading(i18n.t('methods:folderUi.currentAndRecent'))}
           {quick.map((choice) => row(choice, true))}
-          {rest.length > 0 && heading('其他文件夹')}
+          {rest.length > 0 && heading(i18n.t('methods:folderUi.otherFolders'))}
         </>}
         {rest.map((choice) => row(choice))}
-        {choices.length === 0 && <Typography component="li" variant="body2" color="text.secondary" sx={{ p: 1 }}>没有匹配的文件夹。</Typography>}
+        {choices.length === 0 && <Typography component="li" variant="body2" color="text.secondary" sx={{ p: 1 }}>{i18n.t('methods:folderUi.noMatchingFolders')}</Typography>}
       </List>}
-      {selectedOutsideFilter && !showPath && <Typography variant="caption" color="text.secondary">所选目录不在筛选结果中，选择仍然有效。</Typography>}
+      {selectedOutsideFilter && !showPath && <Typography variant="caption" color="text.secondary">{i18n.t('methods:folderUi.selectedOutsideFilter')}</Typography>}
     </>
   );
 }
 
-export function renderFolderDestination(folders: MethodFolder[], destination: FolderId | undefined, label: string, showPath: boolean, onTogglePath: () => void, rootLabel = '方法库') {
-  const parts = destination === undefined ? [] : [destination === null ? rootLabel : '方法库', ...folderChain(folders, destination).map((entry) => entry.name)];
+export function renderFolderDestination(folders: MethodFolder[], destination: FolderId | undefined, label: string, showPath: boolean, onTogglePath: () => void, rootLabel = i18n.t('methods:folderUi.libraryRoot')) {
+  const parts = destination === undefined ? [] : [destination === null ? rootLabel : i18n.t('methods:folderUi.libraryRoot'), ...folderChain(folders, destination).map((entry) => entry.name)];
   const showDetails = parts.length > 1;
   return (
     <Box sx={{ flex: 1, minWidth: 0, pr: 1, display: 'flex', gap: 1, alignItems: 'flex-start' }}>
@@ -103,11 +104,11 @@ export function renderFolderDestination(folders: MethodFolder[], destination: Fo
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Typography variant="caption" color="text.secondary">{label}</Typography>
           {showDetails && <Button size="small" onClick={onTogglePath} sx={{ p: 0, minWidth: 0 }}>
-            {showPath ? '返回目录列表' : '查看完整路径'}
+            {showPath ? i18n.t('methods:folderUi.backToList') : i18n.t('methods:folderUi.viewFullPath')}
           </Button>}
         </Box>
         <Typography role="status" variant="body2" component="div" sx={{ overflowWrap: 'anywhere', minHeight: '3lh' }}>
-          {parts.length === 0 ? '未选择文件夹' : <>
+          {parts.length === 0 ? i18n.t('methods:folderUi.noFolderSelected') : <>
             {parts.length > 1 && <Box component="span" color="text.secondary" sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {parts.slice(0, -1).join(' / ')} /{' '}
             </Box>}

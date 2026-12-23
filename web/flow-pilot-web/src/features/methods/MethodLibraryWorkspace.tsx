@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { getActiveLocale, i18n } from '../../shared/i18n';
 import {
   Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack,
   TextField,
@@ -38,7 +40,11 @@ import { MethodLibraryGrid, sortLabels, type LibraryEntry, type LibrarySort, typ
 
 export const methodsListKey = ['methods', 'list'] as const;
 const pageSize = 25;
-const statusLabels: Record<string, string> = { draft: '未发布', published: '已发布', modified: '草稿已修改' };
+const statusLabelKeys = {
+  draft: 'library.status.draft',
+  published: 'library.status.published',
+  modified: 'library.status.modified',
+} as const;
 const emptyFolders: MethodFolder[] = [];
 const methodDragMime = 'application/x-flow-pilot-method';
 const rootTreeId = 'method-folder-root';
@@ -83,18 +89,17 @@ const treeLabel = (label: string, count?: number, Icon = FolderOutlinedIcon) => 
   <Stack direction="row" sx={{ alignItems: 'center', gap: '6px', minHeight: 27 }}>
     <Icon sx={{ fontSize: 14, color: 'text.secondary', flex: 'none' }} />
     <Typography component="span" noWrap title={label} sx={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.25 }}>{label}</Typography>
-    {count !== undefined && <Typography component="span" aria-label={`${count} 个方法`} variant="caption"
+    {count !== undefined && <Typography component="span" aria-label={i18n.t('methods:library.methodCountAria', { count })} variant="caption"
       sx={{ color: 'text.secondary', fontSize: 11, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{count}</Typography>}
   </Stack>
 );
 const version = (row: WavelengthScanMethodSummary) =>
   row.latestPublishedRevisionNumber == null ? `r${row.draftVersion}` : `V${row.latestPublishedRevisionNumber} / r${row.draftVersion}`;
 
-function draftStatus(row: WavelengthScanMethodSummary) {
-  if (row.latestPublishedRevisionNumber == null) return '未发布';
-  return row.hasUnpublishedChanges ? '草稿已修改' : '已发布';
+function draftStatusKey(row: WavelengthScanMethodSummary) {
+  if (row.latestPublishedRevisionNumber == null) return 'library.status.draft' as const;
+  return row.hasUnpublishedChanges ? 'library.status.modified' as const : 'library.status.published' as const;
 }
-
 
 function acquisitionOverview(detail: WavelengthScanMethodDetail): [string, string][] {
   const configuration = detail.configuration;
@@ -102,30 +107,30 @@ function acquisitionOverview(detail: WavelengthScanMethodDetail): [string, strin
     case 'Scan': {
       const a = configuration.acquisition ?? configuration.referenceAcquisition;
       if (!a) return [];
-      const mode = a.measurementMode === 'Absorbance' ? '吸光度 (A)'
-        : a.measurementMode === 'PercentTransmittance' ? '透射率 (%T)' : a.measurementMode;
+      const mode = a.measurementMode === 'Absorbance' ? i18n.t('methods:library.overview.modeAbsorbance')
+        : a.measurementMode === 'PercentTransmittance' ? i18n.t('methods:library.overview.modeTransmittance') : a.measurementMode;
       return [
-        ['波长范围', `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
-        ['狭缝 / 间隔', `${a.slitBandwidthNm} / ${a.intervalNm} nm`],
-        ['测量模式', mode],
+        [i18n.t('methods:library.overview.wavelengthRange'), `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
+        [i18n.t('methods:library.overview.slitInterval'), `${a.slitBandwidthNm} / ${a.intervalNm} nm`],
+        [i18n.t('methods:library.overview.measurementMode'), mode],
       ];
     }
     case 'ScanningQuant': {
       const a = configuration.acquisition;
       return [
-        ['波长范围', `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
-        ['采点间隔', `${a.intervalNm} nm`],
-        ['扫描速度', `${a.speedNmPerMin} nm/min`],
-        ['定量波长', `${configuration.analyticalWavelengthNm} nm`],
+        [i18n.t('methods:library.overview.wavelengthRange'), `${a.startWavelengthNm}–${a.endWavelengthNm} nm`],
+        [i18n.t('methods:library.overview.interval'), `${a.intervalNm} nm`],
+        [i18n.t('methods:library.overview.speed'), `${a.speedNmPerMin} nm/min`],
+        [i18n.t('methods:library.overview.analyticalWavelength'), `${configuration.analyticalWavelengthNm} nm`],
       ];
     }
     case 'WavelengthProgram':
     case 'WavelengthQuant':
-      return [['离散波长', configuration.wavelengths.map(({ wavelengthNm }) => wavelengthNm).join(' / ') + ' nm']];
+      return [[i18n.t('methods:library.overview.discreteWavelengths'), configuration.wavelengths.map(({ wavelengthNm }) => wavelengthNm).join(' / ') + ' nm']];
     case 'TimeDrive':
-      return [['波长', `${configuration.wavelengthNm} nm`], ['时长', `${configuration.durationSeconds} s`]];
+      return [[i18n.t('methods:library.overview.wavelength'), `${configuration.wavelengthNm} nm`], [i18n.t('methods:library.overview.duration'), `${configuration.durationSeconds} s`]];
     case 'ThermalDenaturation':
-      return [['波长', `${configuration.wavelengthNm} nm`], ['温度阶段', String(configuration.ramp.length)]];
+      return [[i18n.t('methods:library.overview.wavelength'), `${configuration.wavelengthNm} nm`], [i18n.t('methods:library.overview.thermalStages'), String(configuration.ramp.length)]];
   }
 }
 
@@ -136,8 +141,11 @@ type Operation =
 
 type EntryMenu = LibraryEntry & { anchor: HTMLElement; position?: { top: number; left: number } };
 
-const titles: Record<Operation['kind'], string> = {
-  createFolder: '新建文件夹', renameFolder: '重命名文件夹', moveFolder: '移动文件夹', moveMethod: '移动方法',
+const titleKeys: Record<Operation['kind'], 'library.operationTitles.createFolder' | 'library.operationTitles.renameFolder' | 'library.operationTitles.moveFolder' | 'library.operationTitles.moveMethod'> = {
+  createFolder: 'library.operationTitles.createFolder',
+  renameFolder: 'library.operationTitles.renameFolder',
+  moveFolder: 'library.operationTitles.moveFolder',
+  moveMethod: 'library.operationTitles.moveMethod',
 };
 
 export interface MethodLibraryWorkspaceProps {
@@ -150,6 +158,7 @@ export interface MethodLibraryWorkspaceProps {
 }
 
 export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNewMethod, checkArchiveSession, onMethodArchived }: MethodLibraryWorkspaceProps) {
+  const { t } = useTranslation('methods');
   const client = useQueryClient();
   const compactWorkspace = useMediaQuery('(max-width: 1380px)');
   const [search, setSearch] = useState('');
@@ -217,7 +226,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const expandedFolders = expanded ?? initiallyExpanded;
   const expandedFolderSet = new Set(expandedFolders);
   const allFoldersExpanded = initiallyExpanded.every((id) => expandedFolderSet.has(id));
-  const toggleFolderExpansionLabel = allFoldersExpanded ? '折叠全部文件夹' : '展开全部文件夹';
+  const toggleFolderExpansionLabel = allFoldersExpanded ? t('library.collapseAllFolders') : t('library.expandAllFolders');
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
@@ -252,7 +261,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const listQuery = useQuery({
     queryKey: [...methodsListKey, 'library', browseQuery],
     queryFn: () => {
-      if (!api.browseLibrary) throw new Error('方法库查询服务不可用。');
+      if (!api.browseLibrary) throw new Error(t('library.serviceUnavailable'));
       return api.browseLibrary(browseQuery);
     },
   });
@@ -267,7 +276,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   }, [page, pageCount, result]);
   const favoriteMutation = useMutation({
     mutationFn: ({ id, value }: { id: string; value: boolean }) => {
-      if (!api.setFavorite) throw new Error('个人收藏服务不可用。');
+      if (!api.setFavorite) throw new Error(t('library.favoriteServiceUnavailable'));
       return api.setFavorite(id, value);
     },
     onSuccess: async () => {
@@ -276,7 +285,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     },
   });
   const childFolders = (id: FolderId) => folders.filter((folder) => (folder.parentFolderId ?? null) === id)
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    .sort((a, b) => a.name.localeCompare(b.name, getActiveLocale()));
   const children = global || filtered || page > 0 ? [] : childFolders(folderId);
   const detailFolder = children.find((folder) => folder.folderId === detailFolderId);
   const detail = detailFolder ? undefined : rows.find((row) => row.methodId === detailId) ?? rows[0];
@@ -315,11 +324,11 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   }
 
   function disabledReason(id: FolderId) {
-    if (operation?.kind === 'moveMethod' && id === (operation.method.folderId ?? null)) return '已在此文件夹';
+    if (operation?.kind === 'moveMethod' && id === (operation.method.folderId ?? null)) return t('library.alreadyInFolder');
     if (operation?.kind === 'moveFolder') {
       const source = operation.folder;
-      if (id === (source.parentFolderId ?? null)) return '已在此文件夹下';
-      if (folderChain(folders, id).some((folder) => folder.folderId === source.folderId)) return '不能移入自身或子文件夹';
+      if (id === (source.parentFolderId ?? null)) return t('library.alreadyInParent');
+      if (folderChain(folders, id).some((folder) => folder.folderId === source.folderId)) return t('library.cannotMoveIntoSelf');
     }
     return undefined;
   }
@@ -375,7 +384,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       else if (operation.kind === 'moveFolder' && api.moveFolder) await api.moveFolder(operation.folder.folderId, parent, operation.folder.libraryVersion);
       else if (operation.kind === 'moveMethod' && api.moveMethod && typeof operation.method.libraryVersion === 'number')
         await api.moveMethod(operation.method.methodId, parent, operation.method.libraryVersion);
-      else { setActionError('当前服务不支持此操作。'); return; }
+      else { setActionError(t('library.operationUnsupported')); return; }
       if (wantsDestination) rememberFolder(parent);
       setOperation(undefined);
       await Promise.all([
@@ -386,13 +395,13 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       const current = readLibraryConflict(error, operation);
       if (current) {
         setOperation(current);
-        setActionError(`当前库属性：${currentLibraryLabel(current)}。您的输入已保留，请核对后再确认。`);
+        setActionError(t('library.conflictPreserved', { current: currentLibraryLabel(current) }));
         await Promise.all([
           client.invalidateQueries({ queryKey: methodFoldersKey }),
           client.invalidateQueries({ queryKey: methodsListKey }),
         ]);
       } else {
-        setActionError(error instanceof ApiError ? error.message : '操作失败，请检查服务器连接后重试。');
+        setActionError(error instanceof ApiError ? error.message : t('library.operationFailed'));
       }
     } finally {
       setWorking(false);
@@ -461,9 +470,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       if (current) {
         begin(current);
         setDestination(id);
-        setActionError(`当前库属性：${currentLibraryLabel(current)}。请核对后再确认移动。`);
+        setActionError(t('library.conflictMove', { current: currentLibraryLabel(current) }));
       } else {
-        setDragError(error instanceof ApiError ? error.message : '移动文件夹失败。');
+        setDragError(error instanceof ApiError ? error.message : t('library.moveFolderFailed'));
       }
       await client.invalidateQueries({ queryKey: methodFoldersKey });
     } finally {
@@ -507,7 +516,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const treeItems = (id: FolderId, seen = new Set<string>()): React.ReactNode => (
     childFolders(id).filter((item) => !seen.has(item.folderId)).map((item) => (
       <TreeItem key={item.folderId} itemId={item.folderId} aria-label={item.name}
-        aria-description={methodCount(item.folderId, true) === undefined ? undefined : `${methodCount(item.folderId, true)} 个方法`}
+        aria-description={methodCount(item.folderId, true) === undefined ? undefined : t('library.methodCountAria', { count: methodCount(item.folderId, true) })}
         label={treeLabel(item.name, methodCount(item.folderId, true))}
         slotProps={{ content: {
           ...treeDropProps(item.folderId, item),
@@ -540,12 +549,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   } : cardNameStyle;
   const folderButton = (folder: MethodFolder, card = false) => (
     <Button startIcon={<FolderOutlinedIcon fontSize="small" />} onClick={(event) => { event.stopPropagation(); openFolder(folder.folderId); }}
-      aria-label={`打开文件夹 ${folder.name}`} title={folder.name} sx={card ? cardNameStyle : gridNameStyle}>
+      aria-label={t('library.openFolderAria', { name: folder.name })} title={folder.name} sx={card ? cardNameStyle : gridNameStyle}>
       {entryLabel(folder.name)}
     </Button>
   );
   const methodName = (row: WavelengthScanMethodSummary, card = false) => (
-    <Button startIcon={<DescriptionOutlinedIcon fontSize="small" />} aria-label={`打开 ${row.name}`}
+    <Button startIcon={<DescriptionOutlinedIcon fontSize="small" />} aria-label={t('library.openMethodAria', { name: row.name })}
       title={row.name} onClick={(event) => { event.stopPropagation(); selectMethod(row.methodId); open(row); }}
       draggable={canDragMethod(row)}
       onDragStart={(event) => {
@@ -575,15 +584,18 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       {path && <> · <Box component="span">{path}</Box></>}
     </Typography>;
   };
-  const badge = (row: WavelengthScanMethodSummary) => (
-    <Chip size="small" label={draftStatus(row)} sx={{
-      height: 20, borderRadius: '3px', fontSize: 11,
-      bgcolor: draftStatus(row) === '已发布' ? 'color-mix(in srgb, var(--wb-good) 10%, var(--wb-surface))'
-        : row.latestPublishedRevisionNumber == null ? 'var(--wb-chrome)' : 'color-mix(in srgb, var(--wb-warning) 12%, var(--wb-surface))',
-      color: draftStatus(row) === '已发布' ? 'var(--wb-good)' : row.latestPublishedRevisionNumber == null ? 'var(--wb-muted)' : 'var(--wb-warning)',
-      '& .MuiChip-label': { px: '6px' },
-    }} />
-  );
+  const badge = (row: WavelengthScanMethodSummary) => {
+    const statusKey = draftStatusKey(row);
+    return (
+      <Chip size="small" label={t(statusKey)} sx={{
+        height: 20, borderRadius: '3px', fontSize: 11,
+        bgcolor: statusKey === 'library.status.published' ? 'color-mix(in srgb, var(--wb-good) 10%, var(--wb-surface))'
+          : row.latestPublishedRevisionNumber == null ? 'var(--wb-chrome)' : 'color-mix(in srgb, var(--wb-warning) 12%, var(--wb-surface))',
+        color: statusKey === 'library.status.published' ? 'var(--wb-good)' : row.latestPublishedRevisionNumber == null ? 'var(--wb-muted)' : 'var(--wb-warning)',
+        '& .MuiChip-label': { px: '6px' },
+      }} />
+    );
+  };
   const modified = (row: WavelengthScanMethodSummary, inline = false) => {
     const date = new Date(row.updatedAtUtc);
     return (
@@ -592,7 +604,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         <Typography component="time" dateTime={Number.isNaN(date.getTime()) ? undefined : row.updatedAtUtc}
           sx={{ fontSize: inline ? 11 : 12, lineHeight: 1.3, ...(inline && { whiteSpace: 'nowrap', flexShrink: 0 }) }}>{Number.isNaN(date.getTime()) ? '—' : methodDate.format(date)}</Typography>
         <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11, lineHeight: 1.25,
-          ...(inline && { ...cardSingleLine, '&::before': { content: '"·"', pr: '6px' } }) }}>{row.updatedBy || '未记录'}</Typography>
+          ...(inline && { ...cardSingleLine, '&::before': { content: '"·"', pr: '6px' } }) }}>{row.updatedBy || t('common.unrecorded')}</Typography>
       </Stack>
     );
   };
@@ -640,12 +652,12 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     const starred = method != null && byId.get(method.methodId)?.isFavorite;
     return (
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'flex-end' }}>
-        {method && <IconButton size="small" aria-label={canFavorite ? `${starred ? '取消收藏' : '收藏'} ${label}` : '登录后收藏'}
+        {method && <IconButton size="small" aria-label={canFavorite ? t(starred ? 'library.unfavoriteAria' : 'library.favoriteAria', { name: label }) : t('library.signInToFavorite')}
           aria-pressed={!!starred} disabled={!canFavorite || favoriteMutation.isPending}
-          title={canFavorite ? undefined : '登录后收藏'} color={starred ? 'warning' : 'default'} onClick={(event) => { event.stopPropagation(); toggleFavorite(method.methodId); }}>
+          title={canFavorite ? undefined : t('library.signInToFavorite')} color={starred ? 'warning' : 'default'} onClick={(event) => { event.stopPropagation(); toggleFavorite(method.methodId); }}>
           {starred ? <StarOutlinedIcon fontSize="small" /> : <StarBorderOutlinedIcon fontSize="small" />}
         </IconButton>}
-        <IconButton size="small" aria-haspopup="menu" aria-label={`${label}的更多操作`}
+        <IconButton size="small" aria-haspopup="menu" aria-label={t('library.moreActionsAria', { name: label })}
           onClick={(event) => { event.stopPropagation(); openEntryMenu(entry, event.currentTarget); }}>
           <MoreHorizOutlinedIcon fontSize="small" />
         </IconButton>
@@ -655,7 +667,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const gridRows: MethodGridRow[] = view === 'table' ? [
     ...children.map((folder): MethodGridRow => ({
       id: 'folder:' + folder.folderId, folder, selected: detailFolder?.folderId === folder.folderId,
-      name: folderButton(folder), type: '文件夹', model: '—', status: '—', version: '—', modified: '—', actions: rowActions({ folder }),
+      name: folderButton(folder), type: t('library.folderType'), model: '—', status: '—', version: '—', modified: '—', actions: rowActions({ folder }),
     })),
     ...rows.map((method): MethodGridRow => ({
       id: 'method:' + method.methodId, method, selected: detail?.methodId === method.methodId,
@@ -670,7 +682,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const toolbarRow = { gap: 'var(--wb-space-sm)', flexWrap: 'wrap', alignItems: 'center' } as const;
   const panelHeader = { minHeight: 'var(--wb-panel-header)', px: 'var(--wb-inset)', gap: 0.5, alignItems: 'center',
     bgcolor: 'var(--wb-surface)', borderBottom: '1px solid var(--wb-rule)', flexShrink: 0 } as const;
-  const scopeLabel = scope === 'all' ? '全部方法' : scope === 'favorites' ? '收藏的方法' : '当前目录';
+  const scopeLabel = t(scope === 'all' ? 'library.allMethods' : scope === 'favorites' ? 'library.favorites' : 'library.currentFolderScope');
   const inspectorSection = {
     bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', p: 1,
   } as const;
@@ -678,9 +690,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const favoritesUnavailable = onlyFavorites && !result?.canFavorite;
   const noResults = listQuery.isSuccess && rows.length === 0 && children.length === 0;
   const noFilterMatches = noResults && filtered && !favoritesUnavailable;
-  const emptyMessage = favoritesUnavailable ? '登录后可以查看个人收藏。'
-    : onlyFavorites ? '还没有收藏的方法。使用行操作中的星标添加。'
-    : global || (folderId == null && noMethods) ? '暂无方法。点击“新建方法”创建草稿。' : '此文件夹暂无方法。';
+  const emptyMessage = favoritesUnavailable ? t('library.emptySignInFavorites')
+    : onlyFavorites ? t('library.emptyFavorites')
+    : global || (folderId == null && noMethods) ? t('library.emptyLibrary') : t('library.emptyFolder');
   const showTable = view === 'table' && (gridRows.length > 0 || (filtered && !listQuery.isError));
   useEffect(() => {
     const pending = pendingHeaderFocus.current;
@@ -701,7 +713,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   }, [browseFocusKey, cancelHeaderFocus, listQuery.isSuccess]);
 
   const emptyNotice = noResults && !noFilterMatches ? (
-    <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>清除筛选</Button>}>
+    <Alert severity="info" action={filtered && <Button size="small" onClick={clearFilters}>{t('library.clearFilters')}</Button>}>
       {emptyMessage}
     </Alert>
   ) : null;
@@ -714,20 +726,20 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             onResize={({ inPixels }) => { if (inPixels >= 150) folderWidth.current = inPixels; }}>
             <Stack sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
               <Stack direction="row" sx={{ ...panelHeader, '& .MuiIconButton-root': { width: 24, height: 24 } }}>
-                <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>方法库目录</Typography>
-                {api.createFolder && <IconButton size="small" aria-label="在目录中新建文件夹" title="新建文件夹" disabled={!ready}
+                <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>{t('library.folderTreeTitle')}</Typography>
+                {api.createFolder && <IconButton size="small" aria-label={t('library.newFolderInTree')} title={t('library.newFolder')} disabled={!ready}
                   onClick={() => begin({ kind: 'createFolder' })}><AddOutlinedIcon fontSize="small" /></IconButton>}
                 {initiallyExpanded.length > 1 && <IconButton size="small" aria-label={toggleFolderExpansionLabel}
                   title={toggleFolderExpansionLabel} disabled={!ready}
                   onClick={() => setExpanded(allFoldersExpanded ? [rootTreeId] : initiallyExpanded)}>
                   {allFoldersExpanded ? <UnfoldLessOutlinedIcon fontSize="small" /> : <UnfoldMoreOutlinedIcon fontSize="small" />}
                 </IconButton>}
-                <IconButton size="small" aria-label="隐藏目录" title="隐藏目录" onClick={() => setFoldersOpen(false)}>
+                <IconButton size="small" aria-label={t('library.hideFolders')} title={t('library.hideFolders')} onClick={() => setFoldersOpen(false)}>
                   <ChevronLeftOutlinedIcon fontSize="small" />
                 </IconButton>
               </Stack>
               <Box sx={{ overflow: 'auto', flex: 1, p: '9px 7px' }}>
-                <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, mb: '4px', fontWeight: 650 }}>快速视图</Typography>
+                <Typography component="h3" variant="caption" color="text.secondary" sx={{ px: 1, mb: '4px', fontWeight: 650 }}>{t('library.quickViews')}</Typography>
                 <SimpleTreeView selectedItems={scope === 'all' ? allTreeId : scope === 'favorites' ? favoritesTreeId : folderId ?? rootTreeId}
                   expandedItems={expandedFolders} onExpandedItemsChange={(_, ids) => setExpanded(ids)}
                   onSelectedItemsChange={(_, id) => {
@@ -735,65 +747,65 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                     else if (id === favoritesTreeId) openQuickView('favorites');
                     else if (id) openFolder(id === rootTreeId ? null : id);
                   }}
-                  expansionTrigger="iconContainer" aria-label="方法库目录树" itemChildrenIndentation={14}
+                  expansionTrigger="iconContainer" aria-label={t('library.folderTreeAria')} itemChildrenIndentation={14}
                   sx={{ '& .MuiTreeItem-content': { minHeight: 28, py: 0, pr: '7px', gap: '3px', position: 'relative' },
                     '& .MuiTreeItem-content[data-selected]': { bgcolor: 'var(--wb-selection)', color: 'var(--wb-accent)',
                       '&::before': { content: '""', position: 'absolute', inset: '4px auto 4px 0', width: 2, borderRadius: 1, bgcolor: 'var(--wb-accent)' } },
                     '& .MuiTreeItem-content.method-folder-drop-target': { bgcolor: 'var(--wb-selection)', outline: '1px solid var(--wb-accent)', outlineOffset: '-1px' },
                     '& .MuiTreeItem-label': { minWidth: 0 }, '& .MuiTreeItem-iconContainer': { width: 13 },
                     '& .MuiTreeItem-iconContainer > svg': { color: 'text.secondary', fontSize: 14 } }}>
-                  <TreeItem itemId={allTreeId} aria-label="全部方法" aria-description={result ? `${totalMethods} 个方法` : undefined} label={treeLabel('全部方法', result ? totalMethods : undefined, FolderOpenOutlinedIcon)} />
-                  <TreeItem itemId={favoritesTreeId} aria-label="收藏" aria-description={result ? `${favoriteCount} 个方法` : undefined} label={treeLabel('收藏', result ? favoriteCount : undefined, StarBorderOutlinedIcon)} />
-                  <TreeItem itemId={rootTreeId} aria-label="方法文件夹" label={treeLabel('方法文件夹', methodCount(null))}
+                  <TreeItem itemId={allTreeId} aria-label={t('library.allMethods')} aria-description={result ? t('library.methodCountAria', { count: totalMethods }) : undefined} label={treeLabel(t('library.allMethods'), result ? totalMethods : undefined, FolderOpenOutlinedIcon)} />
+                  <TreeItem itemId={favoritesTreeId} aria-label={t('library.favorites')} aria-description={result ? t('library.methodCountAria', { count: favoriteCount }) : undefined} label={treeLabel(t('library.favorites'), result ? favoriteCount : undefined, StarBorderOutlinedIcon)} />
+                  <TreeItem itemId={rootTreeId} aria-label={t('library.methodFolders')} label={treeLabel(t('library.methodFolders'), methodCount(null))}
                     slotProps={{ content: treeDropProps(null) }}
                     sx={{ mt: 1, pt: 1, borderTop: '1px solid var(--wb-rule)' }}>{treeItems(null)}</TreeItem>
                 </SimpleTreeView>
                 {rootDropOpen && <Box {...treeDropProps(null)} role="presentation" sx={{
                   mt: 1, p: 0.75, border: '1px dashed var(--wb-rule-strong)', borderRadius: 'var(--wb-radius)',
                   color: 'text.secondary', '&.method-folder-drop-target': { borderColor: 'var(--wb-accent)', bgcolor: 'var(--wb-selection)' },
-                }}><Typography variant="caption">移至方法库根目录</Typography></Box>}
+                }}><Typography variant="caption">{t('library.dropToRoot')}</Typography></Box>}
                 {dragError && <Alert severity="error" onClose={() => setDragError('')}>{dragError}</Alert>}
-                {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
+                {folderQuery.isPending && <Typography role="status" variant="caption">{t('library.loadingFolders')}</Typography>}
               </Box>
             </Stack>
           </Panel>
-          <Separator className="wb-splitter" aria-label="调整目录和方法列表宽度" />
+          <Separator className="wb-splitter" aria-label={t('library.folderSplitterAria')} />
         </>}
         <Panel id="method-list" minSize="480px">
           <Stack sx={{ height: '100%', minWidth: 0, overflow: 'hidden' }}>
             <Stack component="header" sx={{ px: '12px', py: '7px', gap: '5px', borderBottom: '1px solid var(--wb-rule)' }}>
-              <Typography component="h1" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>方法库</Typography>
+              <Typography component="h1" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>{t('library.title')}</Typography>
               <Stack direction="row" sx={{ ...toolbarRow, gap: '6px' }}>
-                {hasFolders && !foldersOpen && <Button variant="outlined" size="small" onClick={() => setFoldersOpen(true)}>显示目录</Button>}
-                <TextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': '搜索方法' } }} placeholder="搜索方法" size="small"
+                {hasFolders && !foldersOpen && <Button variant="outlined" size="small" onClick={() => setFoldersOpen(true)}>{t('library.showFolders')}</Button>}
+                <TextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel') } }} placeholder={t('library.searchLabel')} size="small"
                   value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }}
                   sx={{ ...compactControl, flex: '1 1 155px', minWidth: 120, maxWidth: 295 }} />
                 {hasFolders && <TextField select size="small" value={scope} sx={{ ...compactControl, minWidth: 100 }}
-                  slotProps={{ select: { 'aria-label': '搜索范围' } }}
+                  slotProps={{ select: { 'aria-label': t('library.searchScopeLabel') } }}
                   onChange={(event) => {
                     const next = event.target.value as LibraryScope;
                     if (next === 'folder') openFolder(folderId);
                     else openQuickView(next);
                   }}>
-                  <MenuItem value="folder">当前目录</MenuItem><MenuItem value="all">全部方法</MenuItem><MenuItem value="favorites">收藏的方法</MenuItem>
+                  <MenuItem value="folder">{t('library.currentFolderScope')}</MenuItem><MenuItem value="all">{t('library.allMethods')}</MenuItem><MenuItem value="favorites">{t('library.favorites')}</MenuItem>
                 </TextField>}
                 <TextField select size="small" value={type} sx={{ ...compactControl, minWidth: 96 }}
-                  slotProps={{ select: { displayEmpty: true, 'aria-label': '方法类型' } }} onChange={(event) => { setType(event.target.value); setPage(0); }}>
-                  <MenuItem value="">所有类型</MenuItem>
+                  slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.methodTypeFilter') } }} onChange={(event) => { setType(event.target.value); setPage(0); }}>
+                  <MenuItem value="">{t('library.allTypes')}</MenuItem>
                   {Object.entries(methodTypeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
                 </TextField>
                 <TextField select size="small" value={status} sx={{ ...compactControl, minWidth: 96 }}
-                  slotProps={{ select: { displayEmpty: true, 'aria-label': '草稿状态' } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
-                  <MenuItem value="">所有状态</MenuItem>
-                  {Object.entries(statusLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+                  slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.statusFilter') } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
+                  <MenuItem value="">{t('library.allStatuses')}</MenuItem>
+                  {Object.entries(statusLabelKeys).map(([value, key]) => <MenuItem key={value} value={value}>{t(key)}</MenuItem>)}
                 </TextField>
-                {filtered && <Button size="small" onClick={clearFilters}>清除筛选</Button>}
+                {filtered && <Button size="small" onClick={clearFilters}>{t('library.clearFilters')}</Button>}
               </Stack>
               <Stack direction="row" sx={{ ...toolbarRow, minHeight: 31, justifyContent: 'flex-end' }}>
                 {hasFolders && <Stack direction="row" component="nav" sx={{ ...toolbarRow, gap: '4px',
-                  flex: '1 1 112px', minWidth: 0, '& .MuiButton-root': { px: '3px', minHeight: 24, fontSize: 12 } }} aria-label="当前目录路径">
+                  flex: '1 1 112px', minWidth: 0, '& .MuiButton-root': { px: '3px', minHeight: 24, fontSize: 12 } }} aria-label={t('library.breadcrumbAria')}>
                   <Button size="small" onClick={() => openFolder(null)} sx={{ minWidth: 0 }}
-                    aria-current={!global && folderId === null ? 'location' : undefined}>方法库</Button>
+                    aria-current={!global && folderId === null ? 'location' : undefined}>{t('library.title')}</Button>
                   {global
                     ? <Typography variant="caption" aria-current="location" sx={{ fontWeight: 650 }}>/ {scopeLabel}</Typography>
                     : breadcrumb.map((part) => <Button key={part.folderId} size="small" onClick={() => openFolder(part.folderId)}
@@ -802,42 +814,42 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                         fontWeight: part.folderId === folderId ? 650 : undefined }}>/ {part.name}</Button>)}
                 </Stack>}
                 {view === 'cards' && <TextField select size="small" value={sort.field + ':' + sort.direction} sx={{ ...compactControl, minWidth: 100 }}
-                  slotProps={{ select: { 'aria-label': '排序方式' } }}
+                  slotProps={{ select: { 'aria-label': t('library.sortOrderLabel') } }}
                   onChange={(event) => { const [field, direction] = event.target.value.split(':') as [SortKey, 'asc' | 'desc']; setSort({ field, direction }); setPage(0); }}>
                   {Object.entries(sortLabels).flatMap(([field, label]) => (['asc', 'desc'] as const).map((direction) =>
                     <MenuItem key={field + direction} value={field + ':' + direction}>{label} {direction === 'asc' ? '↑' : '↓'}</MenuItem>
                   ))}
                 </TextField>}
-                <ToggleButtonGroup exclusive size="small" value={view} aria-label="列表视图"
+                <ToggleButtonGroup exclusive size="small" value={view} aria-label={t('library.viewModeAria')}
                   sx={{ p: '2px', bgcolor: 'var(--wb-bg)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}
                   onChange={(_, next: 'table' | 'cards' | null) => { if (next) setView(next); }}>
-                  <ToggleButton value="table" sx={viewToggle}><ViewListOutlinedIcon sx={{ fontSize: 15 }} />表格</ToggleButton>
-                  <ToggleButton value="cards" sx={viewToggle}><GridViewOutlinedIcon sx={{ fontSize: 15 }} />卡片</ToggleButton>
+                  <ToggleButton value="table" sx={viewToggle}><ViewListOutlinedIcon sx={{ fontSize: 15 }} />{t('library.tableView')}</ToggleButton>
+                  <ToggleButton value="cards" sx={viewToggle}><GridViewOutlinedIcon sx={{ fontSize: 15 }} />{t('library.cardsView')}</ToggleButton>
                 </ToggleButtonGroup>
-                <ToggleButton value="favorites" aria-label="仅显示收藏" size="small" selected={onlyFavorites}
+                <ToggleButton value="favorites" aria-label={t('library.favoritesOnlyAria')} size="small" selected={onlyFavorites}
                   disabled={!canFavorite} onChange={() => {
                     if (scope === 'favorites') openQuickView('all');
                     else { setFavoriteFilter(!favoriteFilter); setPage(0); }
                   }} sx={viewToggle}><StarBorderOutlinedIcon sx={{ fontSize: 15 }} /></ToggleButton>
-                {api.createFolder && <Button variant="outlined" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin({ kind: 'createFolder' })}>新建文件夹</Button>}
-                <Button variant="contained" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin()}>新建方法</Button>
+                {api.createFolder && <Button variant="outlined" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin({ kind: 'createFolder' })}>{t('library.newFolder')}</Button>}
+                <Button variant="contained" size="small" sx={toolbarButton} disabled={!ready} onClick={() => begin()}>{t('library.newMethod')}</Button>
                 <ToggleButton value="details" size="small" selected={detailsOpen} onChange={() => setDetailsOpen(!detailsOpen)} sx={viewToggle}>
-                  <VerticalSplitOutlinedIcon sx={{ fontSize: 15 }} />详情
+                  <VerticalSplitOutlinedIcon sx={{ fontSize: 15 }} />{t('library.details')}
                 </ToggleButton>
               </Stack>
             </Stack>
-            <Box role="region" aria-label="方法列表" sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto',
+            <Box role="region" aria-label={t('library.methodListRegion')} sx={{ flex: 1, minHeight: 0, minWidth: 0, overflow: 'auto',
               containerType: 'inline-size', containerName: 'method-results',
               ...(noFilterMatches ? { display: 'flex', flexDirection: 'column' } : {}) }}>
               <Stack component="div" direction="row" sx={{ ...panelHeader, justifyContent: 'space-between', minHeight: 27, px: '10px' }}>
-                <Typography component="h2" variant="caption" sx={{ fontWeight: 650 }}>{global ? scopeLabel : breadcrumb.at(-1)?.name ?? '方法库'}</Typography>
-                {result && <Typography variant="caption" color="text.secondary">{result.totalCount} 个方法</Typography>}
+                <Typography component="h2" variant="caption" sx={{ fontWeight: 650 }}>{global ? scopeLabel : breadcrumb.at(-1)?.name ?? t('library.title')}</Typography>
+                {result && <Typography variant="caption" color="text.secondary">{t('library.methodCountAria', { count: result.totalCount })}</Typography>}
               </Stack>
-              {folderQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void folderQuery.refetch()}>重试目录</Button>}>加载目录失败。</Alert>}
-              {favoriteMutation.isError && <Alert severity="error">更新个人收藏失败。{favoriteMutation.error.message}</Alert>}
-              {listQuery.isPending && <Box sx={{ p: 'var(--wb-inset)' }} role="status">正在加载方法库…</Box>}
-              {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>重试</Button>}>
-                加载方法库失败：{listQuery.error instanceof ApiError ? listQuery.error.message : '无法连接 Server。'}
+              {folderQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void folderQuery.refetch()}>{t('library.retryFolders')}</Button>}>{t('library.foldersLoadFailed')}</Alert>}
+              {favoriteMutation.isError && <Alert severity="error">{t('library.favoriteUpdateFailed', { message: favoriteMutation.error.message })}</Alert>}
+              {listQuery.isPending && <Box sx={{ p: 'var(--wb-inset)' }} role="status">{t('library.loadingLibrary')}</Box>}
+              {listQuery.isError && <Alert severity="error" action={<Button size="small" onClick={() => void listQuery.refetch()}>{t('common.retry')}</Button>}>
+                {t('library.loadFailed', { message: listQuery.error instanceof ApiError ? listQuery.error.message : t('library.serverUnreachable') })}
               </Alert>}
               {!showTable && emptyNotice}
               {view === 'table' ? showTable && <>
@@ -846,7 +858,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   select={selectEntry} open={openEntry} menu={openEntryMenu} />
                 {emptyNotice}
               </> : !noFilterMatches && (
-                <Box aria-label="方法库卡片" sx={{
+                <Box aria-label={t('library.cardsAria')} sx={{
                   display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 238px), 1fr))',
                   gap: '9px', alignItems: 'start', alignContent: 'start', bgcolor: 'var(--wb-bg)', minHeight: '100%', p: '13px',
                   '@media (max-width: 1380px)': {
@@ -861,10 +873,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                       <Card component="article" key={folder.folderId} variant="outlined" sx={cardStyle} data-selected={detailFolder?.folderId === folder.folderId}
                         {...rowSelect({ folder })}>
                         {folderButton(folder, true)}
-                        <Typography variant="caption" color="text.secondary">文件夹</Typography>
+                        <Typography variant="caption" color="text.secondary">{t('library.folderType')}</Typography>
                         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
                           <Typography variant="caption" color="text.secondary" sx={cardSingleLine}>
-                            {childFolders(folder.folderId).length} 个子文件夹{count !== undefined && ` · ${count} 个方法`}
+                            {t('library.folderChildrenMeta', { count: childFolders(folder.folderId).length })}{count !== undefined && t('library.folderMethodsMeta', { count })}
                           </Typography>
                           {rowActions({ folder })}
                         </Stack>
@@ -892,40 +904,40 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               {noFilterMatches && <Stack sx={{ flex: 1, justifyContent: 'center', alignItems: 'center',
                 gap: 'var(--wb-space-sm)', p: 'var(--wb-inset)', textAlign: 'center' }}>
                 <SearchOffOutlinedIcon fontSize="small" aria-hidden="true" sx={{ color: 'text.secondary' }} />
-                <Typography role="status" variant="body2" sx={{ fontWeight: 650 }}>未找到匹配的方法。</Typography>
+                <Typography role="status" variant="body2" sx={{ fontWeight: 650 }}>{t('library.noMatches')}</Typography>
                 <Button variant="outlined" size="small" startIcon={<RestartAltOutlinedIcon aria-hidden="true" />}
                   sx={{ color: 'text.primary', borderColor: 'var(--wb-rule-strong)' }}
-                  onClick={() => { clearFilters(); searchInput.current?.focus(); }}>清除筛选</Button>
+                  onClick={() => { clearFilters(); searchInput.current?.focus(); }}>{t('library.clearFilters')}</Button>
               </Stack>}
             </Box>
             <Stack component="footer" direction="row" sx={{ px: 'var(--wb-inset)', py: 0.25, flexShrink: 0,
               alignItems: 'center', justifyContent: 'space-between', color: 'text.secondary', bgcolor: 'var(--wb-subtle)',
               borderTop: '1px solid var(--wb-rule)' }}>
-              <Typography variant="caption">{children.length} 个文件夹 · {result?.totalCount ?? 0} 个方法 · {scopeLabel}</Typography>
+              <Typography variant="caption">{t('library.footerSummary', { folders: children.length, methods: result?.totalCount ?? 0, scope: scopeLabel })}</Typography>
               {pageCount > 1 && <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
-                <Button size="small" disabled={page <= 0} onClick={() => { clearDetail(); setPage(page - 1); }}>上一页</Button>
+                <Button size="small" disabled={page <= 0} onClick={() => { clearDetail(); setPage(page - 1); }}>{t('common.previousPage')}</Button>
                 <Typography variant="caption" aria-live="polite">{page + 1} / {pageCount}</Typography>
-                <Button size="small" disabled={page + 1 >= pageCount} onClick={() => { clearDetail(); setPage(page + 1); }}>下一页</Button>
+                <Button size="small" disabled={page + 1 >= pageCount} onClick={() => { clearDetail(); setPage(page + 1); }}>{t('common.nextPage')}</Button>
               </Stack>}
             </Stack>
           </Stack>
         </Panel>
         {detailsOpen && <>
-          <Separator className="wb-splitter" aria-label="调整方法列表和详情宽度" />
+          <Separator className="wb-splitter" aria-label={t('library.detailSplitterAria')} />
           <Panel id="method-details" defaultSize={detailWidth.current ?? (compactWorkspace ? 258 : 280)} minSize="200px" maxSize="55%"
             onResize={({ inPixels }) => { if (inPixels >= 200) detailWidth.current = inPixels; }}>
-            <Stack component="aside" aria-label="方法详情" sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
+            <Stack component="aside" aria-label={t('library.inspectorLabel')} sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
               <Stack direction="row" sx={{ ...panelHeader, px: '10px' }}>
-                <Typography variant="subtitle2" sx={{ flex: 1, fontWeight: 650 }}>方法检查器</Typography>
-                <IconButton size="small" aria-label="关闭详情" title="关闭详情" onClick={() => setDetailsOpen(false)}>
+                <Typography variant="subtitle2" sx={{ flex: 1, fontWeight: 650 }}>{t('library.inspectorTitle')}</Typography>
+                <IconButton size="small" aria-label={t('library.closeDetails')} title={t('library.closeDetails')} onClick={() => setDetailsOpen(false)}>
                   <CloseOutlinedIcon fontSize="small" />
                 </IconButton>
               </Stack>
               <Stack spacing={1.25} sx={{ flex: 1, minHeight: 0, p: 'var(--wb-inset)', overflow: 'auto', overflowWrap: 'anywhere',
                 ...(noInspectorSelection ? { justifyContent: 'center', alignItems: 'center', textAlign: 'center' } : {}) }}>
                 {noInspectorSelection && <Stack spacing={0.5}>
-                  <Typography variant="caption" sx={{ fontWeight: 650 }}>未选择方法</Typography>
-                  <Typography variant="caption" color="text.secondary">选择一个方法或文件夹查看详情。</Typography>
+                  <Typography variant="caption" sx={{ fontWeight: 650 }}>{t('library.noSelectionTitle')}</Typography>
+                  <Typography variant="caption" color="text.secondary">{t('library.noSelectionHint')}</Typography>
                 </Stack>}
                 {detail && <>
                   <Typography component="h2" sx={{ fontSize: 15, lineHeight: 1.35, fontWeight: 650 }}>{detail.name}</Typography>
@@ -940,20 +952,20 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                       <Typography variant="caption" sx={{ flex: 1 }}>{folderPath(folders, detail.folderId ?? null)}</Typography>
                       {hasFolders && (detail.folderId == null || folders.some((folder) => folder.folderId === detail.folderId)) &&
                         (global || folderId !== (detail.folderId ?? null)) &&
-                        <Button size="small" onClick={() => openFolder(detail.folderId ?? null, true)} sx={{ minWidth: 'auto', flexShrink: 0, p: 0 }}>转到目录</Button>}
+                        <Button size="small" onClick={() => openFolder(detail.folderId ?? null, true)} sx={{ minWidth: 'auto', flexShrink: 0, p: 0 }}>{t('library.goToFolder')}</Button>}
                     </Stack>
                     <Stack direction="row" sx={{ gap: 0.75, alignItems: 'start' }}>
                       <ScheduleOutlinedIcon fontSize="inherit" sx={{ mt: '3px', flexShrink: 0, color: 'text.secondary' }} />
                       {modified(detail)}
                     </Stack>
                   </Stack>
-                  <Box component="section" aria-label="采集概览">
-                    <Typography component="h3" variant="caption" sx={{ fontWeight: 650, mb: 0.5 }}>采集概览</Typography>
+                  <Box component="section" aria-label={t('library.acquisitionOverview')}>
+                    <Typography component="h3" variant="caption" sx={{ fontWeight: 650, mb: 0.5 }}>{t('library.acquisitionOverview')}</Typography>
                     <Box component="dl" sx={{ ...inspectorSection, m: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
                       gap: 1, fontSize: 12, '& dt': { color: 'text.secondary' }, '& dd': { m: 0, fontWeight: 550 } }}>
-                      <Box><dt>方法类型</dt><dd>{methodTypeLabel(detail.methodType)}</dd></Box>
-                      <Box><dt>仪器</dt><dd>{detailQuery.isPending ? '加载中…' : detailQuery.isError
-                        ? <Button size="small" onClick={() => void detailQuery.refetch()}>重试加载仪器</Button>
+                      <Box><dt>{t('library.methodTypeLabel')}</dt><dd>{methodTypeLabel(detail.methodType)}</dd></Box>
+                      <Box><dt>{t('library.instrumentLabel')}</dt><dd>{detailQuery.isPending ? t('common.loading') : detailQuery.isError
+                        ? <Button size="small" onClick={() => void detailQuery.refetch()}>{t('library.retryInstrument')}</Button>
                         : modelForRow(detail)}</dd></Box>
                       {detailQuery.data && acquisitionOverview(detailQuery.data).map(([label, value]) =>
                         <Box key={label}><dt>{label}</dt><dd>{value}</dd></Box>)}
@@ -962,22 +974,22 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 </>}
                 {detailFolder && <>
                   <Typography variant="subtitle1" component="h2">{detailFolder.name}</Typography>
-                  <Typography variant="body2">目录：{folderPath(folders, detailFolder.folderId)}</Typography>
-                  <Typography variant="body2">{childFolders(detailFolder.folderId).length} 个子文件夹{methodCount(detailFolder.folderId) !== undefined && ` · ${methodCount(detailFolder.folderId)} 个方法`}</Typography>
+                  <Typography variant="body2">{t('library.folderPathLabel', { path: folderPath(folders, detailFolder.folderId) })}</Typography>
+                  <Typography variant="body2">{t('library.folderChildrenMeta', { count: childFolders(detailFolder.folderId).length })}{methodCount(detailFolder.folderId) !== undefined && t('library.folderMethodsMeta', { count: methodCount(detailFolder.folderId) })}</Typography>
                 </>}
               </Stack>
               {(detail || detailFolder) && <Stack direction="row" sx={{ ...toolbarRow, p: '8px 10px', flexShrink: 0,
                 borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
                 {detail && <>
-                  <Button size="small" variant="outlined" sx={{ flex: 1 }} onClick={() => open(detail)}>打开方法</Button>
-                  {api.moveMethod && ready && <Button size="small" onClick={() => beginMethodMove(detail)}>移动</Button>}
-                  {canArchive && <Button size="small" color="error" onClick={() => setArchivingMethod(detail)}>归档</Button>}
+                  <Button size="small" variant="outlined" sx={{ flex: 1 }} onClick={() => open(detail)}>{t('library.openMethod')}</Button>
+                  {api.moveMethod && ready && <Button size="small" onClick={() => beginMethodMove(detail)}>{t('common.move')}</Button>}
+                  {canArchive && <Button size="small" color="error" onClick={() => setArchivingMethod(detail)}>{t('library.archive')}</Button>}
                 </>}
                 {detailFolder && <>
-                  <Button size="small" variant="outlined" onClick={() => openFolder(detailFolder.folderId)}>打开文件夹</Button>
-                  {api.renameFolder && <Button size="small" onClick={() => begin({ kind: 'renameFolder', folder: detailFolder })}>重命名</Button>}
-                  {api.moveFolder && <Button size="small" onClick={() => begin({ kind: 'moveFolder', folder: detailFolder })}>移动</Button>}
-                  {canDeleteFolder && <Button size="small" color="error" onClick={() => setDeletingFolder(detailFolder)}>删除</Button>}
+                  <Button size="small" variant="outlined" onClick={() => openFolder(detailFolder.folderId)}>{t('library.openFolder')}</Button>
+                  {api.renameFolder && <Button size="small" onClick={() => begin({ kind: 'renameFolder', folder: detailFolder })}>{t('common.rename')}</Button>}
+                  {api.moveFolder && <Button size="small" onClick={() => begin({ kind: 'moveFolder', folder: detailFolder })}>{t('common.move')}</Button>}
+                  {canDeleteFolder && <Button size="small" color="error" onClick={() => setDeletingFolder(detailFolder)}>{t('common.delete')}</Button>}
                 </>}
               </Stack>}
             </Stack>
@@ -986,21 +998,21 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       </Group>
       <Menu anchorEl={menu?.anchor} anchorReference={menu?.position ? 'anchorPosition' : 'anchorEl'}
         anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
-        {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>打开方法</MenuItem>}
+        {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>{t('library.openMethod')}</MenuItem>}
         {menuMethod && api.browseLibrary && <MenuItem disabled={Boolean(cloneUnavailableReason)} onClick={() => {
           setMenu(undefined); begin(); setCloneSource(menuMethod);
-        }}>克隆为新方法{cloneUnavailableReason && `（${cloneUnavailableReason}）`}</MenuItem>}
+        }}>{cloneUnavailableReason ? t('library.cloneMethodDisabled', { reason: cloneUnavailableReason }) : t('library.cloneMethod')}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
-          <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>转到目录</MenuItem>}
+          <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>{t('library.goToFolder')}</MenuItem>}
         {menuMethod && api.moveMethod && ready &&
-          <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>移动</MenuItem>}
+          <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>{t('common.move')}</MenuItem>}
         {menuMethod && canArchive && <MenuItem sx={{ color: 'error.main' }}
-          onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>归档方法</MenuItem>}
-        {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>打开文件夹</MenuItem>}
-        {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>新建子文件夹</MenuItem>}
-        {menuFolder && api.renameFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>重命名</MenuItem>}
-        {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>移动</MenuItem>}
-        {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>删除文件夹</MenuItem>}
+          onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>{t('library.archiveMethod')}</MenuItem>}
+        {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>{t('library.openFolder')}</MenuItem>}
+        {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}
+        {menuFolder && api.renameFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>{t('common.rename')}</MenuItem>}
+        {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>{t('common.move')}</MenuItem>}
+        {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>{t('library.deleteFolder')}</MenuItem>}
       </Menu>
       {archivingMethod && api.getMethodArchivePreview && api.archiveMethod && checkArchiveSession &&
         <MethodArchiveDialog method={archivingMethod} getPreview={api.getMethodArchivePreview} archive={api.archiveMethod}
@@ -1035,23 +1047,23 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         onClose={() => { if (!working) setOperation(undefined); }}
         onSubmit={(event) => { event.preventDefault(); void submitOperation(); }}
         slotProps={{ paper: { component: 'form', sx: { height: wantsDestination ? 'min(540px, calc(100dvh - 48px))' : undefined } } }}>
-        <DialogTitle id="method-library-operation-title">{titles[operation.kind]}</DialogTitle>
+        <DialogTitle id="method-library-operation-title">{t(titleKeys[operation.kind])}</DialogTitle>
         <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1, overflow: wantsDestination ? 'hidden' : 'auto' }}>
           {operation.kind === 'moveMethod' && <>
             <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.method.name}</Typography>
-            <Typography variant="caption" color="text.secondary">移动只改变所属文件夹。编辑器中的未保存修改会保留，不会自动保存。</Typography>
+            <Typography variant="caption" color="text.secondary">{t('library.moveMethodHint')}</Typography>
           </>}
           {operation.kind === 'moveFolder' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.folder.name}</Typography>}
-          {wantsName && <TextField required label="文件夹名称" value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
+          {wantsName && <TextField required label={t('library.folderNameLabel')} value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />}
           {actionError && <Alert severity="error">{actionError}</Alert>}
           {wantsDestination && picker()}
         </DialogContent>
         <DialogActions>
-          {wantsDestination && renderFolderDestination(folders, destination, operation.kind === 'createFolder' ? '保存到' : '移动到', showPath, () => setShowPath(!showPath))}
-          <Button disabled={working} onClick={() => setOperation(undefined)}>取消</Button>
+          {wantsDestination && renderFolderDestination(folders, destination, t(operation.kind === 'createFolder' ? 'library.saveDestination' : 'library.moveDestination'), showPath, () => setShowPath(!showPath))}
+          <Button disabled={working} onClick={() => setOperation(undefined)}>{t('common.cancel')}</Button>
           <Button type="submit" variant="contained" disabled={working || (wantsName && !folderName.trim()) || (wantsDestination && destination === undefined)}>
-            {operation.kind === 'createFolder' ? '创建' : operation.kind === 'renameFolder' ? '保存' : '移动'}
+            {t(operation.kind === 'createFolder' ? 'common.create' : operation.kind === 'renameFolder' ? 'common.save' : 'common.move')}
           </Button>
         </DialogActions>
       </Dialog>}

@@ -162,7 +162,7 @@ describe('prepared Single Standard calibration ownership', () => {
     expect(state().actionError).toBeTruthy();
     expect(await c.publish()).toBeNull();
     const unrelated = state().actionError;
-    expect(unrelated).toContain('存在未保存');
+    expect(unrelated).toContain('unsaved');
     await request();
     expect(state().actionError).toBe(unrelated);
     expect(state().fieldErrors[responseField(b)]).toBeUndefined();
@@ -476,7 +476,7 @@ describe('methodEditorStore', () => {
     const unavailable = createMethodEditorController(detail.methodId, api);
     await unavailable.load();
     expect(unavailable.store.getState()).toMatchObject({
-      detail: null, loadState: 'error', loadError: expect.stringContaining('请更新服务器后重新打开'),
+      detail: null, loadState: 'error', loadError: expect.stringContaining('Update the server and reopen'),
     });
     expect(await unavailable.saveDraft()).toBe(false);
     expect(saveDraft).not.toHaveBeenCalled();
@@ -489,7 +489,7 @@ describe('methodEditorStore', () => {
       name: 'Only rename', expectedDraftVersion: 1, thermalDecimalText: precise.thermalDecimalText,
     }));
     expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, conflictDialogOpen: false,
-      fields: { name: 'Only rename' }, actionError: expect.stringContaining('当前编辑已保留') });
+      fields: { name: 'Only rename' }, actionError: expect.stringContaining('Edits are preserved') });
   });
 
   it('tracks same-alias edits and preserves precise Sipper values through an old-server conflict', async () => {
@@ -532,7 +532,7 @@ describe('methodEditorStore', () => {
       name: 'Rename plus explicit precise edit', expectedDraftVersion: 1,
       sipperDecimalText: { ...detail.sipperDecimalText, pumpSpeedRpm: edit },
     }));
-    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('Current edits are preserved'),
       fields: { name: 'Rename plus explicit precise edit', sipperDecimalText: { pumpSpeedRpm: edit } } });
   });
 
@@ -700,7 +700,7 @@ describe('methodEditorStore', () => {
     };
     const unavailable = createMethodEditorController(source.methodId, api);
     await unavailable.load();
-    expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('自动进样器') });
+    expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('autosampler') });
     expect(await unavailable.saveDraft()).toBe(false);
     expect(saveDraft).not.toHaveBeenCalled();
 
@@ -720,7 +720,7 @@ describe('methodEditorStore', () => {
       autoSamplerDecimalText: { ...exact, probeDepthMm: edit },
       configuration: expect.objectContaining({ sampleTemplate: placed, accessories: { legacyAutoSampler: settings } }),
     }));
-    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('Current edits are preserved'),
       fields: { autoSamplerDecimalText: { probeDepthMm: edit } } });
   });
 
@@ -774,7 +774,7 @@ describe('methodEditorStore', () => {
     };
     const old = createMethodEditorController(source.methodId, api);
     await old.load();
-    expect(old.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('温控') });
+    expect(old.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('temperature') });
     expect(await old.saveDraft()).toBe(false);
     const ready = createMethodEditorController(source.methodId, api);
     await ready.load();
@@ -794,7 +794,7 @@ describe('methodEditorStore', () => {
       name: 'PTCK target retained', peltierDecimalText: { ...exact, ptck: { ...exact.ptck,
         correction: { ...exact.ptck.correction, errorRangeC: edit } } },
     }));
-    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('当前编辑已保留'),
+    expect(ready.store.getState()).toMatchObject({ busy: null, conflict: null, actionError: expect.stringContaining('Current edits are preserved'),
       fields: { sampleTemplate: placed, accessories: { linearCellChanger: holder }, temperatureDecimalInputs: { 'ptck.correction.errorRangeC': edit } } });
   });
 
@@ -1576,7 +1576,7 @@ describe('methodEditorStore', () => {
       await old.load();
       apply(old);
       expect(await old.saveMethodCopy(input)).toBeNull();
-      expect(old.store.getState().actionError).toContain('当前服务器不支持同时另存');
+      expect(old.store.getState().actionError).toContain('This server does not support combining');
       expect(create).not.toHaveBeenCalled();
 
       await controller.load();
@@ -1635,7 +1635,7 @@ describe('methodEditorStore', () => {
       await old.load();
       old.setField('sampleTemplate', working);
       expect(await old.saveMethodCopy(input)).toBeNull();
-      expect(old.store.getState().actionError).toContain('服务器不支持另存标准或质控');
+      expect(old.store.getState().actionError).toContain('This server does not support saving standard or control');
       expect(create).not.toHaveBeenCalled();
 
       await controller.load();
@@ -1775,7 +1775,7 @@ describe('methodEditorStore', () => {
       const working = controller.store.getState().fields.calibration!;
       controller.setField('calibration', setStandard(working, calibration.standards[1]!.rowId, { response: '4.' }, true));
       expect(await controller.saveMethodCopy(input)).toBeNull();
-      expect(controller.store.getState().actionError).toContain('请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。');
+      expect(controller.store.getState().actionError).toContain('Check existing standard responses and exclusions; Save As cannot remove existing response entries.');
       expect(create).not.toHaveBeenCalled();
       controller.setField('calibration', working);
       create.mockRejectedValueOnce(new Error('reply lost'));
@@ -1860,7 +1860,7 @@ describe('methodEditorStore', () => {
       const fields = controller.store.getState().fields;
       controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard' });
       expect(await controller.saveMethodCopy(input)).toBeNull();
-      expect(controller.store.getState().actionError).toContain('请在校准页选择一个非零正浓度标准水平');
+      expect(controller.store.getState().actionError).toContain('select a positive non-zero standard level on the Calibration page');
       controller.setField('calibration', { ...fields.calibration!, type: 'SingleStandard', standardLevel: '01.2500' });
       controller.setField('wavelengthQuant', { ...fields.wavelengthQuant!, analyticalWavelengthId: crypto.randomUUID() });
       expect(await controller.saveMethodCopy(input)).toBeNull();
@@ -1887,16 +1887,16 @@ describe('methodEditorStore', () => {
       change(controller);
       expect(await controller.saveMethodCopy(input)).toBeNull();
       const reason = controller.store.getState().actionError;
-      expect(reason).toContain('请检查所选校准类型的参数');
-      expect(reason).toContain('因子');
-      expect(reason).not.toContain('不接受更改校准类型');
+      expect(reason).toContain('Check parameters for the selected calibration type');
+      expect(reason).toContain('factor');
+      expect(reason).not.toContain('does not allow changing calibration type');
       expect(controller.store.getState().fields.calibration).toMatchObject({ type: 'Factor', factor: '0' });
 
       const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
       await previous.load();
       change(previous);
       expect(await previous.saveMethodCopy(input)).toBeNull();
-      expect(previous.store.getState().actionError).toContain('不接受更改校准类型');
+      expect(previous.store.getState().actionError).toContain('does not allow changing calibration type');
       expect(create).not.toHaveBeenCalled();
     });
 
@@ -1914,8 +1914,8 @@ describe('methodEditorStore', () => {
         quant: { ...fields.quant!, baselineMode: 'OnePoint', basePoint1WavelengthId: neighbor } });
       expect(await controller.saveMethodCopy(input)).toBeNull();
       const reason = controller.store.getState().actionError;
-      expect(reason).toContain('可重新选择已有波长点作为定量波长');
-      expect(reason).toContain('不支持更改基线');
+      expect(reason).toContain('rebind the analytical wavelength to an existing point');
+      expect(reason).toContain('baseline, signal type, and other quantitative changes are not allowed');
       expect(controller.store.getState().fields.wavelengthQuant?.analyticalWavelengthId).toBe(neighbor);
       expect(create).not.toHaveBeenCalled();
     });
@@ -2311,7 +2311,7 @@ describe('methodEditorStore', () => {
       await old.controller.load();
       old.editSample('0015.0010');
       expect(await old.controller.saveMethodCopy(input)).toBeNull();
-      expect(old.controller.store.getState().actionError).toContain('服务器不支持');
+      expect(old.controller.store.getState().actionError).toContain('This server does not support');
       expect(old.create).not.toHaveBeenCalled();
 
       const ready = fixture('ScanningQuant', 'DissolvedSolid');
@@ -2319,7 +2319,7 @@ describe('methodEditorStore', () => {
       await controller.load();
       editSample('0015.0010', '');
       expect(await controller.saveMethodCopy(input)).toBeNull();
-      expect(controller.store.getState().actionError).toContain('补全');
+      expect(controller.store.getState().actionError).toContain('Complete preparation inputs');
       editSample('0015.0010');
       const { fields, detail } = controller.store.getState();
       const existing = fields.sampleTemplate!;
@@ -2342,7 +2342,7 @@ describe('methodEditorStore', () => {
 
       controller.store.setState({ conflict: { methodId: detail!.methodId, operation: 'save', submittedDraftVersion: 2,
         localBase: detail!, serverDraft: { ...detail!, draftVersion: 3 } } });
-      expect(ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())).toContain('无版本冲突');
+      expect(ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())).toContain('conflict-free');
       expect(await controller.saveMethodCopy(input)).toBeNull();
       expect(await controller.saveAsNewDraft()).toBeNull();
       expect(create).not.toHaveBeenCalled();
@@ -2405,7 +2405,7 @@ describe('methodEditorStore', () => {
       expect(create.mock.calls[1]![0]).toBe(submitted);
       expect(controller.hasPendingPreparedSampleCopy()).toBe(false);
       const current = controller.store.getState();
-      expect(current.actionError).toContain('原样品制备另存请求未成功');
+      expect(current.actionError).toContain('Original sample preparation Save As request failed');
       expect(current.actionError).not.toContain(oldMessage);
       expect(current.fields).toBe(fields);
       expect(current.fieldErrors).toBe(workingErrors);
@@ -2422,7 +2422,7 @@ describe('methodEditorStore', () => {
       editSample('0020.1000');
       const fields = controller.store.getState().fields;
       controller.setField('calibration', { ...fields.calibration!, factor: '2e' });
-      expect(ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())).toContain('其他未保存');
+      expect(ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())).toContain('Other unsaved');
       expect((await controller.saveMethodCopy({ name: 'Ignore later metadata', description: 'Ignored' }))?.methodId).toBe('separate-copy');
       expect(create.mock.calls[1]![0]).toBe(submitted);
       expect(submitted.configuration.sampleTemplate?.rows[2]?.dissolvedSolid?.weightMg).toBe('0015.0010');
@@ -2512,7 +2512,7 @@ describe('methodEditorStore', () => {
       expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'destination' });
       controller.setField('startWavelengthInput', '711.25');
       await controller.validate();
-      expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'destination', message: expect.stringContaining('更改保存位置') });
+      expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'destination', message: expect.stringContaining('Change the save location') });
       expect(controller.store.getState().fields.startWavelengthInput).toBe('711.25');
       expect(await controller.saveDraft()).toBe(false);
       expect(create).toHaveBeenCalledTimes(1);
@@ -2734,7 +2734,7 @@ describe('methodEditorStore', () => {
     expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'clone-source' });
     controller.setField('startWavelengthInput', '718.25');
     await controller.validate();
-    expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'clone-source', message: expect.stringContaining('重新克隆') });
+    expect(controller.store.getState().firstSaveRecovery).toMatchObject({ kind: 'clone-source', message: expect.stringContaining('re-clone') });
     expect(controller.store.getState().fields.startWavelengthInput).toBe('718.25');
     expect(controller.setFirstSaveDestination({ folderId: null })).toBe(false);
     expect(await controller.saveDraft()).toBe(false);
@@ -3258,7 +3258,7 @@ describe('methodEditorStore', () => {
         ? working.fields.processing : saved.configuration.processing);
       expect(onMetaChange).toHaveBeenLastCalledWith({ title: 'Saved rename', dirty });
       expect(settled.actionNotice).toBe(dirty
-        ? '已保存提交时的草稿（草稿版本 2），当前工作副本与已保存版本不同。' : '草稿已保存（草稿版本 2）。');
+        ? 'Saved submitted draft (draft version 2). Working copy differs from the saved version.' : 'Draft saved (draft version 2).');
       if (!dirty) expect(await saveDocumentSession(current.session)).toBe(true);
       expect(saveDraft).toHaveBeenCalledTimes(1);
     });
@@ -3337,7 +3337,7 @@ describe('methodEditorStore', () => {
       expect(onMeta).toHaveBeenLastCalledWith({ title: name, dirty });
       expect(controller.session.closeState()).toBe(dirty ? 'dirty' : 'clean');
       if (!dirty) {
-        expect(settled.actionNotice).toBe('草稿已保存（草稿版本 1）。');
+        expect(settled.actionNotice).toBe('Draft saved (draft version 1).');
         expect(await saveDocumentSession(controller.session)).toBe(true);
       }
       if (scenario === 'replay') {
@@ -3400,7 +3400,7 @@ describe('methodEditorStore', () => {
     const createdNew = makeMethodDetail({
       methodId: 'method-2',
       methodCode: 'M-002',
-      name: '本地修改名称（副本）',
+      name: '本地修改名称 (Copy)',
       methodType: localBase.methodType,
       draftVersion: 1,
       configuration: scanConfiguration({ ...localBase.configuration.acquisition!, startWavelengthNm: 720 }),
@@ -3456,7 +3456,7 @@ describe('methodEditorStore', () => {
     const savedAsNew = await controller.saveAsNewDraft();
     expect(savedAsNew?.methodCode).toBe('M-002');
     expect(api.create).toHaveBeenCalledWith({
-      name: '本地修改名称（副本）',
+      name: '本地修改名称 (Copy)',
       description: '初始说明',
       origin: { operation: 'SaveAs', sourceMethodId: 'method-1', sourceDraftVersion: 1 },
       configuration: expect.objectContaining({ acquisition: expect.objectContaining({ startWavelengthNm: 720 }) }),
@@ -3559,7 +3559,7 @@ describe('reviewed conflict reload', () => {
       expectWorkingCopyUnchanged();
       expect(state().conflict).toBe(before.conflict);
       expect(state().conflictDialogOpen).toBe(true);
-      expect(state().conflictActionError).toContain('工作副本已保留');
+      expect(state().conflictActionError).toContain('preserved');
     });
 
   it('ignores a delayed reload response when the comparison is no longer open', async () => {
@@ -3656,7 +3656,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       conflict: null,
       conflictDialogOpen: false,
       fields: { name: '保留的本地名称' },
-      actionError: expect.stringContaining('当前编辑已保留'),
+      actionError: expect.stringContaining('Current edits are preserved'),
     });
   });
 
@@ -3774,7 +3774,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       conflict: null,
       conflictDialogOpen: false,
       fields: fieldsBefore,
-      actionError: expect.stringContaining('当前编辑已保留'),
+      actionError: expect.stringContaining('Current edits are preserved'),
     });
   });
 
@@ -4064,21 +4064,21 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     expect(controller.openFormatTable()).toBe(false);
 
     expect(await controller.saveDraft()).toBe(false);
-    expect(controller.store.getState().actionError).toMatch(/已归档/);
+    expect(controller.store.getState().actionError).toMatch(/archived/i);
 
     expect(await controller.publish()).toBeNull();
-    expect(controller.store.getState().actionError).toMatch(/已归档/);
+    expect(controller.store.getState().actionError).toMatch(/archived/i);
 
     expect(await controller.saveMethodCopy({
       name: 'Archived Copy',
       description: '',
       folderId: null,
     })).toBeNull();
-    expect(controller.store.getState().actionError).toMatch(/已归档/);
+    expect(controller.store.getState().actionError).toMatch(/archived/i);
 
     expect(await controller.saveAsNewDraft('Archived Draft Copy')).toBeNull();
-    expect(controller.store.getState().actionError).toMatch(/已归档/);
-    expect(controller.store.getState().conflictActionError).toMatch(/已归档/);
+    expect(controller.store.getState().actionError).toMatch(/archived/i);
+    expect(controller.store.getState().conflictActionError).toMatch(/archived/i);
 
     // Undo and redo must be no-ops even if stacks contain entries.
     const editedFields = { ...controller.store.getState().fields, name: 'Stale Undo Entry' };

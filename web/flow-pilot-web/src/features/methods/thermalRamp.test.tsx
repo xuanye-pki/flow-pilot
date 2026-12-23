@@ -93,8 +93,8 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     const row = thermalDraftFrom(stored);
     render(<MethodThermalRampSection rows={[row]} storedStages={[stored]} onChange={noop}
       fieldErrors={{}} inputRef={() => noop} addRef={noop} />);
-    expect(screen.getByText('旧版方法缺少部分阶段参数，请补齐空白项后再保存。')).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: '阶段 1 起始 (°C)' })).toHaveValue('');
+    expect(screen.getByText('This legacy method is missing some stage parameters. Fill in blank fields before saving.')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Stage 1 Start (°C)' })).toHaveValue('');
     expect(readThermalDraft([row]).issues).not.toHaveLength(0);
   });
 
@@ -125,21 +125,21 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     }
     const user = userEvent.setup();
     render(<Harness />);
-    const table = within(screen.getByRole('table', { name: '温度程序' }));
-    expect(table.getByRole('button', { name: '删除阶段 1' })).toBeDisabled();
+    const table = within(screen.getByRole('table', { name: 'Temperature program' }));
+    expect(table.getByRole('button', { name: 'Delete stage 1' })).toBeDisabled();
     expect(screen.getByText(/70\.00 min/)).toBeInTheDocument();
-    const rate = table.getByRole('textbox', { name: '阶段 1 速率 (°C/min)' });
+    const rate = table.getByRole('textbox', { name: 'Stage 1 Rate (°C/min)' });
     fireEvent.change(rate, { target: { value: '2' } });
     expect(screen.getByText(/35\.00 min/)).toBeInTheDocument();
-    const tolerance = table.getByRole('textbox', { name: '阶段 1 容差 (°C)' });
+    const tolerance = table.getByRole('textbox', { name: 'Stage 1 Tolerance (°C)' });
     fireEvent.change(tolerance, { target: { value: '1' } });
     expect(tolerance).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.queryByRole('img', { name: '计划温度随时间变化曲线' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Planned temperature vs. time curve' })).not.toBeInTheDocument();
     fireEvent.change(tolerance, { target: { value: '0.2' } });
-    await user.click(screen.getByRole('button', { name: '添加阶段' }));
-    expect(table.getByRole('textbox', { name: '阶段 2 起始 (°C)' })).toHaveValue('95');
+    await user.click(screen.getByRole('button', { name: 'Add stage' }));
+    expect(table.getByRole('textbox', { name: 'Stage 2 Start (°C)' })).toHaveValue('95');
     expect(screen.getByText(/70\.00 min/)).toBeInTheDocument();
-    await user.click(table.getByRole('button', { name: '删除阶段 2' }));
+    await user.click(table.getByRole('button', { name: 'Delete stage 2' }));
     expect(screen.getByText(/35\.00 min/)).toBeInTheDocument();
   });
 });

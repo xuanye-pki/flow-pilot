@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, preparedSampleOnly, manualDormantCopy, includeManualDormantAnalyte, includeManualDormantSampleOptics, includeManualDormantScanSample, includePreparedCalibration, includePreparedQuant, includePreparedComposition, includePreparedStandardControl, includePreparedWorkingCopy, includePreparedSampleText, includePreparedSampleDisplay, retryOriginal, allowOmitCalibrationResponses, allowOmitScanBaselines, workingName, workingDescription, busy, error, onClose, onSave }: Props) {
+  const { t } = useTranslation('methods');
   const retarget = firstSaveDestination !== undefined;
   const recovering = !retarget && retryOriginal;
   const canOmitCalibrationResponses = !retarget && !recovering && allowOmitCalibrationResponses;
@@ -104,17 +106,17 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
     slotProps={{ paper: { component: 'form', sx: { height: 'min(520px, calc(100dvh - 48px))' } } }}>
     <DialogTitle id="save-method-copy-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
       <SaveOutlinedIcon fontSize="small" color="primary" />
-      {retarget ? '更改保存位置' : '另存为方法'}
+      {retarget ? t('dialogs.saveCopy.retargetTitle') : t('dialogs.saveCopy.title')}
     </DialogTitle>
     <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
       {recovering ? <Alert severity="info" sx={{ alignSelf: 'flex-start' }}>
         {error || preparedSampleSaveAsRetryNotice}
       </Alert> : <>
       {api.listFolders && <Stack spacing={1} sx={{ flex: retarget ? 1 : '0 0 39%', minWidth: 0, minHeight: 0 }}>
-        <Typography variant="subtitle2">目标目录</Typography>
-        {folderQuery.isPending && <Typography role="status" variant="caption">正在加载目录…</Typography>}
-        {folderQuery.isError && <Alert severity="error" action={<Button onClick={() => void folderQuery.refetch()}>重试</Button>}>加载目标目录失败。</Alert>}
-        {sourceReady && folderQuery.isSuccess && !folderQuery.isFetching && !destinationValid && <Alert severity="warning">原目标目录已不存在，请重新选择。</Alert>}
+        <Typography variant="subtitle2">{t('dialogs.saveCopy.destinationTitle')}</Typography>
+        {folderQuery.isPending && <Typography role="status" variant="caption">{t('dialogs.saveCopy.loadingFolders')}</Typography>}
+        {folderQuery.isError && <Alert severity="error" action={<Button onClick={() => void folderQuery.refetch()}>{t('common.retry')}</Button>}>{t('dialogs.saveCopy.loadFoldersFailed')}</Alert>}
+        {sourceReady && folderQuery.isSuccess && !folderQuery.isFetching && !destinationValid && <Alert severity="warning">{t('dialogs.saveCopy.destinationMissing')}</Alert>}
         {folderQuery.isSuccess && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
           onEnable={setStageFolder} onName={setNewFolderName} />}
         {folderQuery.isSuccess && renderFolderPicker({
@@ -123,47 +125,49 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
         })}
       </Stack>}
       {!retarget && <Stack spacing={1.25} sx={{ flex: 1, minWidth: 0 }}>
-        {!sourceCurrent ? <Alert severity="warning">来源草稿已变化。请关闭后重新打开另存窗口。</Alert>
-          : preparedSourceChanged ? <Alert severity="warning">来源草稿已变化或已不可另存，请先核对当前版本。</Alert>
+        {!sourceCurrent ? <Alert severity="warning">{t('dialogs.saveCopy.sourceChanged')}</Alert>
+          : preparedSourceChanged ? <Alert severity="warning">{t('dialogs.saveCopy.preparedSourceChanged')}</Alert>
           : sourceFolder.isFetching || sourceFolder.isPending
-            ? <Typography role="status" variant="caption">正在核对来源目录…</Typography>
+            ? <Typography role="status" variant="caption">{t('dialogs.saveCopy.checkingSource')}</Typography>
             : sourceFolder.isError && <Alert severity="error"
-              action={<Button onClick={() => void sourceFolder.refetch()}>重试核对</Button>}>未能核对来源目录。</Alert>}
-        <TextField label="新方法名称" autoFocus fullWidth size="small" required value={name}
+              action={<Button onClick={() => void sourceFolder.refetch()}>{t('dialogs.saveCopy.retryCheck')}</Button>}>{t('dialogs.saveCopy.checkSourceFailed')}</Alert>}
+        <TextField label={t('dialogs.saveCopy.nameLabel')} autoFocus fullWidth size="small" required value={name}
           disabled={busy} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
-        <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={3} value={description}
+        <TextField label={t('dialogs.saveCopy.descriptionLabel')} fullWidth size="small" multiline rows={3} value={description}
           disabled={busy} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
         <Typography variant="body2" color="text.secondary">
-          来源：{detail.methodCode}（草稿 r{detail.draftVersion}）。原方法、工作副本和已发布修订不变。
+          {t('dialogs.saveCopy.sourceSummary', { code: detail.methodCode, version: detail.draftVersion })}
         </Typography>
-        {canOmitCalibrationResponses && <FormControlLabel label="复制标准响应"
+        {canOmitCalibrationResponses && <FormControlLabel label={t('dialogs.saveCopy.copyCalibrationResponses')}
           control={<Checkbox checked={copyCalibrationResponses} disabled={busy}
             onChange={event => setCopyCalibrationResponses(event.target.checked)} />} />}
-        {canOmitScanBaselines && <FormControlLabel label="保留扫描基线设置"
+        {canOmitScanBaselines && <FormControlLabel label={t('dialogs.saveCopy.keepScanBaselines')}
           control={<Checkbox checked={copyScanBaselines} disabled={busy}
             onChange={event => setCopyScanBaselines(event.target.checked)} />} />}
         {manualDormantCopy && <Typography variant="body2" color="text.secondary">
           {includeManualDormantScanSample
-            ? '保留停用制备数据；可带入普通样品手工浓度及当前启用的校准系数。'
+            ? t('dialogs.saveCopy.manualDormantScanSample')
             : includeManualDormantAnalyte && includeManualDormantSampleOptics
-            ? '保留停用制备数据；可带入普通样品手工浓度、已有波长数值、分析物名称及当前启用的校准系数。'
+            ? t('dialogs.saveCopy.manualDormantAnalyteOptics')
             : includeManualDormantAnalyte
-            ? '保留已保存的手工浓度及停用制备数据；仅带入分析物名称和当前校准类型启用的系数修改。'
-            : '保留已保存的手工浓度及停用制备数据；仅带入当前校准类型启用的因子，或斜率和截距修改。'}
+            ? t('dialogs.saveCopy.manualDormantAnalyte')
+            : t('dialogs.saveCopy.manualDormantDefault')}
         </Typography>}
         {preparedSampleOnly && (includePreparedWorkingCopy ? <Typography variant="body2" color="text.secondary">
-          可一起另存现有样品制备输入、已有标准响应和排除状态、当前校准类型启用的拟合或系数设置，以及分析物名称、扫描端点或已有离散波长。
+          {t('dialogs.saveCopy.preparedWorkingCopy')}
         </Typography> : <Typography variant="body2" color="text.secondary">
-          仅带入已应用到编辑器中的普通样品制备输入{includePreparedCalibration ? '、已有标准的响应和排除状态' : ''}，以及此处填写的名称、说明和目标位置。
+          {t('dialogs.saveCopy.preparedSampleOnlyStart')}
+          {includePreparedCalibration ? t('dialogs.saveCopy.preparedSampleOnlyCalibration') : ''}
+          {t('dialogs.saveCopy.preparedSampleOnlyEnd')}
           {includePreparedQuant && (includePreparedComposition
-            ? ' 分析物名称、扫描端点或已有离散波长的修改也可与上述修改一起另存。'
-            : ' 分析物名称、扫描端点或已有离散波长的修改也可以单独另存，不能与样品制备或校准修改合并。')}
-          {includePreparedStandardControl && ' 现有标准和质控的制备输入可与普通样品一起另存，但不能同时更改校准或定量字段。'}
+            ? t('dialogs.saveCopy.preparedQuantWithComposition')
+            : t('dialogs.saveCopy.preparedQuantSeparate'))}
+          {includePreparedStandardControl && t('dialogs.saveCopy.preparedStandardControl')}
         </Typography>)}
         {includePreparedSampleText && (manualDormantCopy || (preparedSampleOnly && includePreparedWorkingCopy)) &&
-          <Typography variant="body2" color="text.secondary">另存也可带入已有普通样品的名称、说明和备注。</Typography>}
+          <Typography variant="body2" color="text.secondary">{t('dialogs.saveCopy.preparedSampleText')}</Typography>}
         {includePreparedSampleDisplay && (manualDormantCopy || (preparedSampleOnly && includePreparedWorkingCopy)) &&
-          <Typography variant="body2" color="text.secondary">另存也可带入已应用的样品表列顺序、可见性和显示精度。</Typography>}
+          <Typography variant="body2" color="text.secondary">{t('dialogs.saveCopy.preparedSampleDisplay')}</Typography>}
         {attempted && error && <Alert severity="error">{error}</Alert>}
       </Stack>}
       </>}
@@ -171,10 +175,10 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
     <DialogActions>
       {!recovering && (stageFolder && newFolderName.trim() && destination !== undefined ? <Typography variant="body2" role="status"
         sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-        保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
-      </Typography> : api.listFolders && renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)))}
-      <Button disabled={busy} onClick={onClose}>取消</Button>
-      <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? '更新保存位置' : busy ? '正在另存…' : recovering ? '重试原另存请求' : '保存独立副本'}</Button>
+        {t('dialogs.saveCopy.stagedSaveTo', { parent: folderPath(folders, destination), folder: newFolderName.trim() })}
+      </Typography> : api.listFolders && renderFolderDestination(folders, destination, t('dialogs.saveCopy.saveTo'), showPath, () => setShowPath(!showPath)))}
+      <Button disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
+      <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? t('dialogs.saveCopy.submitRetarget') : busy ? t('dialogs.saveCopy.submitBusy') : recovering ? t('dialogs.saveCopy.submitRetry') : t('dialogs.saveCopy.submitSave')}</Button>
     </DialogActions>
   </Dialog>;
 }

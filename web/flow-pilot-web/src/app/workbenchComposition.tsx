@@ -3,6 +3,7 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { Cpu, FlaskConical, History, LineChart, PlayCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
+import { i18n } from '../shared/i18n';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
   AcquisitionWorkspace, acquisitionTitle, MeasurementWorkspace, measurementMethodRevisionsKey, RecoveryWorkspace, type AcquisitionConsole,
@@ -121,11 +122,15 @@ function HistoryDocument({
 
 export const liveDocuments = {
   measurement: {
-    key: 'measurement', title: '独立测量', navigationKey: 'measurement',
+    key: 'measurement',
+    get title() { return i18n.t('shell:nav.documents.measurement'); },
+    navigationKey: 'measurement',
     render: ({ runtime }) => <MeasurementWorkspace runtime={runtime} />,
   },
   instruments: {
-    key: 'instruments', title: '仪器管理', navigationKey: 'instruments',
+    key: 'instruments',
+    get title() { return i18n.t('shell:nav.documents.instruments'); },
+    navigationKey: 'instruments',
     render: ({ runtime }) => <InstrumentsWorkspace api={runtime.api.instruments}
       selection={runtime.systemStatus?.instrumentSelection} instruments={runtime.registeredInstruments}
       instrumentLinkState={runtime.systemStatus?.deviceHostReadiness.instrumentLinkState}
@@ -134,11 +139,15 @@ export const liveDocuments = {
       onInstrumentsChanged={runtime.setRegisteredInstruments} onSelectionChanged={runtime.resync} />,
   },
   history: {
-    key: 'history', title: '采集历史', navigationKey: 'history',
+    key: 'history',
+    get title() { return i18n.t('shell:nav.documents.history'); },
+    navigationKey: 'history',
     render: (view) => <HistoryDocument {...view} />,
   },
   recovery: {
-    key: 'recovery', title: '状态与恢复', navigationKey: 'recovery',
+    key: 'recovery',
+    get title() { return i18n.t('shell:nav.documents.recovery'); },
+    navigationKey: 'recovery',
     render: ({ runtime }) => <RecoveryWorkspace runtime={runtime} />,
   },
 } satisfies Record<string, WorkbenchDocument>;
@@ -172,7 +181,7 @@ function createWorkbenchComposition(
 
   const measurementDocument: WorkbenchDocument = {
     key: 'measurement',
-    title: '独立测量',
+    title: i18n.t('shell:nav.documents.measurement'),
     navigationKey: 'measurement',
     render: ({ runtime }) => (
       <MeasurementWorkspace
@@ -186,7 +195,7 @@ function createWorkbenchComposition(
 
   const historyDocument: WorkbenchDocument = {
     key: 'history',
-    title: '采集历史',
+    title: i18n.t('shell:nav.documents.history'),
     navigationKey: 'history',
     render: (view) => (
       <HistoryDocument
@@ -206,7 +215,7 @@ function createWorkbenchComposition(
     : undefined;
   const workflow = createWorkflowDocument(workflowClient);
   const workflowDesigner: WorkbenchDocument = {
-    key: 'workflow-designer', title: '工作流设计器', navigationKey: 'workflow-designer',
+    key: 'workflow-designer', title: i18n.t('shell:nav.documents.workflowDesigner'), navigationKey: 'workflow-designer',
     session: workflow.session,
     render: ({ visible }) => <WorkflowDesigner document={workflow} visible={visible} />,
     renderExplorer: () => <WorkflowExplorer document={workflow} />,
@@ -306,7 +315,7 @@ function createWorkbenchComposition(
 
   const methodsLibrary: WorkbenchDocument = {
     key: 'methods',
-    title: '方法库',
+    title: i18n.t('shell:nav.documents.methods'),
     navigationKey: 'methods',
     render: ({ dense, openDocument }) => (
       <MethodLibraryWorkspace
@@ -322,10 +331,10 @@ function createWorkbenchComposition(
 
   const runClient = createWorkflowRunClient();
   const workflowRuns: WorkbenchDocument = {
-    key: 'workflow-runs', title: '工作流运行', navigationKey: 'workflow-runs',
+    key: 'workflow-runs', title: i18n.t('shell:nav.documents.workflowRuns'), navigationKey: 'workflow-runs',
     render: ({ openDocument }) => <WorkflowRuns client={runClient} open={(run) => openDocument({
       key: 'workflow-run:' + run.runId,
-      title: '运行 · ' + run.sample.name,
+      title: i18n.t('shell:nav.documents.workflowRunTitle', { sample: run.sample.name }),
       navigationKey: 'workflow-runs',
       render: () => <WorkflowRunDetails client={runClient} runId={run.runId} />,
     })} />,
@@ -333,34 +342,34 @@ function createWorkbenchComposition(
   const designerEntry = {
     document: workflowDesigner,
     icon: Workflow,
-    accessibleName: `打开${workflowDesigner.title}`,
+    accessibleName: i18n.t('shell:nav.openItem', { title: workflowDesigner.title }),
   };
   const navigationGroups = offlineWorkflow
-    ? [{ id: 'workflow', title: '工作流', items: [designerEntry] }]
+    ? [{ id: 'workflow', title: i18n.t('shell:nav.groups.workflow'), items: [designerEntry] }]
     : [
         {
           id: 'laboratory',
-          title: '实验室',
+          title: i18n.t('shell:nav.groups.laboratory'),
           items: [
-            { document: measurementDocument, icon: LineChart, accessibleName: `打开 ${measurementDocument.title}` },
-            { document: historyDocument, icon: History, accessibleName: `打开 ${historyDocument.title}` },
-            { document: methodsLibrary, icon: FlaskConical, accessibleName: `打开 ${methodsLibrary.title}` },
+            { document: measurementDocument, icon: LineChart, accessibleName: i18n.t('shell:nav.openItem', { title: measurementDocument.title }) },
+            { document: historyDocument, icon: History, accessibleName: i18n.t('shell:nav.openItem', { title: historyDocument.title }) },
+            { document: methodsLibrary, icon: FlaskConical, accessibleName: i18n.t('shell:nav.openItem', { title: methodsLibrary.title }) },
           ],
         },
         {
           id: 'workflow',
-          title: '工作流',
+          title: i18n.t('shell:nav.groups.workflow'),
           items: [
-            { document: workflowRuns, icon: PlayCircle, accessibleName: `打开 ${workflowRuns.title}` },
+            { document: workflowRuns, icon: PlayCircle, accessibleName: i18n.t('shell:nav.openItem', { title: workflowRuns.title }) },
             designerEntry,
           ],
         },
         {
           id: 'system',
-          title: '设备与系统',
+          title: i18n.t('shell:nav.groups.system'),
           items: [
-            { document: liveDocuments.recovery, icon: ShieldCheck, accessibleName: `打开 ${liveDocuments.recovery.title}` },
-            { document: liveDocuments.instruments, icon: Cpu, accessibleName: `打开 ${liveDocuments.instruments.title}` },
+            { document: liveDocuments.recovery, icon: ShieldCheck, accessibleName: i18n.t('shell:nav.openItem', { title: liveDocuments.recovery.title }) },
+            { document: liveDocuments.instruments, icon: Cpu, accessibleName: i18n.t('shell:nav.openItem', { title: liveDocuments.instruments.title }) },
           ],
         },
       ];

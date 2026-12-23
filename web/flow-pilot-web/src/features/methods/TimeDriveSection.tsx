@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { getActiveLocale } from '../../shared/i18n';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -15,12 +17,6 @@ import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { activeRateFields, changeTimeUnit, durationInUnit, editDuration, rateTime, readRateWindow, readTimeSchedule, scheduledBoundary, scheduledTime,
   supportedEndpoint, textProblem, timePath, type RateTextField, type TimeDriveFields, type TimeField } from './timeDriveDraft';
 
-const units = [{ value: 's', label: '秒 (s)' }, { value: 'min', label: '分 (min)' }, { value: 'h', label: '小时 (h)' }] as const;
-const analysisModes = [{ value: 'None', label: '无' }, { value: 'Slope', label: '斜率 (Slope)' },
-  { value: 'Endpoint', label: '终点 (Endpoint)' }] as const;
-const endpointModes = [{ value: 'Automatic', label: '自动' }, { value: 'Manual', label: '手动' },
-  { value: 'BaselineCorrected', label: '基线校正' }] as const;
-
 interface Props {
   fields: TimeDriveFields;
   native: boolean;
@@ -30,6 +26,22 @@ interface Props {
 }
 
 export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange, group }: Props & { group: 'acquisition' | 'rate' }) {
+  const { t } = useTranslation('methods');
+  const units = [
+    { value: 's', label: t('timeDrive.units.s') },
+    { value: 'min', label: t('timeDrive.units.min') },
+    { value: 'h', label: t('timeDrive.units.h') },
+  ] as const;
+  const analysisModes = [
+    { value: 'None', label: t('timeDrive.analysisModes.None') },
+    { value: 'Slope', label: t('timeDrive.analysisModes.Slope') },
+    { value: 'Endpoint', label: t('timeDrive.analysisModes.Endpoint') },
+  ] as const;
+  const endpointModes = [
+    { value: 'Automatic', label: t('timeDrive.endpointModes.Automatic') },
+    { value: 'Manual', label: t('timeDrive.endpointModes.Manual') },
+    { value: 'BaselineCorrected', label: t('timeDrive.endpointModes.BaselineCorrected') },
+  ] as const;
   function feedback(field: string) {
     const id = timePath(field);
     return { inputRef: setFieldRef(id), error: Boolean(errors[id]), helperText: errors[id] };
@@ -55,17 +67,17 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
 
   const unit = fields.durationDisplayUnit ?? 's';
   if (group === 'acquisition') {
-    return <FormSection title="Time Drive · 采集参数">
+    return <FormSection title={t('timeDrive.acquisitionTitle')}>
       <FormGrid>
-        {numeric('wavelengthNm', '波长 (nm)')}
-        <SearchSelect label="时长单位" value={unit} options={units} clearable={false} {...feedback('durationDisplayUnit')}
+        {numeric('wavelengthNm', t('timeDrive.wavelength'))}
+        <SearchSelect label={t('timeDrive.durationUnit')} value={unit} options={units} clearable={false} {...feedback('durationDisplayUnit')}
           onChange={value => { if (value) onChange(changeTimeUnit(fields, value)); }} />
-        <NumberInput label={`采集时长 (${unit})`} required allowScientificNotation value={fields.durationInput}
+        <NumberInput label={t('timeDrive.duration', { unit })} required allowScientificNotation value={fields.durationInput}
           {...feedback('durationSeconds')} onChange={value => onChange(editDuration(fields, value))} />
-        <NumberInput label="采样间隔 (s)" required allowScientificNotation value={fields.values.intervalSeconds}
+        <NumberInput label={t('timeDrive.interval')} required allowScientificNotation value={fields.values.intervalSeconds}
           {...feedback('intervalSeconds')} helperText={errors[timePath('intervalSeconds')] ?? (native ? '0.05–60 s' : '1–100 s')}
           onChange={value => onChange({ ...fields, values: { ...fields.values, intervalSeconds: value } })} />
-        {numeric('responseSeconds', '响应时间 (s)')}
+        {numeric('responseSeconds', t('timeDrive.responseTime'))}
       </FormGrid>
     </FormSection>;
   }
@@ -74,18 +86,18 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
   const modeFeedback = feedback('rate.mode');
   const unknownMode = !analysisModes.some(option => option.value === mode);
   const active = activeRateFields(fields);
-  const enzyme = [resultText('enzymeName', '酶活性名称', active.enzyme), resultText('enzymeUnit', '酶活性单位', active.enzyme)];
-  const substrate = [resultText('substrateName', '底物名称', active.substrate), resultText('substrateUnit', '底物单位', active.substrate)];
-  return <FormSection title="速率分析 (Rate)">
+  const enzyme = [resultText('enzymeName', t('timeDrive.enzymeName'), active.enzyme), resultText('enzymeUnit', t('timeDrive.enzymeUnit'), active.enzyme)];
+  const substrate = [resultText('substrateName', t('timeDrive.substrateName'), active.substrate), resultText('substrateUnit', t('timeDrive.substrateUnit'), active.substrate)];
+  return <FormSection title={t('timeDrive.rateTitle')}>
     <Box sx={{ display: 'grid', gap: 2, alignItems: 'start',
       gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
-      <FormSection title="分析">
+      <FormSection title={t('timeDrive.analysisSection')}>
         <Stack spacing={1.5}>
           <FormGrid>
-            <FormField label="分析模式" error={modeFeedback.error || unknownMode}
-              helperText={unknownMode ? `${modeFeedback.helperText ?? '请选择有效的分析模式。'} 当前值：${JSON.stringify(mode)}` : modeFeedback.helperText}>
+            <FormField label={t('timeDrive.analysisMode')} error={modeFeedback.error || unknownMode}
+              helperText={unknownMode ? t('timeDrive.unknownMode', { message: modeFeedback.helperText ?? t('timeDrive.selectValidMode'), value: JSON.stringify(mode) }) : modeFeedback.helperText}>
               {({ id, ...attrs }) => <ToggleButtonGroup size="small" color="primary" exclusive fullWidth
-                aria-label="分析模式" value={mode} onChange={(_, next: unknown) => {
+                aria-label={t('timeDrive.analysisMode')} value={mode} onChange={(_, next: unknown) => {
                   if (next === 'None' || next === 'Slope' || next === 'Endpoint') onChange({ ...fields, rateMode: next });
                 }}>
                 {analysisModes.map(({ value, label }, index) => <ToggleButton key={value} value={value} aria-label={label} {...attrs}
@@ -93,26 +105,26 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
               </ToggleButtonGroup>}
             </FormField>
             {(active.endpoint || fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode)) &&
-              <SearchSelect<string> label="终点模式" value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
+              <SearchSelect<string> label={t('timeDrive.endpointMode')} value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
                 clearable={false} {...feedback('rate.endpointMode')}
                 onChange={value => { if (value) onChange({ ...fields, endpointMode: value }); }} />}
-            {active.slope && <>{numeric('rate.startSeconds', '斜率起点 (s)')}{numeric('rate.endSeconds', '斜率终点 (s)')}</>}
-            {active.manual && numeric('rate.endpointSeconds', '手动终点 (s)')}
+            {active.slope && <>{numeric('rate.startSeconds', t('timeDrive.slopeStart'))}{numeric('rate.endSeconds', t('timeDrive.slopeEnd'))}</>}
+            {active.manual && numeric('rate.endpointSeconds', t('timeDrive.manualEndpoint'))}
           </FormGrid>
-          {active.slope && toggle('useBaseline', '使用基线校正')}
-          {active.baseline && <FormGrid>{numeric('rate.baselineStartSeconds', '基线起点 (s)')}
-            {numeric('rate.baselineEndSeconds', '基线终点 (s)')}</FormGrid>}
+          {active.slope && toggle('useBaseline', t('timeDrive.useBaseline'))}
+          {active.baseline && <FormGrid>{numeric('rate.baselineStartSeconds', t('timeDrive.baselineStart'))}
+            {numeric('rate.baselineEndSeconds', t('timeDrive.baselineEnd'))}</FormGrid>}
         </Stack>
       </FormSection>
       {(active.slope || active.endpoint || enzyme.some(Boolean) || substrate.some(Boolean)) &&
-        <FormSection title="计算">
+        <FormSection title={t('timeDrive.calculationSection')}>
           <Stack spacing={1.5}>
-            {active.slope && toggle('calculateEnzyme', '设置酶活性参数')}
-            {enzyme.some(Boolean) && <FormGrid>{active.enzyme && numeric('rate.enzymeFactor', '酶活性系数')}{enzyme}</FormGrid>}
-            {active.endpoint && toggle('calculateSubstrate', '设置底物浓度参数')}
+            {active.slope && toggle('calculateEnzyme', t('timeDrive.calculateEnzyme'))}
+            {enzyme.some(Boolean) && <FormGrid>{active.enzyme && numeric('rate.enzymeFactor', t('timeDrive.enzymeFactor'))}{enzyme}</FormGrid>}
+            {active.endpoint && toggle('calculateSubstrate', t('timeDrive.calculateSubstrate'))}
             {substrate.some(Boolean) && <FormGrid>{substrate}{active.substrate && <>
-              {numeric('rate.substrateMolarMass', '摩尔质量 (g/mol)')}{numeric('rate.substratePathLengthCm', '光程 (cm)')}
-              {numeric('rate.substrateExtinction', '消光系数 (L/(mmol·cm))')}</>}</FormGrid>}
+              {numeric('rate.substrateMolarMass', t('timeDrive.substrateMolarMass'))}{numeric('rate.substratePathLengthCm', t('timeDrive.substratePathLength'))}
+              {numeric('rate.substrateExtinction', t('timeDrive.substrateExtinction'))}</>}</FormGrid>}
           </Stack>
         </FormSection>}
     </Box>
@@ -120,9 +132,10 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
 }
 
 export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Props, 'fields' | 'native'> & { onChange?: Props['onChange'] }) {
+  const { t } = useTranslation('methods');
   const [notice, setNotice] = useState<{ field: TimeField; value: string; text: string }>();
   const schedule = readTimeSchedule(fields, native);
-  if (!schedule) return <Typography variant="body2" color="text.secondary">时序参数无效，无法预览计划采样。</Typography>;
+  if (!schedule) return <Typography variant="body2" color="text.secondary">{t('timeDrive.preview.invalidSchedule')}</Typography>;
   const plan = schedule;
   const unit = fields.durationDisplayUnit ?? 's';
   const max = schedule.count - 1;
@@ -139,23 +152,23 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   function range(start: TimeField, end: TimeField, label: string, value: number | number[], minimum = 1) {
     return <><Slider size="small" min={0} max={max} step={1} disableSwap sx={{ width: samplePosition(max) }}
       value={value}
-      getAriaLabel={thumb => `${label}${start === end ? '' : thumb === 0 ? '起点' : '终点'}`}
+      getAriaLabel={thumb => start === end ? label : t(thumb === 0 ? 'timeDrive.preview.thumbStart' : 'timeDrive.preview.thumbEnd', { label })}
       getAriaValueText={sampleText} valueLabelFormat={sampleText} valueLabelDisplay="auto"
       onChange={(_, value, thumb) => {
         const field = thumb === 0 ? start : end;
         const sample = typeof value === 'number' ? value : value[thumb];
         const text = scheduledBoundary(plan.step, sample, start === end ? 'exact' : thumb === 0 ? 'floor' : 'ceil');
         if (text === null) {
-          setNotice({ field, value: fields.values[field], text: '该采样时刻超出可保存精度，已保留原终点。' });
+          setNotice({ field, value: fields.values[field], text: t('timeDrive.preview.precisionKept') });
           return;
         }
         const next = { ...fields, values: { ...fields.values, [field]: text } };
         if (start !== end && readRateWindow(next.values[start], next.values[end], plan, minimum).status !== 'valid') {
-          setNotice({ field, value: fields.values[field], text: `区间必须包含至少 ${minimum} 个计划点，已保留原边界。` });
+          setNotice({ field, value: fields.values[field], text: t('timeDrive.preview.windowTooFew', { min: minimum }) });
           return;
         }
         setNotice(text === scheduledTime(plan.step, sample) ? undefined
-          : { field, value: text, text: '采样时刻超出可保存精度，区间已向外对齐，仍包含该点。' });
+          : { field, value: text, text: t('timeDrive.preview.windowAligned') });
         onChange?.(next);
       }} />
       {notice && (notice.field === start || notice.field === end) && fields.values[notice.field] === notice.value &&
@@ -172,13 +185,13 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
       <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Typography variant="caption">{label}</Typography>
         <Typography variant="caption" color={valid ? 'text.secondary' : 'error.main'}>
-          {valid ? `${selected.count.toLocaleString('zh-CN')} 个计划点`
-            : selected.status === 'too-few' ? `仅 ${selected.count} 个计划点，至少需要 ${minimum} 个` : '区间无效'}
+          {valid ? t('timeDrive.preview.windowPoints', { count: selected.count.toLocaleString(getActiveLocale()) })
+            : selected.status === 'too-few' ? t('timeDrive.preview.windowTooFewLabel', { count: selected.count, min: minimum }) : t('timeDrive.preview.windowInvalid')}
         </Typography>
       </Stack>
       {!onChange && (selected.status === 'valid' || selected.status === 'too-few') &&
         <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          设置范围 {fields.values[start]} s – {fields.values[end]} s
+          {t('timeDrive.preview.configuredRange', { start: fields.values[start], end: fields.values[end] })}
         </Typography>}
       {valid && <>
         <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
@@ -202,8 +215,8 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   const manual = active.manual ? rateTime(fields.values['rate.endpointSeconds']) : null;
   const validManual = manual !== null && manual >= 0n && manual <= plan.end;
 
-  return <Stack component="section" spacing={1.25} aria-label="计划采样预览" sx={{ mb: 2 }}>
-    <Typography variant="subtitle2">{schedule.count.toLocaleString('zh-CN')} 个计划采样点</Typography>
+  return <Stack component="section" spacing={1.25} aria-label={t('timeDrive.preview.ariaLabel')} sx={{ mb: 2 }}>
+    <Typography variant="subtitle2">{t('timeDrive.preview.pointsCount', { count: schedule.count.toLocaleString(getActiveLocale()) })}</Typography>
     <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
       {visibleSamples(0, max).map(index =>
         <Box key={index} sx={{ position: 'absolute', insetBlock: 0, left: samplePosition(index),
@@ -215,10 +228,10 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
         {durationInUnit(fields.values.durationSeconds, unit)} {unit}
       </Typography>
     </Stack>
-    <Typography variant="caption" color="text.secondary">采样间隔 {fields.values.intervalSeconds} s · 末点 {sampleText(max)}</Typography>
-    {active.slope && window('rate.startSeconds', 'rate.endSeconds', 2, '斜率区间', '斜率轴', 'primary.main')}
+    <Typography variant="caption" color="text.secondary">{t('timeDrive.preview.intervalMeta', { interval: fields.values.intervalSeconds, last: sampleText(max) })}</Typography>
+    {active.slope && window('rate.startSeconds', 'rate.endSeconds', 2, t('timeDrive.preview.slopeWindow'), t('timeDrive.preview.slopeAxis'), 'primary.main')}
     {active.manual && <Stack spacing={0.5}>
-      <Typography variant="caption">手动终点</Typography>
+      <Typography variant="caption">{t('timeDrive.preview.manualEndpoint')}</Typography>
       {validManual ? <>
         <Box aria-hidden sx={{ height: 8, borderBottom: 1, borderColor: 'divider', position: 'relative' }}>
           <Box sx={{ position: 'absolute', insetBlock: 0, borderLeft: 2, borderColor: 'primary.main',
@@ -226,12 +239,12 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
           {durationInUnit(fields.values['rate.endpointSeconds'], unit)} {unit}
-          {manual % plan.step !== 0n && ' · 不在计划采样点上'}
+          {manual % plan.step !== 0n && t('timeDrive.preview.offGrid')}
         </Typography>
-        {onChange && range('rate.endpointSeconds', 'rate.endpointSeconds', '终点轴', nearestSample(manual))}
-      </> : <Typography variant="caption" color="error.main">终点无效</Typography>}
+        {onChange && range('rate.endpointSeconds', 'rate.endpointSeconds', t('timeDrive.preview.endpointAxis'), nearestSample(manual))}
+      </> : <Typography variant="caption" color="error.main">{t('timeDrive.preview.invalidEndpoint')}</Typography>}
     </Stack>}
-    {active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, '基线区间', '基线轴', 'info.main')}
-    <Typography variant="caption" color="text.secondary">仅显示时间安排，未采集数据，不计算分析结果。</Typography>
+    {active.baseline && window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1, t('timeDrive.preview.baselineWindow'), t('timeDrive.preview.baselineAxis'), 'info.main')}
+    <Typography variant="caption" color="text.secondary">{t('timeDrive.preview.disclaimer')}</Typography>
   </Stack>;
 }

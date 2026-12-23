@@ -18,7 +18,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "storybook": "storybook dev --host 127.0.0.1 --port 6006",
-    "storybook:build": "storybook build --output-dir artifacts/storybook"
+    "storybook:build": "storybook build --output-dir artifacts/storybook",
+    "i18n:export-csv": "node scripts/i18n-csv.mjs export",
+    "i18n:import-csv": "node scripts/i18n-csv.mjs import"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
@@ -35,11 +37,13 @@
     "ag-grid-community": "^36.3.0",
     "ag-grid-react": "^36.3.0",
     "echarts": "^6.1.0",
+    "i18next": "^27.2.16",
     "lucide-react": "^1.86.0",
     "openapi-fetch": "^0.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-hook-form": "7.93.0",
+    "react-i18next": "^18.0.4",
     "react-resizable-panels": "^4.27.0",
     "zod": "4.6.7",
     "zustand": "^5.1.0"

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import IconButton from '@mui/material/IconButton';
 import Snackbar from '@mui/material/Snackbar';
 import { Copy, Minus, Square, X } from 'lucide-react';
@@ -12,6 +13,7 @@ const getWindow = async () => (await import('@wailsio/runtime')).Window;
 export function DesktopChrome({ canClose }: {
   canClose?: () => boolean;
 }) {
+  const { t } = useTranslation('shell');
   const [maximized, setMaximized] = useState(false);
   const [error, setError] = useState('');
 
@@ -42,22 +44,22 @@ export function DesktopChrome({ canClose }: {
   };
   const close = async () => {
     if (canClose && !canClose()) {
-      setError('请先保存或关闭有未完成编辑的文档，再退出。');
+      setError(t('desktop.saveBeforeExit'));
       return;
     }
     await (await getWindow()).Close();
   };
   const invoke = (run: () => void | Promise<void>) => {
-    void Promise.resolve().then(run).catch(() => setError('窗口操作失败。'));
+    void Promise.resolve().then(run).catch(() => setError(t('desktop.actionFailed')));
   };
 
   return <>
-    <div className="wb-desktop-controls" role="group" aria-label="窗口控制">
-      <IconButton aria-label="最小化" color="inherit" onClick={() => invoke(minimize)}><Minus size={14} aria-hidden="true" /></IconButton>
-      <IconButton aria-label={maximized ? '还原窗口' : '最大化'} color="inherit" onClick={() => invoke(toggleMaximize)}>
+    <div className="wb-desktop-controls" role="group" aria-label={t('desktop.controlsAriaLabel')}>
+      <IconButton aria-label={t('desktop.minimize')} color="inherit" onClick={() => invoke(minimize)}><Minus size={14} aria-hidden="true" /></IconButton>
+      <IconButton aria-label={maximized ? t('desktop.restore') : t('desktop.maximize')} color="inherit" onClick={() => invoke(toggleMaximize)}>
         {maximized ? <Copy size={12} aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
       </IconButton>
-      <IconButton aria-label="关闭窗口" color="inherit" onClick={() => invoke(close)}><X size={14} aria-hidden="true" /></IconButton>
+      <IconButton aria-label={t('desktop.close')} color="inherit" onClick={() => invoke(close)}><X size={14} aria-hidden="true" /></IconButton>
     </div>
     <Snackbar open={Boolean(error)} autoHideDuration={4500} onClose={() => setError('')} message={error} />
   </>;

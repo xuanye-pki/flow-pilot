@@ -17,8 +17,8 @@ function open(overrides: Partial<Parameters<typeof FormulaEditor>[0]> = {}) {
   const onApply = vi.fn();
   const onClose = vi.fn();
   const user = userEvent.setup();
-  render(<FormulaEditor initial={initial} title="计算" onApply={onApply} onClose={onClose}
-    spectrum={{ source: '扫描', unit: 'Abs', start: 780.2, end: 380.2, interval: 0.1 }} {...overrides} />);
+  render(<FormulaEditor initial={initial} title="Calculation" onApply={onApply} onClose={onClose}
+    spectrum={{ source: 'Scan', unit: 'Abs', start: 780.2, end: 380.2, interval: 0.1 }} {...overrides} />);
   const button = (name: string | RegExp) => screen.getByRole('button', { name });
   const field = (name: string) => screen.getByLabelText(name, { selector: 'input,textarea' }) as HTMLInputElement | HTMLTextAreaElement;
   return { onApply, onClose, user, button, field };
@@ -26,16 +26,16 @@ function open(overrides: Partial<Parameters<typeof FormulaEditor>[0]> = {}) {
 
 it('rejects off-grid batch points and skips duplicate names before applying', async () => {
   const { user, button, field, onApply } = open();
-  await user.click(button('读取光谱值…'));
-  fireEvent.change(field('采样位置列表'), { target: { value: '420, 520.01' } });
-  await user.click(button('生成步骤'));
-  expect(field('采样位置列表')).toHaveAccessibleDescription('不是采样点：520.01');
-  fireEvent.change(field('采样位置列表'), { target: { value: '420, 520.1, 620' } });
-  await user.click(button('生成步骤'));
-  expect(screen.getByRole('status')).toHaveTextContent('已新增 2 步；已跳过 A420');
+  await user.click(button('Read spectrum values…'));
+  fireEvent.change(field('Sample positions'), { target: { value: '420, 520.01' } });
+  await user.click(button('Generate steps'));
+  expect(field('Sample positions')).toHaveAccessibleDescription('Not sampled point(s): 520.01');
+  fireEvent.change(field('Sample positions'), { target: { value: '420, 520.1, 620' } });
+  await user.click(button('Generate steps'));
+  expect(screen.getByRole('status')).toHaveTextContent('Added 2 step(s); skipped A420.');
   expect(button(/A520_1.*YVal\(520.1\)/)).toBeInTheDocument();
   expect(onApply).not.toHaveBeenCalled();
-  await user.click(button('应用到草稿'));
+  await user.click(button('Apply to draft'));
   expect(onApply).toHaveBeenCalledWith({ ...initial, steps: [...initial.steps,
     { name: 'A520_1', expression: 'YVal(520.1)', unit: 'Abs', registerResult: false },
     { name: 'A620', expression: 'YVal(620)', unit: 'Abs', registerResult: false },
@@ -45,12 +45,12 @@ it('rejects off-grid batch points and skips duplicate names before applying', as
 it('completes available variables and functions, and handles paired delimiters', async () => {
   const { user, button, field } = open();
   await user.click(button(/^2\. Result/));
-  const expression = field('表达式');
+  const expression = field('Expression');
   expect(expression).toHaveAttribute('aria-expanded', 'false');
   await user.clear(expression);
   await user.type(expression, '[[ ');
   await user.keyboard('{Backspace}');
-  const listbox = screen.getByRole('listbox', { name: '表达式补全' });
+  const listbox = screen.getByRole('listbox', { name: 'Expression completions' });
   expect(expression).toHaveAttribute('aria-expanded', 'true');
   expect(expression).toHaveAttribute('aria-controls', listbox.id);
   const selected = expression.getAttribute('aria-activedescendant');
@@ -60,7 +60,7 @@ it('completes available variables and functions, and handles paired delimiters',
   await user.keyboard('{Escape}');
   expect(expression).toHaveAttribute('aria-expanded', 'false');
   expect(expression).not.toHaveAttribute('aria-activedescendant');
-  expect(screen.queryByRole('listbox', { name: '表达式补全' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('listbox', { name: 'Expression completions' })).not.toBeInTheDocument();
   await user.clear(expression);
   await user.type(expression, '[[Pa');
   expect(screen.getByRole('option', { name: '[PathLength]' })).toBeInTheDocument();
@@ -72,7 +72,7 @@ it('completes available variables and functions, and handles paired delimiters',
   await user.keyboard('{Tab}');
   expect(expression).toHaveValue('sqrt()');
   expect(expression.selectionStart).toBe(5);
-  expect(expression).toHaveAccessibleDescription('sqrt(x) · 平方根');
+  expect(expression).toHaveAccessibleDescription('sqrt(x) · Square root');
   await user.keyboard('{Backspace}');
   expect(expression).toHaveValue('sqrt');
   await user.clear(expression);
@@ -89,18 +89,18 @@ it('completes available variables and functions, and handles paired delimiters',
 
 it('coalesces field editing and undoes synchronized rename without losing expressions', async () => {
   const { user, button, field } = open();
-  await user.clear(field('输出变量名'));
-  await user.type(field('输出变量名'), 'Read');
-  expect(screen.getByRole('status')).toHaveTextContent('已同步更新 1 处引用');
+  await user.clear(field('Output variable'));
+  await user.type(field('Output variable'), 'Read');
+  expect(screen.getByRole('status')).toHaveTextContent('Updated 1 reference(s).');
   await user.keyboard('{Control>}z{/Control}');
-  expect(field('输出变量名')).toHaveValue('A420');
+  expect(field('Output variable')).toHaveValue('A420');
   await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
-  expect(field('输出变量名')).toHaveValue('Read');
+  expect(field('Output variable')).toHaveValue('Read');
   await user.click(button(/^2\. Result/));
-  expect(field('表达式')).toHaveValue('[Read] / [PathLength]');
-  await user.click(button('撤销'));
+  expect(field('Expression')).toHaveValue('[Read] / [PathLength]');
+  await user.click(button('Undo'));
   await user.click(button(/^2\. Result/));
-  expect(field('表达式')).toHaveValue('[A420] / [PathLength]');
+  expect(field('Expression')).toHaveValue('[A420] / [PathLength]');
 });
 
 it('keeps reference ownership when typing through a temporary duplicate name', async () => {
@@ -109,30 +109,30 @@ it('keeps reference ownership when typing through a temporary duplicate name', a
     ...initial.steps,
   ] } });
   await user.click(button(/^2\. A420/));
-  await user.clear(field('输出变量名'));
-  await user.type(field('输出变量名'), 'PathRead');
+  await user.clear(field('Output variable'));
+  await user.type(field('Output variable'), 'PathRead');
   await user.click(button(/^3\. Result/));
-  expect(field('表达式')).toHaveValue('[PathRead] / [PathLength]');
+  expect(field('Expression')).toHaveValue('[PathRead] / [PathLength]');
 });
 
 it('keeps unsaved changes on Escape until the user chooses to apply or discard', async () => {
   const { user, button, field, onApply, onClose } = open();
-  await user.clear(field('单位'));
+  await user.clear(field('Unit'));
   await user.keyboard('{Escape}');
-  const prompt = screen.getByRole('dialog', { name: '处理步骤有未应用的修改' });
+  const prompt = screen.getByRole('dialog', { name: 'Unapplied changes in processing steps' });
   expect(onClose).not.toHaveBeenCalled();
-  await user.click(within(prompt).getByRole('button', { name: '继续编辑' }));
-  expect(field('单位')).toHaveValue('');
-  await user.click(button('关闭'));
-  await user.click(within(screen.getByRole('dialog', { name: '处理步骤有未应用的修改' }))
-    .getByRole('button', { name: '应用到草稿' }));
+  await user.click(within(prompt).getByRole('button', { name: 'Keep editing' }));
+  expect(field('Unit')).toHaveValue('');
+  await user.click(button('Close'));
+  await user.click(within(screen.getByRole('dialog', { name: 'Unapplied changes in processing steps' }))
+    .getByRole('button', { name: 'Apply to draft' }));
   expect(onApply.mock.calls[0][0].steps[0].unit).toBeNull();
   expect(onClose).toHaveBeenCalledOnce();
 });
 
 it('focuses and selects the reported expression span', async () => {
-  const { field } = open({ location: { code: 'Unknown', message: '未知变量', stepNumber: 2, field: 'expression', start: 9, length: 12 } });
-  const expression = field('表达式');
+  const { field } = open({ location: { code: 'Unknown', message: 'Unknown variable', stepNumber: 2, field: 'expression', start: 9, length: 12 } });
+  const expression = field('Expression');
   await waitFor(() => expect(expression).toHaveFocus());
   expect(expression.value.slice(expression.selectionStart!, expression.selectionEnd!)).toBe('[PathLength]');
 });
@@ -140,29 +140,29 @@ it('focuses and selects the reported expression span', async () => {
 it('lets published formulas navigate steps without permitting any edits', async () => {
   const { user, button, field, onApply } = open({ readOnly: true });
   await user.click(button(/^2\. Result/));
-  expect(field('表达式')).toHaveAttribute('readonly');
-  expect(field('输出变量名')).toHaveAttribute('readonly');
-  expect(field('字段单位')).toHaveAttribute('readonly');
-  expect(screen.getByText('登记为结果')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /应用到草稿|新步骤|读取光谱值/ })).not.toBeInTheDocument();
+  expect(field('Expression')).toHaveAttribute('readonly');
+  expect(field('Output variable')).toHaveAttribute('readonly');
+  expect(field('Field unit')).toHaveAttribute('readonly');
+  expect(screen.getByText('Register as result')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Apply to draft|New step|Read spectrum values/ })).not.toBeInTheDocument();
   expect(onApply).not.toHaveBeenCalled();
 });
 
 it('keeps the prototype columns distinct and places each helper with its editing action', async () => {
   const { user, button, field, onApply } = open();
-  const dialog = screen.getByRole('dialog', { name: '编辑处理步骤 · 计算' });
+  const dialog = screen.getByRole('dialog', { name: 'Edit processing steps · Calculation' });
   const columns = within(dialog).getAllByRole('region');
-  expect(columns.map(column => column.getAttribute('aria-label'))).toEqual(['变量', '有序步骤', '步骤详情']);
-  expect(within(columns[0]).getByRole('textbox', { name: '样品行字段名' })).toHaveValue('PathLength');
+  expect(columns.map(column => column.getAttribute('aria-label'))).toEqual(['Variables', 'Ordered steps', 'Step details']);
+  expect(within(columns[0]).getByRole('textbox', { name: 'Sample row field name' })).toHaveValue('PathLength');
   expect(within(columns[1]).getByRole('button', { name: /^1\. A420/ })).toHaveAttribute('aria-current', 'step');
-  expect(field('表达式').tagName).toBe('TEXTAREA');
-  await user.click(button('读取光谱值…'));
-  const batch = within(columns[1]).getByRole('form', { name: '读取光谱值' });
-  fireEvent.change(within(batch).getByRole('textbox', { name: '采样位置列表' }), { target: { value: '520.1 620' } });
-  await user.click(within(batch).getByRole('button', { name: '生成步骤' }));
+  expect(field('Expression').tagName).toBe('TEXTAREA');
+  await user.click(button('Read spectrum values…'));
+  const batch = within(columns[1]).getByRole('form', { name: 'Read spectrum values' });
+  fireEvent.change(within(batch).getByRole('textbox', { name: 'Sample positions' }), { target: { value: '520.1 620' } });
+  await user.click(within(batch).getByRole('button', { name: 'Generate steps' }));
   expect(within(columns[1]).getByRole('button', { name: /A620.*YVal\(620\)/ })).toBeVisible();
-  await user.click(button('YVal 取值…'));
-  expect(within(columns[2]).getByRole('form', { name: 'YVal 取值' })).toBeVisible();
+  await user.click(button('YVal lookup…'));
+  expect(within(columns[2]).getByRole('form', { name: 'YVal lookup' })).toBeVisible();
   expect(onApply).not.toHaveBeenCalled();
 });
 
@@ -173,11 +173,11 @@ it('keeps the original long variable identifier in the row and inserts it in ful
     { ...initial.steps[0], name },
     initial.steps[1],
   ] } });
-  const variables = within(screen.getByRole('region', { name: '变量' }));
+  const variables = within(screen.getByRole('region', { name: 'Variables' }));
   expect(variables.getByRole('button', { name: new RegExp(name) })).toBeDisabled();
   expect(variables.getByTitle(name)).toHaveTextContent(`[${name}]`);
   await user.click(button(/^2\. Result/));
-  await user.clear(field('表达式'));
+  await user.clear(field('Expression'));
   await user.click(variables.getByRole('button', { name: new RegExp(name) }));
-  expect(field('表达式')).toHaveValue(`[${name}]`);
+  expect(field('Expression')).toHaveValue(`[${name}]`);
 });

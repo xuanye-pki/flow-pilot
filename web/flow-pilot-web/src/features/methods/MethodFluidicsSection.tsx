@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export function MethodFluidicsSection({ capability, sipper, stirrer, raw, exact, fieldErrors, focusRef, onSipperChange, onStirrerChange }: Props) {
+  const { t } = useTranslation('methods');
   const sip = { ...defaultSipper(capability), ...sipper };
   const mix = { ...defaultStirrer, ...stirrer };
   const speed = capability?.sipperPumpSpeed;
@@ -52,41 +54,41 @@ export function MethodFluidicsSection({ capability, sipper, stirrer, raw, exact,
       inputRef={anchor(path, 'description')} slotProps={{ htmlInput: { maxLength: 1000 } }} sx={formControlSx}
       onChange={(event) => onChange(event.target.value || null)} />;
   return <>
-    <FormSection title="Sipper">
+    <FormSection title={t('fluidics.sipperTitle')}>
       <Stack spacing={1.25}>
         <Box sx={{ border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)', px: 1.5 }}>
-          <FormControlLabel label="启用 Sipper" control={<Switch checked={sip.enabled}
+          <FormControlLabel label={t('fluidics.enableSipper')} control={<Switch checked={sip.enabled}
             disabled={!sip.enabled && !capability?.sipperAvailable} slotProps={{ input: { ref: anchor(SIPPER_PATH, 'enabled') } }}
             onChange={(_, enabled) => patchSipper({ enabled })} />} />
         </Box>
-        {!capability?.sipperAvailable && <Alert severity="info">当前型号无已知的 Sipper 离线配置能力。</Alert>}
+        {!capability?.sipperAvailable && <Alert severity="info">{t('fluidics.sipperUnavailable')}</Alert>}
         {error(SIPPER_PATH, 'enabled') && <Alert severity="error">{error(SIPPER_PATH, 'enabled')}</Alert>}
-        {(sip.enabled || error(SIPPER_PATH, 'description')) && description(SIPPER_PATH, 'Sipper 说明', sip.description,
+        {(sip.enabled || error(SIPPER_PATH, 'description')) && description(SIPPER_PATH, t('fluidics.sipperDescription'), sip.description,
           (value) => patchSipper({ description: value }))}
         {sip.enabled && capability?.sipperAvailable && <>
-          <Alert severity="info">Sipper 仅支持离线配置，暂不能发布或执行。</Alert>
+          <Alert severity="info">{t('fluidics.sipperOfflineOnly')}</Alert>
           <Stack spacing={0.5}>
-            <Typography variant="caption" color="text.secondary">Sipper 进样结束后</Typography>
-            <ToggleButtonGroup exclusive size="small" aria-label="Sipper 进样结束后"
+            <Typography variant="caption" color="text.secondary">{t('fluidics.afterInjection')}</Typography>
+            <ToggleButtonGroup exclusive size="small" aria-label={t('fluidics.afterInjection')}
               value={sip.flush == null ? null : (sip.flush ? 'flush' : 'return')}
               onChange={(_, mode: string | null) => { if (mode) patchSipper({
                 flush: mode === 'flush',
                 ...(mode === 'flush' ? { promptBeforeFlushing: sip.promptBeforeFlushing ?? false } : {}),
               }); }}>
-              <ToggleButton value="flush" ref={anchor(SIPPER_PATH, 'flush')}>冲洗</ToggleButton>
-              <ToggleButton value="return">归位</ToggleButton>
+              <ToggleButton value="flush" ref={anchor(SIPPER_PATH, 'flush')}>{t('fluidics.flush')}</ToggleButton>
+              <ToggleButton value="return">{t('fluidics.return')}</ToggleButton>
             </ToggleButtonGroup>
             {error(SIPPER_PATH, 'flush') && <Typography variant="caption" color="error">{error(SIPPER_PATH, 'flush')}</Typography>}
           </Stack>
           <FormGrid>
-            {numeric('fillSeconds', 'Sipper 吸样时间')}
-            {numeric('purgeSeconds', sip.flush ? 'Sipper 冲洗时间' : 'Sipper 归位时间')}
-            {numeric('delaySeconds', 'Sipper 延迟时间')}
-            {speed && numeric('pumpSpeedRpm', 'Sipper 泵速', speed.minRpm, speed.maxRpm, 'rpm')}
+            {numeric('fillSeconds', t('fluidics.fillSeconds'))}
+            {numeric('purgeSeconds', sip.flush ? t('fluidics.purgeSecondsFlush') : t('fluidics.purgeSecondsReturn'))}
+            {numeric('delaySeconds', t('fluidics.delaySeconds'))}
+            {speed && numeric('pumpSpeedRpm', t('fluidics.pumpSpeed'), speed.minRpm, speed.maxRpm, 'rpm')}
           </FormGrid>
-          {!speed && <Typography variant="caption" color="text.secondary">此型号不提供可配置的 Sipper 泵速。</Typography>}
+          {!speed && <Typography variant="caption" color="text.secondary">{t('fluidics.noPumpSpeed')}</Typography>}
           {sip.flush && <Box>
-            <FormControlLabel label="冲洗前提醒" control={<Checkbox size="small" checked={sip.promptBeforeFlushing === true}
+            <FormControlLabel label={t('fluidics.promptBeforeFlushing')} control={<Checkbox size="small" checked={sip.promptBeforeFlushing === true}
               slotProps={{ input: { ref: anchor(SIPPER_PATH, 'promptBeforeFlushing') } }}
               onChange={(_, promptBeforeFlushing) => patchSipper({ promptBeforeFlushing })} />} />
             {error(SIPPER_PATH, 'promptBeforeFlushing') &&
@@ -96,20 +98,20 @@ export function MethodFluidicsSection({ capability, sipper, stirrer, raw, exact,
       </Stack>
     </FormSection>
 
-    <FormSection title="Magnetic Stirrer">
+    <FormSection title={t('fluidics.stirrerTitle')}>
       <Stack spacing={1.25}>
         <Box sx={{ border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)', px: 1.5 }}>
-          <FormControlLabel label="启用 Magnetic Stirrer" control={<Switch checked={mix.enabled} disabled={!mix.enabled && !speeds.length}
+          <FormControlLabel label={t('fluidics.enableStirrer')} control={<Switch checked={mix.enabled} disabled={!mix.enabled && !speeds.length}
             slotProps={{ input: { ref: anchor(STIRRER_PATH, 'enabled') } }} onChange={(_, enabled) => patchStirrer({ enabled })} />} />
         </Box>
-        {!speeds.length && <Alert severity="info">当前型号无已知的磁力搅拌器离线配置能力。</Alert>}
+        {!speeds.length && <Alert severity="info">{t('fluidics.stirrerUnavailable')}</Alert>}
         {error(STIRRER_PATH, 'enabled') && <Alert severity="error">{error(STIRRER_PATH, 'enabled')}</Alert>}
-        {(mix.enabled || error(STIRRER_PATH, 'description')) && description(STIRRER_PATH, '磁力搅拌器说明', mix.description,
+        {(mix.enabled || error(STIRRER_PATH, 'description')) && description(STIRRER_PATH, t('fluidics.stirrerDescription'), mix.description,
           (value) => patchStirrer({ description: value }))}
         {mix.enabled && speeds.length > 0 && <Stack spacing={0.5}>
-          <Alert severity="info">磁力搅拌器仅支持离线配置，暂不能发布或执行。</Alert>
-          <Typography variant="caption" color="text.secondary">搅拌档位</Typography>
-          <ToggleButtonGroup exclusive size="small" aria-label="搅拌档位" value={mix.speed ?? null}
+          <Alert severity="info">{t('fluidics.stirrerOfflineOnly')}</Alert>
+          <Typography variant="caption" color="text.secondary">{t('fluidics.stirrerSpeed')}</Typography>
+          <ToggleButtonGroup exclusive size="small" aria-label={t('fluidics.stirrerSpeed')} value={mix.speed ?? null}
             onChange={(_, value: string | null) => { if (value) patchStirrer({ speed: value }); }}>
             {speeds.map((item, index) => <ToggleButton key={item} value={item} ref={index === 0 ? anchor(STIRRER_PATH, 'speed') : undefined}>
               {item}

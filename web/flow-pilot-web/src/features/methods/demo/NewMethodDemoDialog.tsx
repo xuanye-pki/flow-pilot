@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -9,7 +10,7 @@ import { SearchSelect, type SelectOption } from '../../../shared/ui/inputs/Searc
 
 const instrumentTypes: readonly SelectOption<'mid-range' | 'high-end'>[] = [
   { value: 'mid-range', label: 'Mid-range' },
-  { value: 'high-end', label: 'High-end', disabled: true, disabledReason: '示例未配置此仪器类型' },
+  { value: 'high-end', label: 'High-end', disabled: true },
 ];
 const methods = {
   scan: 'Scan',
@@ -40,6 +41,7 @@ export function NewMethodDemoDialog({ showInstrumentType, onClose, onCreate }: {
   onClose: () => void;
   onCreate: (selection: DemoMethodSelection) => void;
 }) {
+  const { t } = useTranslation('methods');
   const titleId = useId();
   const [instrumentType, setInstrumentType] = useState<'mid-range' | 'high-end' | null>(showInstrumentType ? null : 'mid-range');
   const [modelId, setModel] = useState<string | null>(null);
@@ -47,11 +49,13 @@ export function NewMethodDemoDialog({ showInstrumentType, onClose, onCreate }: {
   const [methodCleared, setMethodCleared] = useState(false);
   const model = models.find((option) => option.value === modelId);
   const ready = instrumentType === 'mid-range' && model && method && model.methods.includes(method);
+  const typeOptions = instrumentTypes.map((option) => option.disabled
+    ? { ...option, disabledReason: t('demo.typeDisabledReason') } : option);
   return <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby={titleId}>
-    <DialogTitle id={titleId}>新建方法示例</DialogTitle>
+    <DialogTitle id={titleId}>{t('demo.dialogTitle')}</DialogTitle>
     <DialogContent dividers>
       <FormGrid columns={1}>
-        {showInstrumentType ? <SearchSelect label="仪器类型" options={instrumentTypes} required value={instrumentType}
+        {showInstrumentType ? <SearchSelect label={t('demo.instrumentType')} options={typeOptions} required value={instrumentType}
           onChange={(type) => {
             setInstrumentType(type);
             if (type !== instrumentType) {
@@ -60,7 +64,7 @@ export function NewMethodDemoDialog({ showInstrumentType, onClose, onCreate }: {
               setMethodCleared(false);
             }
           }} /> : null}
-        <SearchSelect label="仪器型号" options={instrumentModels} value={modelId} required
+        <SearchSelect label={t('demo.instrumentModel')} options={instrumentModels} value={modelId} required
           disabled={instrumentType !== 'mid-range'} onChange={(nextModel) => {
             setModel(nextModel);
             if (method && !models.find(({ value }) => value === nextModel)?.methods.includes(method)) {
@@ -68,18 +72,18 @@ export function NewMethodDemoDialog({ showInstrumentType, onClose, onCreate }: {
               setMethodCleared(true);
             }
           }} />
-        <SearchSelect label="方法类型" options={methodKeys.map((value) => {
+        <SearchSelect label={t('demo.methodType')} options={methodKeys.map((value) => {
           const enabled = model?.methods.includes(value);
-          return { value, label: methods[value], disabled: !enabled, disabledReason: enabled ? undefined : '示例未配置此组合' };
-        })} value={method} disabled={!model} required warning={methodCleared ? '仪器型号已变更，请重新选择方法类型。' : undefined}
+          return { value, label: methods[value], disabled: !enabled, disabledReason: enabled ? undefined : t('demo.comboDisabledReason') };
+        })} value={method} disabled={!model} required warning={methodCleared ? t('demo.modelChangedWarning') : undefined}
         onChange={(nextMethod) => { setMethod(nextMethod); setMethodCleared(false); }} />
       </FormGrid>
     </DialogContent>
     <DialogActions>
-      <Button type="button" onClick={onClose}>取消</Button>
+      <Button type="button" onClick={onClose}>{t('common.cancel')}</Button>
       <Button type="button" variant="contained" disabled={!ready} onClick={() => {
         if (ready) onCreate({ modelId: model.value, modelLabel: model.label, methodId: method, methodLabel: methods[method] });
-      }}>创建并打开编辑器</Button>
+      }}>{t('demo.createAndOpen')}</Button>
     </DialogActions>
   </Dialog>;
 }

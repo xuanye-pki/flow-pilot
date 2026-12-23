@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle,
   IconButton, MenuItem, Stack, Tab, Tabs, TextField, Typography,
@@ -68,6 +69,7 @@ export function MethodSampleDisplayWorkspace({
   active, stale, notice, frozenRevision, methodName, methodType, template, sipper, autoSampler, targetTemperature, cellSlots, preparation, initialColumnId,
   onDirty, onApply, onClose,
 }: Props) {
+  const { t } = useTranslation('methods');
   const readOnly = frozenRevision !== undefined;
   const quantified = isQuant(methodType);
   const factorVisible = !quantified && methodType !== 'TimeDrive';
@@ -94,8 +96,8 @@ export function MethodSampleDisplayWorkspace({
   const previewTemplate = replicatePreview ?? template;
   const replicateError = replicatesChanged && !replicatePreview;
   const replicateErrorText = !/^[1-9]$/u.test(replicates)
-    ? '请输入 1–9 的整数。'
-    : '无法调整此样品模板。请检查分组和行数。';
+    ? t('sampleDisplay.invalidReplicateInt')
+    : t('sampleDisplay.cannotResizeTemplate');
   const draggedColumn = useRef<string>(undefined);
   const [dropColumn, setDropColumn] = useState<string>();
   const current = draft.find((item) => item.columnId === selected);
@@ -271,27 +273,27 @@ export function MethodSampleDisplayWorkspace({
     <header className="wb-workspace-heading">
       <div>
         <Box component="h1" id={titleId} tabIndex={-1} ref={titleRef} sx={{ outline: 'none' }}>
-          Format Table · 样品表
-          {readOnly && <Chip size="small" variant="outlined" label={`V${frozenRevision} · 只读修订`} />}
+          {t('sampleDisplay.title')}
+          {readOnly && <Chip size="small" variant="outlined" label={t('sampleDisplay.readOnlyBadge', { revision: frozenRevision })} />}
         </Box>
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{methodName}</Typography>
       </div>
       <div className="wb-command-bar">
-        <Button variant="outlined" onClick={close}>{readOnly ? '关闭' : '取消'}</Button>
-        {onApply && <Button variant="contained" disabled={blocked} onClick={() => apply()}>应用格式</Button>}
+        <Button variant="outlined" onClick={close}>{readOnly ? t('common.close') : t('common.cancel')}</Button>
+        {onApply && <Button variant="contained" disabled={blocked} onClick={() => apply()}>{t('sampleDisplay.apply')}</Button>}
       </div>
     </header>
     <Stack spacing={0.75} sx={{ px: 'var(--wb-inset)', py: 1, borderBottom: '1px solid var(--wb-rule)' }}>
       <Typography variant="body2" color="text.secondary">
         {readOnly
-          ? '仅显示该已发布修订保存的格式与样品数据，不读取当前草稿。'
+          ? t('sampleDisplay.readOnlyHint')
           : preparation
-            ? '显示格式不会改变原始数值。样品制备设置会影响定量浓度；应用后需保存草稿。'
+            ? t('sampleDisplay.preparationHint')
             : canChooseReplicates
-              ? '列格式不改变原始值；调整重复次数会增删模板行。应用后需保存草稿。'
-              : '这里仅更改显示，原始、计算和导出值不变。应用后需保存草稿。'}
+              ? t('sampleDisplay.replicatesHint')
+              : t('sampleDisplay.displayOnlyHint')}
       </Typography>
-      {stale && <Alert severity="warning">当前样品模板已变化。请取消并重新打开格式设置。</Alert>}
+      {stale && <Alert severity="warning">{t('sampleDisplay.staleWarning')}</Alert>}
       {notice && <Alert severity="info">{notice}</Alert>}
     </Stack>
     <Box sx={{ flex: 1, minHeight: 0 }}>
@@ -299,8 +301,8 @@ export function MethodSampleDisplayWorkspace({
         <Panel minSize="35%">
           <Stack sx={{ height: '100%', minHeight: 0, p: 'var(--wb-inset)' }} spacing={1}>
             <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
-              <Typography variant="h2">表格预览</Typography>
-              <Typography variant="body2" color="text.secondary" role="status">{previewTemplate.rows.length} 行</Typography>
+              <Typography variant="h2">{t('sampleDisplay.tablePreview')}</Typography>
+              <Typography variant="body2" color="text.secondary" role="status">{t('sampleDisplay.rowCount', { count: previewTemplate.rows.length })}</Typography>
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0 }}>
             <MethodSampleGrid template={readOnly ? template : { ...previewTemplate, display, preparationMode: modeChanged ? draftMode : template.preparationMode }}
@@ -312,57 +314,57 @@ export function MethodSampleDisplayWorkspace({
             </Box>
           </Stack>
         </Panel>
-        <Separator className="wb-splitter" aria-label="调整表格预览和列设置宽度" />
+        <Separator className="wb-splitter" aria-label={t('sampleDisplay.splitterLabel')} />
         <Panel defaultSize="320px" minSize="240px" maxSize="480px">
-          <Stack spacing={1} component="aside" aria-label={hasSettings ? "样品表格式设置" : "列显示设置"}
+          <Stack spacing={1} component="aside" aria-label={hasSettings ? t('sampleDisplay.formatSettingsLabel') : t('sampleDisplay.columnSettingsLabel')}
             sx={{ p: 'var(--wb-inset)', height: '100%', overflow: 'auto', bgcolor: 'var(--wb-surface)' }}>
             {hasSettings && <Tabs value={activePane} variant="fullWidth"
               sx={{ minHeight: 'var(--wb-panel-header)', '& .MuiTab-root': { minHeight: 'var(--wb-panel-header)', py: 0 } }}
               onChange={(_, next: 'settings' | 'columns') => {
               if (next === 'settings') endColumnDrag();
               setPane(next);
-            }} aria-label="样品表格式">
-              <Tab value="settings" label="表格设置" id={paneId + '-settings-tab'} aria-controls={paneId + '-settings'} />
-              <Tab value="columns" label="列" id={paneId + '-columns-tab'} aria-controls={paneId + '-columns'} />
+            }} aria-label={t('sampleDisplay.formatTabsLabel')}>
+              <Tab value="settings" label={t('sampleDisplay.settingsTab')} id={paneId + '-settings-tab'} aria-controls={paneId + '-settings'} />
+              <Tab value="columns" label={t('sampleDisplay.columnsTab')} id={paneId + '-columns-tab'} aria-controls={paneId + '-columns'} />
             </Tabs>}
             {invalid && <Alert severity="error" icon={false} action={<Button size="small" color="inherit" onClick={() => {
               if (selected === invalid.columnId && activePane === 'columns') digitsRef.current?.focus();
               else { focusDigits.current = true; inspectColumn(invalid.columnId); }
-            }}>定位位数</Button>}>
-              {definitions.get(invalid.columnId)?.title ?? '列'}的位数设置无效。
+            }}>{t('sampleDisplay.locateDigits')}</Button>}>
+              {t('sampleDisplay.invalidDigitsAlert', { column: definitions.get(invalid.columnId)?.title ?? t('sampleDisplay.defaultColumnName') })}
             </Alert>}
             {replicateError && activePane === 'columns' && <Alert severity="error"
               action={<Button size="small" color="inherit" disabled={stale} onClick={() => {
                 endColumnDrag();
                 focusReplicates.current = true;
                 setPane('settings');
-              }}>定位重复次数</Button>}>{replicateErrorText}</Alert>}
+              }}>{t('sampleDisplay.locateReplicates')}</Button>}>{replicateErrorText}</Alert>}
             {hasSettings && <Box role="tabpanel" id={paneId + '-settings'} aria-labelledby={paneId + '-settings-tab'}
               hidden={activePane !== 'settings'}>
               <Stack spacing={1.25}>
                 {showReplicates && <>
-                  <Typography variant="h2">样品设计</Typography>
-                  <TextField label="每个样品的重复次数" size="small" inputRef={replicateRef}
-                    placeholder="1（未设置）" value={replicates} disabled={stale || !canChooseReplicates}
+                  <Typography variant="h2">{t('sampleDisplay.sampleDesignTitle')}</Typography>
+                  <TextField label={t('sampleDisplay.replicatesLabel')} size="small" inputRef={replicateRef}
+                    placeholder={t('sampleDisplay.replicatesPlaceholder')} value={replicates} disabled={stale || !canChooseReplicates}
                     onChange={event => stageReplicates(event.target.value)}
                     error={replicateError}
-                    helperText={!canChooseReplicates ? readOnly ? '已发布的重复次数，仅供查看。' : '当前模板不支持调整重复次数。'
+                    helperText={!canChooseReplicates ? t(readOnly ? 'sampleDisplay.replicatesReadOnlyHelper' : 'sampleDisplay.replicatesUnsupportedHelper')
                       : replicateError ? replicateErrorText : replicatePlan
-                        ? `应用后新增 ${replicatePlan.added} 行，移除 ${replicatePlan.removed} 行。`
-                        : '适用于现有、新增和复制的 Sample 和 Standard；不改变空白样或质控样。'}
+                        ? t('sampleDisplay.replicatesPlanHelper', { added: replicatePlan.added, removed: replicatePlan.removed })
+                        : t('sampleDisplay.replicatesDefaultHelper')}
                     slotProps={{ htmlInput: { inputMode: 'numeric' } }} />
                 </>}
                 {preparation && <>
-              <Typography variant="h2">样品制备</Typography>
-              <TextField select label="制备方式" size="small" value={draftMode} disabled={stale}
+              <Typography variant="h2">{t('sampleDisplay.preparationTitle')}</Typography>
+              <TextField select label={t('sampleDisplay.preparationModeLabel')} size="small" value={draftMode} disabled={stale}
                 onChange={event => stagePreparation(event.target.value as SamplePreparationMode)}
                 helperText={unsupportedUnit
-                  ? '制备计算仅适用于 mg/mL；请先在比尔定律定量中设置单位。'
+                  ? t('sampleDisplay.preparationUnitWarning')
                   : draftMode === 'DissolvedAndDilution'
-                    ? '使用重量 (mg) ÷ 制备体积 (mL) ×（取液体积 ÷ 终体积）；手工浓度不会被改写。'
+                    ? t('sampleDisplay.preparationDilutionHelper')
                     : draftMode === 'DissolvedSolid'
-                      ? '使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。'
-                      : '直接使用手工浓度。'}>
+                      ? t('sampleDisplay.preparationDissolvedHelper')
+                      : t('sampleDisplay.preparationManualHelper')}>
                 <MenuItem value="Concentration">{samplePreparationLabels.Concentration}</MenuItem>
                 <MenuItem value="DissolvedSolid" disabled={unsupportedUnit}>{samplePreparationLabels.DissolvedSolid}</MenuItem>
                 {preparation.supportsDilution && <MenuItem value="DissolvedAndDilution" disabled={unsupportedUnit}>
@@ -375,15 +377,15 @@ export function MethodSampleDisplayWorkspace({
             <Box role={hasSettings ? 'tabpanel' : undefined} id={hasSettings ? paneId + '-columns' : undefined}
               aria-labelledby={hasSettings ? paneId + '-columns-tab' : undefined} hidden={activePane !== 'columns'}>
             <Stack spacing={1}>
-            <Stack direction="row" role="group" aria-label="列操作" spacing={0.5}>
-              <IconButton aria-label="上移列" title="上移列" disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>
+            <Stack direction="row" role="group" aria-label={t('sampleDisplay.columnActionsLabel')} spacing={0.5}>
+              <IconButton aria-label={t('sampleDisplay.moveColumnUp')} title={t('sampleDisplay.moveColumnUp')} disabled={!canMove(slot, slot - 1)} onClick={() => move(slot, slot - 1)}>
                 <ArrowUpwardIcon sx={{ fontSize: 'var(--wb-toolbar-icon)' }} />
               </IconButton>
-              <IconButton aria-label="下移列" title="下移列" disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>
+              <IconButton aria-label={t('sampleDisplay.moveColumnDown')} title={t('sampleDisplay.moveColumnDown')} disabled={!canMove(slot, slot + 1)} onClick={() => move(slot, slot + 1)}>
                 <ArrowDownwardIcon sx={{ fontSize: 'var(--wb-toolbar-icon)' }} />
               </IconButton>
             </Stack>
-            <Box component="ol" aria-label="列顺序" sx={{
+            <Box component="ol" aria-label={t('sampleDisplay.columnOrderLabel')} sx={{
               maxHeight: 'calc(8 * var(--wb-control, 30px) + 2px)', overflow: 'auto', listStyle: 'none',
               m: 0, p: 0, border: '1px solid var(--wb-rule)',
             }}>
@@ -416,7 +418,7 @@ export function MethodSampleDisplayWorkspace({
                     bgcolor: columnId === selected ? 'action.selected' : undefined,
                     boxShadow: columnId === dropColumn ? 'inset 0 0 0 1px var(--wb-accent)' : undefined }}>
                   <Box component="span" aria-hidden="true" sx={{ minWidth: 18, display: 'flex' }}>
-                    {movable ? <Box component="span" draggable title="拖动列以调整顺序" sx={{ display: 'flex', cursor: 'grab' }}
+                    {movable ? <Box component="span" draggable title={t('sampleDisplay.dragColumnTitle')} sx={{ display: 'flex', cursor: 'grab' }}
                       onDragStart={(event) => {
                         if (!active || !movable) { event.preventDefault(); return; }
                         draggedColumn.current = columnId;
@@ -428,46 +430,46 @@ export function MethodSampleDisplayWorkspace({
                   </Box>
                   <Checkbox size="small" checked={!hidden}
                     disabled={!active || readOnly || stale || !column || required}
-                    title={required ? '必需列不能隐藏' : undefined}
-                    slotProps={{ input: { 'aria-label': `显示${columnTitle}`,
-                      'aria-description': required ? '必需列不能隐藏' : undefined } }}
+                    title={required ? t('sampleDisplay.requiredCannotHide') : undefined}
+                    slotProps={{ input: { 'aria-label': t('sampleDisplay.showColumn', { column: columnTitle }),
+                      'aria-description': required ? t('sampleDisplay.requiredCannotHide') : undefined } }}
                     onChange={(_, visible) => change({ hidden: !visible }, columnId)} sx={{ px: 0.5, py: 0.25 }} />
                   <Button type="button" size="small" variant="text" color={columnId === selected ? 'primary' : 'inherit'}
-                    aria-pressed={columnId === selected} aria-description={required ? '必需列不能隐藏' : undefined}
+                    aria-pressed={columnId === selected} aria-description={required ? t('sampleDisplay.requiredCannotHide') : undefined}
                     disabled={!active || stale} onClick={() => setSelected(columnId)}
                     sx={{ flex: 1, minWidth: 0, minHeight: 24, p: 0, justifyContent: 'flex-start', textAlign: 'left',
                       typography: 'body2', textTransform: 'none',
                       '&.Mui-focusVisible': { outline: '2px solid var(--wb-accent)', outlineOffset: -2 } }}>
-                    {columnTitle}{hidden ? '（已隐藏）' : ''}
+                    {columnTitle}{hidden ? t('sampleDisplay.hiddenSuffix') : ''}
                   </Button>
                   {required && <Typography aria-hidden="true" variant="caption" color="text.secondary"
-                    sx={{ flexShrink: 0, pr: 0.5 }}>必需</Typography>}
+                    sx={{ flexShrink: 0, pr: 0.5 }}>{t('common.required')}</Typography>}
                 </Stack>;
               })}
             </Box>
             {current && definition && <Stack component="section" aria-labelledby={paneId + '-properties'}
               sx={{ gap: 'var(--wb-form-gap)' }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', justifyContent: 'space-between' }}>
-                <Typography variant="h3" id={paneId + '-properties'} sx={{ flexShrink: 0 }}>列属性</Typography>
+                <Typography variant="h3" id={paneId + '-properties'} sx={{ flexShrink: 0 }}>{t('sampleDisplay.columnProperties')}</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', textAlign: 'end' }}>
                   {definition.title}{definition.unit && ` (${definition.unit})`}
                 </Typography>
               </Stack>
               {definition.numeric && <>
-                <TextField select label="数字格式" size="small" value={current.mode} disabled={readOnly || stale}
+                <TextField select label={t('sampleDisplay.numberFormat')} size="small" value={current.mode} disabled={readOnly || stale}
                   onChange={(event) => change({ mode: event.target.value as PrecisionMode, digits: '3' })}>
-                  <MenuItem value="Automatic">自动（原样）</MenuItem>
-                  <MenuItem value="DecimalPlaces">小数位数</MenuItem>
-                  <MenuItem value="SignificantFigures">有效数字</MenuItem>
+                  <MenuItem value="Automatic">{t('sampleDisplay.formatAuto')}</MenuItem>
+                  <MenuItem value="DecimalPlaces">{t('sampleDisplay.formatDecimalPlaces')}</MenuItem>
+                  <MenuItem value="SignificantFigures">{t('sampleDisplay.formatSignificantFigures')}</MenuItem>
                 </TextField>
                 {current.mode !== 'Automatic' && <TextField size="small" inputRef={digitsRef}
-                  label={current.mode === 'DecimalPlaces' ? '小数位数' : '有效数字'} value={current.digits} disabled={readOnly || stale}
+                  label={current.mode === 'DecimalPlaces' ? t('sampleDisplay.formatDecimalPlaces') : t('sampleDisplay.formatSignificantFigures')} value={current.digits} disabled={readOnly || stale}
                   onChange={(event) => change({ digits: event.target.value })} error={invalidDigits(current)}
-                  helperText={current.mode === 'DecimalPlaces' ? '允许 0–9' : '允许 1–9'}
+                  helperText={t(current.mode === 'DecimalPlaces' ? 'sampleDisplay.digitsAllowed09' : 'sampleDisplay.digitsAllowed19')}
                   slotProps={{ htmlInput: { inputMode: 'numeric' } }} />}
-                <TextField size="small" label="格式示例"
+                <TextField size="small" label={t('sampleDisplay.formatExample')}
                   value={invalidDigits(current) ? '—' : displaySampleNumber(NUMBER_FORMAT_EXAMPLE, preference(current))}
-                  helperText={`示例原值：${NUMBER_FORMAT_EXAMPLE}（非样品数据）`}
+                  helperText={t('sampleDisplay.formatExampleHelper', { example: NUMBER_FORMAT_EXAMPLE })}
                   slotProps={{ input: { readOnly: true } }} />
               </>}
             </Stack>}
@@ -478,18 +480,18 @@ export function MethodSampleDisplayWorkspace({
       </Group>
     </Box>
     <Dialog open={active && confirmResize} onClose={() => setConfirmResize(false)} aria-labelledby={resizeTitleId}>
-      <DialogTitle id={resizeTitleId}>减少样品重复行？</DialogTitle>
-      <DialogContent><DialogContentText>将从方法草稿移除 {replicatePlan?.removed} 行及其输入值，保留每组前面的行。</DialogContentText></DialogContent>
+      <DialogTitle id={resizeTitleId}>{t('sampleDisplay.confirmResizeTitle')}</DialogTitle>
+      <DialogContent><DialogContentText>{t('sampleDisplay.confirmResizeBody', { count: replicatePlan?.removed ?? 0 })}</DialogContentText></DialogContent>
       <DialogActions>
-        <Button autoFocus onClick={() => setConfirmResize(false)}>返回</Button>
-        <Button variant="contained" color="error" disabled={blocked} onClick={() => apply(true)}>确认并应用</Button>
+        <Button autoFocus onClick={() => setConfirmResize(false)}>{t('common.back')}</Button>
+        <Button variant="contained" color="error" disabled={blocked} onClick={() => apply(true)}>{t('sampleDisplay.confirmApply')}</Button>
       </DialogActions>
     </Dialog>
     <Dialog open={active && confirmDiscard} onClose={() => setConfirmDiscard(false)} aria-labelledby={discardTitleId}>
-      <DialogTitle id={discardTitleId}>放弃未应用的表格格式？</DialogTitle>
+      <DialogTitle id={discardTitleId}>{t('sampleDisplay.confirmDiscardTitle')}</DialogTitle>
       <DialogActions>
-        <Button onClick={() => setConfirmDiscard(false)}>继续编辑</Button>
-        <Button variant="outlined" color="error" onClick={onClose}>放弃格式更改</Button>
+        <Button onClick={() => setConfirmDiscard(false)}>{t('sampleDisplay.keepEditing')}</Button>
+        <Button variant="outlined" color="error" onClick={onClose}>{t('sampleDisplay.discardChanges')}</Button>
       </DialogActions>
     </Dialog>
   </Box>;

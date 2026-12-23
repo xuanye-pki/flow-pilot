@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
@@ -43,11 +44,12 @@ export function RHFSelect<T extends FieldValues, N extends FieldPathByValue<T, s
   id?: string; label: ReactNode; required?: boolean; disabled?: boolean; readOnly?: boolean; helperText?: ReactNode;
   options: readonly SelectOption<Extract<FieldPathValue<T, N>, string>>[];
 }) {
+  const { t } = useTranslation('common');
   const { field, fieldState } = useController({ control, name });
   const selected = options.find((option) => option.value === field.value);
   const missing = !selected && Boolean(field.value);
   const invalid = Boolean(fieldState.error || missing);
-  const message = fieldState.error?.message ?? (missing ? '已选引用不可用，请重新选择。' : helperText);
+  const message = fieldState.error?.message ?? (missing ? t('select.unavailable') : helperText);
   return <FormField id={id} label={label} disabled={disabled || field.disabled} required={required} error={invalid} helperText={message}>
     {(attributes) => readOnly ? <TextField id={attributes.id} value={selected?.label ?? field.value} name={field.name}
       inputRef={field.ref} onBlur={field.onBlur} disabled={disabled || field.disabled} error={invalid} fullWidth
@@ -55,7 +57,7 @@ export function RHFSelect<T extends FieldValues, N extends FieldPathByValue<T, s
       <TextField id={attributes.id} name={field.name} value={field.value} onChange={field.onChange} onBlur={field.onBlur}
         inputRef={field.ref} required={required} disabled={disabled || field.disabled} error={invalid} fullWidth select
         slotProps={{ select: { native: true, inputProps: attributes } }} sx={formControlSx}>
-        {selected ? null : <option value={field.value || ''} disabled>{field.value || '请选择'}</option>}
+        {selected ? null : <option value={field.value || ''} disabled>{field.value || t('select.placeholder')}</option>}
         {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>
           {option.disabledReason ? `${option.label} · ${option.disabledReason}` : option.label}
         </option>)}

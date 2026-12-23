@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -40,13 +41,14 @@ export function ScanEstimateFrame({ label, children }: { label: string; children
 }
 
 export function ScanEstimateStrip({ preview, multiple }: { preview: MethodScanPreview | null; multiple: boolean }) {
+  const { t } = useTranslation('methods');
   return (
-    <ScanEstimateFrame label="扫描估算">
-      <Typography variant="body2">预计采点：<strong>{preview ? `${preview.pointsPerScan} 点` : '—'}</strong></Typography>
-      <Typography variant="body2">{multiple ? '单次预计耗时：' : '预计扫描时间：'}
+    <ScanEstimateFrame label={t('scanCycle.estimateLabel')}>
+      <Typography variant="body2">{t('scanCycle.points')} <strong>{preview ? t('scanCycle.pointsValue', { count: preview.pointsPerScan }) : '—'}</strong></Typography>
+      <Typography variant="body2">{multiple ? t('scanCycle.singleDuration') : t('scanCycle.scanDuration')}{' '}
         <strong>{preview ? `${preview.scanSeconds.toFixed(1)} s` : '—'}</strong>
       </Typography>
-      {multiple && <Typography variant="body2">预计总耗时：<strong>{preview?.totalSeconds == null
+      {multiple && <Typography variant="body2">{t('scanCycle.totalDuration')} <strong>{preview?.totalSeconds == null
         ? '—' : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`}</strong></Typography>}
     </ScanEstimateFrame>
   );
@@ -59,38 +61,39 @@ export function ScanCycleSection({ fields, preview, setField, inputRef, feedback
   inputRef: (path: string) => (node: HTMLElement | null) => void;
   feedback: (path: string) => { error: boolean; helperText?: string };
 }) {
+  const { t } = useTranslation('methods');
   const { multiple, timed } = parseCycleDraft(fields);
   return (
     <Stack spacing={1.5}>
       <FormGrid>
         <Box sx={{ maxWidth: 144 }}>
-          <IntegerInput label="扫描次数" required min={1} max={999} value={fields.cycleCountInput}
+          <IntegerInput label={t('scanCycle.cycleCount')} required min={1} max={999} value={fields.cycleCountInput}
             inputRef={inputRef(cyclePaths.count)} onChange={(value) => setField('cycleCountInput', value)}
             {...feedback(cyclePaths.count)} />
         </Box>
         {multiple && <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-          <Typography variant="body2">周期模式</Typography>
-          <ToggleButtonGroup size="small" color="primary" exclusive aria-label="周期模式" value={fields.cycleMode}
+          <Typography variant="body2">{t('scanCycle.cycleMode')}</Typography>
+          <ToggleButtonGroup size="small" color="primary" exclusive aria-label={t('scanCycle.cycleMode')} value={fields.cycleMode}
             onChange={(_, mode) => { if (mode === 'Immediate' || mode === 'Timed') setField('cycleMode', mode); }}>
-            <ToggleButton ref={inputRef(cyclePaths.mode)} value="Immediate">连续扫描</ToggleButton>
-            <ToggleButton value="Timed">定时间隔</ToggleButton>
+            <ToggleButton ref={inputRef(cyclePaths.mode)} value="Immediate">{t('scanCycle.immediate')}</ToggleButton>
+            <ToggleButton value="Timed">{t('scanCycle.timed')}</ToggleButton>
           </ToggleButtonGroup>
         </Stack>}
         {timed && <>
-          <NumberInput label="周期间隔" required min={1} value={fields.cycleIntervalInput}
+          <NumberInput label={t('scanCycle.cycleInterval')} required min={1} value={fields.cycleIntervalInput}
             inputRef={inputRef(cyclePaths.interval)} onChange={(value) => setField('cycleIntervalInput', value)}
             {...feedback(cyclePaths.interval)} />
-          <SearchSelect label="周期间隔单位" required clearable={false} value={fields.cycleUnit}
+          <SearchSelect label={t('scanCycle.cycleUnit')} required clearable={false} value={fields.cycleUnit}
             inputRef={inputRef(cyclePaths.unit)} {...feedback(cyclePaths.unit)}
-            options={[{ value: 's', label: '秒 (s)' }, { value: 'min', label: '分钟 (min)' }]}
+            options={[{ value: 's', label: t('scanCycle.unitSeconds') }, { value: 'min', label: t('scanCycle.unitMinutes') }]}
             onChange={(value) => { if (value === 's' || value === 'min') setField('cycleUnit', value); }} />
         </>}
       </FormGrid>
       {multiple && <Typography variant="caption" color="text.secondary">
-        多周期仅用于草稿计划，不能发布执行。周期间隔从一次扫描开始算到下一次开始。
+        {t('scanCycle.multiCycleHint')}
       </Typography>}
       {preview?.totalIsLowerBound && <Alert severity="warning">
-        周期间隔未超过单次预计耗时，显示的是总时间下限。
+        {t('scanCycle.lowerBoundWarning')}
       </Alert>}
     </Stack>
   );
@@ -102,17 +105,18 @@ const right = 225;
 const exampleCurve = 'M15 62 C33 62 39 61 48 55 S62 25 73 21 S92 53 104 52 S124 36 136 38 S153 57 170 59 S206 62 225 62';
 
 export function MethodScanPreviewCard({ preview, multiple }: { preview: MethodScanPreview | null; multiple: boolean }) {
+  const { t } = useTranslation('methods');
   const fraction = preview?.lampSwitchWavelengthNm == null ? null
     : (preview.lampSwitchWavelengthNm - preview.startWavelengthNm) / (preview.endWavelengthNm - preview.startWavelengthNm);
   const lampX = fraction !== null && fraction >= 0 && fraction <= 1 ? left + fraction * (right - left) : null;
   return (
-    <Box component="section" aria-label="扫描预览" sx={{ mb: 1.5, pb: 1.25, borderBottom: '1px solid var(--wb-rule)' }}>
+    <Box component="section" aria-label={t('scanCycle.previewTitle')} sx={{ mb: 1.5, pb: 1.25, borderBottom: '1px solid var(--wb-rule)' }}>
       <Stack spacing={0.75}>
-        <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>扫描预览</Typography>
+        <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>{t('scanCycle.previewTitle')}</Typography>
         {preview ? <>
-          <Typography variant="caption" color="text.secondary">示意光谱，非实测数据</Typography>
+          <Typography variant="caption" color="text.secondary">{t('scanCycle.illustrativeCaption')}</Typography>
           <Box sx={{ border: '1px solid var(--wb-rule)', borderRadius: 1, px: 0.5, bgcolor: 'background.paper' }}>
-            <svg role="img" aria-label="扫描波段的示意光谱" viewBox="0 0 240 91" width="100%" style={{ display: 'block' }}>
+            <svg role="img" aria-label={t('scanCycle.svgAria')} viewBox="0 0 240 91" width="100%" style={{ display: 'block' }}>
               <path d="M15 10 V68 H225" fill="none" stroke="var(--wb-rule-strong)" />
               <path d={exampleCurve + ' L225 68 L15 68 Z'} fill="var(--wb-accent)" opacity=".08" />
               <path d={exampleCurve} stroke="var(--wb-accent)" fill="none" strokeWidth="2" />
@@ -121,13 +125,14 @@ export function MethodScanPreviewCard({ preview, multiple }: { preview: MethodSc
               <text x={right} y={83} textAnchor="end" fontSize={10} fill="var(--wb-muted)">{preview.endWavelengthNm} nm</text>
             </svg>
           </Box>
-          {lampX !== null && <Typography variant="caption" color="text.secondary">灯切换：{preview.lampSwitchWavelengthNm} nm</Typography>}
-          <Typography variant="body2">预计采点：{preview.pointsPerScan} 点 / 次</Typography>
-          <Typography variant="body2">单次预计耗时：{preview.scanSeconds.toFixed(1)} s</Typography>
-          {multiple && <Typography variant="body2">预计总耗时：{preview.totalSeconds == null
-            ? '—' : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`}</Typography>}
-          <Typography variant="caption" color="text.secondary">基于扫描跨度、设置速度与周期估算，不含准备或仪器额外耗时。</Typography>
-        </> : <Typography variant="caption" color="text.secondary">暂无预览。请核对当前采集参数。</Typography>}
+          {lampX !== null && <Typography variant="caption" color="text.secondary">{t('scanCycle.lampSwitch', { wavelength: preview.lampSwitchWavelengthNm })}</Typography>}
+          <Typography variant="body2">{t('scanCycle.pointsPerScan', { count: preview.pointsPerScan })}</Typography>
+          <Typography variant="body2">{t('scanCycle.singleDurationLine', { seconds: preview.scanSeconds.toFixed(1) })}</Typography>
+          {multiple && <Typography variant="body2">{t('scanCycle.totalDurationLine', {
+            value: preview.totalSeconds == null ? '—' : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`,
+          })}</Typography>}
+          <Typography variant="caption" color="text.secondary">{t('scanCycle.estimateDisclaimer')}</Typography>
+        </> : <Typography variant="caption" color="text.secondary">{t('scanCycle.noPreview')}</Typography>}
       </Stack>
     </Box>
   );

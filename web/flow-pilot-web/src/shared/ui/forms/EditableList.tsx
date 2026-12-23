@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
@@ -22,6 +23,7 @@ export interface EditableListProps<T extends ListEntry> {
 export function EditableList<T extends ListEntry>({
   label, value, onChange, createRow, renderRow, disabled = false, readOnly = false,
 }: EditableListProps<T>) {
+  const { t } = useTranslation('common');
   function move(index: number, offset: number) {
     const next = [...value];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
@@ -38,11 +40,11 @@ export function EditableList<T extends ListEntry>({
               onChange(value.map((entry) => entry.id === row.id ? { ...updated, id: row.id } : entry));
             }, { index, disabled, readOnly })}</Box>
             {readOnly ? null : <Box sx={{ flexShrink: 0 }}>
-              <IconButton type="button" aria-label={`上移第 ${index + 1} 行`} disabled={disabled || index === 0}
+              <IconButton type="button" aria-label={t('editableList.moveUp', { index: index + 1 })} disabled={disabled || index === 0}
                 onClick={() => move(index, -1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
-              <IconButton type="button" aria-label={`下移第 ${index + 1} 行`} disabled={disabled || index === value.length - 1}
+              <IconButton type="button" aria-label={t('editableList.moveDown', { index: index + 1 })} disabled={disabled || index === value.length - 1}
                 onClick={() => move(index, 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
-              <IconButton type="button" aria-label={`删除第 ${index + 1} 行`} disabled={disabled}
+              <IconButton type="button" aria-label={t('editableList.delete', { index: index + 1 })} disabled={disabled}
                 onClick={() => onChange(value.filter((entry) => entry.id !== row.id))}><DeleteOutlinedIcon fontSize="small" /></IconButton>
             </Box>}
           </Box>
@@ -53,6 +55,6 @@ export function EditableList<T extends ListEntry>({
       sx={{ alignSelf: 'flex-start' }} onClick={() => {
         const row = createRow();
         if (!value.some((entry) => entry.id === row.id)) onChange([...value, row]);
-      }}>新增行</Button>}
+      }}>{t('editableList.addRow')}</Button>}
   </Stack>;
 }

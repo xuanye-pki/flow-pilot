@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { FormSection } from '../../shared/ui/forms/FormLayout';
 import {
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function MethodThermalRampSection({ rows, storedStages, onChange, fieldErrors, inputRef, addRef }: Props) {
+  const { t } = useTranslation('methods');
   const draft = useMemo(() => readThermalDraft(rows), [rows]);
   const points = useMemo(() => draft.issues.length ? [] : thermalCurve(draft.stages), [draft]);
   const localErrorPaths = new Set(draft.issues.map(issue => issue.field));
@@ -24,23 +26,23 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
   return (
     <Stack spacing={2}>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-        <Typography variant="h2">Ramp</Typography>
+        <Typography variant="h2">{t('thermalRamp.title')}</Typography>
         <Button ref={addRef} size="small" variant="outlined" disabled={rows.length >= maxThermalStages}
-          onClick={() => onChange(appendThermalStage(rows))}>添加阶段</Button>
+          onClick={() => onChange(appendThermalStage(rows))}>{t('thermalRamp.addStage')}</Button>
       </Stack>
-      <FormSection title="温度程序">
+      <FormSection title={t('thermalRamp.tableTitle')}>
         {hasIncompleteLegacyRow && (
-          <Typography color="text.secondary" variant="body2">旧版方法缺少部分阶段参数，请补齐空白项后再保存。</Typography>
+          <Typography color="text.secondary" variant="body2">{t('thermalRamp.incompleteLegacy')}</Typography>
         )}
         <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label="温度程序" sx={{ minWidth: 700, '& th, & td': { px: 0.5, whiteSpace: 'nowrap' } }}>
+          <Table size="small" aria-label={t('thermalRamp.tableTitle')} sx={{ minWidth: 700, '& th, & td': { px: 0.5, whiteSpace: 'nowrap' } }}>
             <TableHead>
               <TableRow>
                 <TableCell scope="col">#</TableCell>
                 {thermalColumns.map(({ field, label, units }) => (
                   <TableCell key={field} scope="col">{label}{units && <Typography component="div" variant="caption">{units}</Typography>}</TableCell>
                 ))}
-                <TableCell scope="col">操作</TableCell>
+                <TableCell scope="col">{t('thermalRamp.actionsHeader')}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -54,7 +56,7 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
                         <TextField fullWidth size="small" value={row[field]}
                           inputRef={inputRef(row.id, field)} error={Boolean(fieldErrors[path]) || localErrorPaths.has(path)}
                           slotProps={{ htmlInput: {
-                            'aria-label': `阶段 ${index + 1} ${label}${units ? ` (${units})` : ''}`,
+                            'aria-label': t('thermalRamp.stageFieldAria', { index: index + 1, label, unit: units ? ` (${units})` : '' }),
                             inputMode: field === 'cycles' ? 'numeric' : 'decimal',
                           } }}
                           onChange={event => onChange(rows.map(candidate => candidate.id === row.id
@@ -65,7 +67,7 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
                   })}
                   <TableCell>
                     <Button size="small" color="inherit" disabled={rows.length <= 1}
-                      aria-label={`删除阶段 ${index + 1}`} onClick={() => onChange(rows.filter(candidate => candidate.id !== row.id))}>删除</Button>
+                      aria-label={t('thermalRamp.deleteStageAria', { index: index + 1 })} onClick={() => onChange(rows.filter(candidate => candidate.id !== row.id))}>{t('common.delete')}</Button>
                   </TableCell>
                 </TableRow>
               ))}
@@ -73,9 +75,9 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
           </Table>
         </Box>
       </FormSection>
-      <FormSection title="温度预览">
+      <FormSection title={t('thermalRamp.previewTitle')}>
         {points.length ? <ThermalPreview points={points} /> : (
-          <Typography color="error" variant="body2">检查温度阶段设置后可预览。</Typography>
+          <Typography color="error" variant="body2">{t('thermalRamp.previewInvalid')}</Typography>
         )}
       </FormSection>
     </Stack>
@@ -83,6 +85,7 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
 }
 
 function ThermalPreview({ points }: { points: readonly [number, number][] }) {
+  const { t } = useTranslation('methods');
   const total = points.at(-1)![0];
   const temperatures = points.map(([, temperature]) => temperature);
   const min = Math.min(...temperatures);
@@ -93,18 +96,18 @@ function ThermalPreview({ points }: { points: readonly [number, number][] }) {
   return (
     <Box component="figure" sx={{ m: 0 }}>
       <Typography component="figcaption" variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-        计划时长 {total.toFixed(2)} min · 仅离线预览
+        {t('thermalRamp.previewCaption', { minutes: total.toFixed(2) })}
       </Typography>
-      <Box component="svg" role="img" aria-label="计划温度随时间变化曲线" viewBox="0 0 720 230"
+      <Box component="svg" role="img" aria-label={t('thermalRamp.previewAria')} viewBox="0 0 720 230"
         sx={{ width: '100%', display: 'block', color: 'text.secondary', '& text': { fontSize: 12, fill: 'currentColor' } }}>
         <path d="M60 46 V190 H660" fill="none" stroke="var(--wb-rule-strong)" />
         <path d="M60 46 H660 M60 118 H660" fill="none" stroke="var(--wb-rule)" />
         <text x="51" y="50" textAnchor="end">{max}</text>
         <text x="51" y="193" textAnchor="end">{min}</text>
-        <text x="60" y="25">温度 (°C)</text>
+        <text x="60" y="25">{t('thermalRamp.axisTemp')}</text>
         <text x="60" y="209">0</text>
         <text x="660" y="209" textAnchor="end">{total.toFixed(2)}</text>
-        <text x="360" y="225" textAnchor="middle">时间 (min)</text>
+        <text x="360" y="225" textAnchor="middle">{t('thermalRamp.axisTime')}</text>
         <Box component="path" d={path} fill="none" stroke="currentColor" strokeWidth={2.25} sx={{ color: 'primary.main' }} />
       </Box>
     </Box>

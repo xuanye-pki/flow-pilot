@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ApiError, ProtocolError, requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../../infrastructure/http/client';
 import type { components } from '../../../infrastructure/http/generated/schema';
+import { i18n } from '../../../shared/i18n';
 import { chiantiDefinition, type WorkflowDefinition, type WorkflowNode } from './workflowSchema';
 
 type Schemas = components['schemas'];
@@ -110,8 +111,8 @@ export class WorkflowCommandError extends Error {
 
   constructor(issues: WorkflowIssue[], currentVersion?: number) {
     super(currentVersion === undefined
-      ? '工作流定义需要修正。'
-      : '草稿版本冲突。服务器已有版本 ' + currentVersion + '，本页修改已保留。');
+      ? i18n.t('workflows:client.definitionNeedsFix')
+      : i18n.t('workflows:client.draftVersionConflict', { version: currentVersion }));
     this.issues = issues;
   }
 }

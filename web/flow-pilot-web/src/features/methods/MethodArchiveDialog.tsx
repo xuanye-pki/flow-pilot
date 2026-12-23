@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export function MethodArchiveDialog({ method, getPreview, archive, checkSession, onOpenMethod, onClose, onArchived }: Props) {
+  const { t } = useTranslation('methods');
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState<Exclude<ArchiveSessionState, 'clean'>>();
@@ -46,7 +48,7 @@ export function MethodArchiveDialog({ method, getPreview, archive, checkSession,
       });
       onArchived();
     } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : '归档失败，请重试。');
+      setError(failure instanceof ApiError ? failure.message : t('dialogs.archive.archiveFailed'));
       if (failure instanceof ApiError && failure.status === 409) await preview.refetch();
     } finally {
       submitting.current = false;
@@ -59,34 +61,37 @@ export function MethodArchiveDialog({ method, getPreview, archive, checkSession,
       onClose={() => { if (!submitting.current) onClose(); }}
       onSubmit={(event) => { event.preventDefault(); void confirm(); }}
       slotProps={{ paper: { component: 'form' } }}>
-      <DialogTitle id="archive-method-title">归档方法</DialogTitle>
+      <DialogTitle id="archive-method-title">{t('dialogs.archive.title')}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={1}>
           <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{reviewed?.name ?? method.name}</Typography>
           {(session === 'dirty' || session === 'saving' || session === 'resolve-edit') && (
-            <Alert severity="warning" action={<Button size="small" onClick={onOpenMethod}>返回方法</Button>}>
-              {session === 'resolve-edit' ? '方法中有尚未应用的编辑。请返回方法应用或取消后重试。'
-                : session === 'dirty' ? '方法有未保存的改动。请先保存或关闭时放弃，再重新归档。' : '方法正在保存或发布，完成后再归档。'}
+            <Alert severity="warning" action={<Button size="small" onClick={onOpenMethod}>{t('dialogs.archive.returnToMethod')}</Button>}>
+              {session === 'resolve-edit' ? t('dialogs.archive.resolveEdit')
+                : session === 'dirty' ? t('dialogs.archive.dirty') : t('dialogs.archive.saving')}
             </Alert>
           )}
-          {preview.isFetching && !reviewed && <Typography variant="body2" role="status">正在核对工作流引用…</Typography>}
+          {preview.isFetching && !reviewed && <Typography variant="body2" role="status">{t('dialogs.archive.checkingRefs')}</Typography>}
           {error && <Alert severity="error">{error}</Alert>}
-          {preview.isError && !error && <Alert severity="error" action={<Button size="small" onClick={() => void preview.refetch()}>重试</Button>}>
-            {preview.error instanceof ApiError ? preview.error.message : '无法核对工作流引用。'}
+          {preview.isError && !error && <Alert severity="error" action={<Button size="small" onClick={() => void preview.refetch()}>{t('common.retry')}</Button>}>
+            {preview.error instanceof ApiError ? preview.error.message : t('dialogs.archive.failedRefs')}
           </Alert>}
           {reviewed && session === 'clean' && <>
-            <Alert severity="warning">归档后方法将从当前方法库移除，草稿历史和已发布修订保留。</Alert>
+            <Alert severity="warning">{t('dialogs.archive.warning')}</Alert>
             <Typography variant="body2">
-              工作流引用：{reviewed.references.publishedWorkflowRevisionIds.length} 个已发布版本，{reviewed.references.drafts.length} 个已保存草稿。
+              {t('dialogs.archive.refsSummary', {
+                published: reviewed.references.publishedWorkflowRevisionIds.length,
+                drafts: reviewed.references.drafts.length,
+              })}
             </Typography>
-            <Typography variant="caption" color="text.secondary">已绑定的工作流继续使用原来选定的修订。</Typography>
+            <Typography variant="caption" color="text.secondary">{t('dialogs.archive.refsHint')}</Typography>
           </>}
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button autoFocus disabled={busy} onClick={onClose}>取消</Button>
+        <Button autoFocus disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
         <Button type="submit" variant="contained" color="error"
-          disabled={busy || !reviewed || session !== 'clean' || preview.isFetching || preview.isError}>归档方法</Button>
+          disabled={busy || !reviewed || session !== 'clean' || preview.isFetching || preview.isError}>{t('dialogs.archive.title')}</Button>
       </DialogActions>
     </Dialog>
   );

@@ -43,3 +43,6 @@ artifacts
 *.drawio.bkp
 .codegraph
 *.Development.json
+
+# Generated i18n CSV exchange file
+i18n-translations.csv

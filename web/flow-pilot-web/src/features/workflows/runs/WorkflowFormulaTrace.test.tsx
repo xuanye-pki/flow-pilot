@@ -31,13 +31,13 @@ const trace: components['schemas']['WorkflowExecutionFormulaTrace'] = {
   executedVersions: Array.from({ length: 3 }, () => ({ ...version, processorVersion: 'executed-v2' })),
 };
 const calculate = {
-  id: 'calculate', title: '红酒指标计算', typeId: 'processing.scientific', typeVersion: '2', processing: {},
+  id: 'calculate', title: 'Wine metric calculation', typeId: 'processing.scientific', typeVersion: '2', processing: {},
 };
 
 function runFixture(runId: string, status = 'Completed') {
   return {
     runId, status, sample: { sampleId: 'sample', name: runId }, workflowTitle: 'Chianti', revision,
-    currentStep: { id: 'register', title: '结果登记', typeId: 'result.register', typeVersion: '1' },
+    currentStep: { id: 'register', title: 'Result registration', typeId: 'result.register', typeVersion: '1' },
     preparation: null, startedAtUtc: '2026-12-11T00:00:00Z',
   };
 }
@@ -63,7 +63,7 @@ it('opens the read-only node trace independently of a forbidden full result', as
   const { fetch, user } = renderRun((path) => {
     switch (path) {
       case `${root}/runs/run-1`: return Response.json(runFixture('run-1'));
-      case `${root}/runs/run-1/results`: return Response.json({ message: '正式结果仅限本地' }, { status: 403 });
+      case `${root}/runs/run-1/results`: return Response.json({ message: 'Formal results are local-only' }, { status: 403 });
       case `${root}/revisions/published-v2`: return Response.json({ ...revision, plan: { steps: [calculate] } });
       case `${root}/runs/run-1/nodes/calculate/formula-trace`:
         return Response.json({ ...trace, readings: [12345], result: 98765 });
@@ -71,20 +71,20 @@ it('opens the read-only node trace independently of a forbidden full result', as
     }
   });
 
-  expect(await screen.findByText('正式结果仅限本地')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '查看公式追溯' }));
-  const dialog = within(screen.getByRole('dialog', { name: '运行公式追溯' }));
-  const inputs = within(await dialog.findByRole('table', { name: '本次输入' }));
+  expect(await screen.findByText('Formal results are local-only')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'View formula trace' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Run formula trace' }));
+  const inputs = within(await dialog.findByRole('table', { name: 'Inputs used' }));
   expect(inputs.getByText('scan')).toBeInTheDocument();
   expect(inputs.getByText('spectrum-out')).toBeInTheDocument();
-  expect(inputs.getByText('样品行 · PathLength')).toBeInTheDocument();
+  expect(inputs.getByText('Sample row · PathLength')).toBeInTheDocument();
   expect(inputs.getByText('1 mm')).toBeInTheDocument();
-  const steps = within(dialog.getByRole('table', { name: '处理步骤' }));
+  const steps = within(dialog.getByRole('table', { name: 'Processing steps' }));
   expect(steps.getAllByRole('row').slice(1).map((row) => within(row).getByRole('rowheader').textContent))
     .toEqual(['A420', 'Factor', 'Hue']);
   expect(steps.getByText('10 / [PathLength]')).toBeInTheDocument();
   expect(steps.getAllByText('—')).toHaveLength(2);
-  expect(steps.getByText('登记结果')).toBeInTheDocument();
+  expect(steps.getByText('Registered result')).toBeInTheDocument();
   expect(dialog.getByText('frozen-v2')).toBeInTheDocument();
   expect(dialog.getByText('equation · processor-v2')).toBeInTheDocument();
   expect(dialog.getAllByText('equation · executed-v2')).toHaveLength(3);
@@ -106,31 +106,31 @@ it('uses the exact registered result path and never substitutes another trace on
       case `${root}/runs/run-1`: return Response.json({
         ...runFixture('run-1'), registration: { steps: resultSteps },
       });
-      case `${root}/runs/run-1/results`: return Response.json({ message: '正式结果仅限本地' }, { status: 403 });
+      case `${root}/runs/run-1/results`: return Response.json({ message: 'Formal results are local-only' }, { status: 403 });
       case `${root}/revisions/published-v2`: return Response.json({
-        ...revision, plan: { steps: [calculate, { ...calculate, id: 'calculate-b', title: '第二个计算' }] },
+        ...revision, plan: { steps: [calculate, { ...calculate, id: 'calculate-b', title: 'Second calculation' }] },
       });
       case `${root}/runs/run-1/results/calc-a/steps/3/formula-trace`:
         return Response.json({ ...trace, steps, formulaRevision: 'frozen-calc-a' });
       case `${root}/runs/run-1/results/calc-a/steps/4/formula-trace`:
-        return Response.json({ message: '缺少执行证据' }, { status: 409 });
+        return Response.json({ message: 'Missing execution evidence' }, { status: 409 });
       case `${root}/runs/run-1/results/calc-b/steps/3/formula-trace`:
         return Response.json({ ...trace, nodeId: 'calculate-b', formulaRevision: 'frozen-calc-b' });
       default: throw new Error(`Unexpected request: ${path}`);
     }
   });
-  await user.click(await screen.findByRole('button', { name: '查看公式追溯' }));
+  await user.click(await screen.findByRole('button', { name: 'View formula trace' }));
   const dialog = within(screen.getByRole('dialog'));
-  const selector = dialog.getByRole('combobox', { name: '追溯对象' });
+  const selector = dialog.getByRole('combobox', { name: 'Trace target' });
   await user.selectOptions(selector, dialog.getByRole('option', { name: /Hue.*calculate ·/ }));
   expect(await dialog.findByText('frozen-calc-a')).toBeInTheDocument();
-  expect(within(dialog.getByRole('row', { name: /Hue/ })).getByText('所选登记结果')).toBeInTheDocument();
+  expect(within(dialog.getByRole('row', { name: /Hue/ })).getByText('Selected registered result')).toBeInTheDocument();
   await user.selectOptions(selector, dialog.getByRole('option', { name: /ColourIntensity/ }));
-  expect(await dialog.findByRole('alert')).toHaveTextContent('缺少执行证据');
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Missing execution evidence');
   expect(dialog.queryByText('frozen-calc-a')).not.toBeInTheDocument();
   await user.selectOptions(selector, dialog.getByRole('option', { name: /Hue.*calculate-b ·/ }));
   expect(await dialog.findByText('frozen-calc-b')).toBeInTheDocument();
-  expect(dialog.queryByText(/缺少执行证据/)).not.toBeInTheDocument();
+  expect(dialog.queryByText(/Missing execution evidence/)).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([request]) => requestPath(request).includes('/nodes/'))).toBe(false);
 });
 
@@ -145,8 +145,8 @@ it('uses only accepted inputs and discards a late response from another run on t
     switch (path) {
       case `${root}/runs/run-1`: return Response.json({
         ...runFixture('run-1', 'PendingCalculation'),
-        waits: [{ waitId: 'confirmed', nodeId: 'prepare', nodeTitle: '制样', role: 'preparation', instruction: '',
-          receipt: { operatorName: '审核前不可见', confirmedAtUtc: '2026-12-11T00:00:00Z',
+        waits: [{ waitId: 'confirmed', nodeId: 'prepare', nodeTitle: 'Preparation', role: 'preparation', instruction: '',
+          receipt: { operatorName: 'HiddenBeforeReview', confirmedAtUtc: '2026-12-11T00:00:00Z',
             sampleInput: { fields: [{ name: 'PathLength', unit: 'mm', value: 1 }] } } }],
       });
       case `${root}/revisions/published-v2`: return Response.json({ ...revision, plan: { steps: [calculate] } });
@@ -160,24 +160,24 @@ it('uses only accepted inputs and discards a late response from another run on t
       default: throw new Error(`Unexpected request: ${path}`);
     }
   });
-  await user.click(await screen.findByRole('button', { name: '查看公式追溯' }));
+  await user.click(await screen.findByRole('button', { name: 'View formula trace' }));
   let dialog = within(screen.getByRole('dialog'));
-  expect(await dialog.findByText('计算尚未受理，未采用样品行值。')).toBeInTheDocument();
-  expect(dialog.getByText('暂无执行版本证据。')).toBeInTheDocument();
-  expect(dialog.queryByText(/1 mm|审核前不可见|executed-v2/)).not.toBeInTheDocument();
-  await user.click(dialog.getByRole('button', { name: '关闭' }));
+  expect(await dialog.findByText('Calculation has not been accepted yet; no sample row values adopted.')).toBeInTheDocument();
+  expect(dialog.getByText('No execution version evidence yet.')).toBeInTheDocument();
+  expect(dialog.queryByText(/1 mm|HiddenBeforeReview|executed-v2/)).not.toBeInTheDocument();
+  await user.click(dialog.getByRole('button', { name: 'Close' }));
   accepted = true;
-  await user.click(await screen.findByRole('button', { name: '查看公式追溯' }));
+  await user.click(await screen.findByRole('button', { name: 'View formula trace' }));
   await waitFor(() => expect(lateRequestStarted).toBe(true));
   switchRun('run-2');
-  await user.click(await screen.findByRole('button', { name: '查看公式追溯' }));
+  await user.click(await screen.findByRole('button', { name: 'View formula trace' }));
   dialog = within(screen.getByRole('dialog'));
   expect(await dialog.findByText('2 mm')).toBeInTheDocument();
   await act(async () => { settleRun1(Response.json(trace)); });
   expect(dialog.getByText('2 mm')).toBeInTheDocument();
   expect(dialog.queryByText('1 mm')).not.toBeInTheDocument();
   switchRun('run-1');
-  await user.click(await screen.findByRole('button', { name: '查看公式追溯' }));
+  await user.click(await screen.findByRole('button', { name: 'View formula trace' }));
   dialog = within(screen.getByRole('dialog'));
   expect(await dialog.findByText('1 mm')).toBeInTheDocument();
   expect(dialog.queryByText('2 mm')).not.toBeInTheDocument();
@@ -185,7 +185,7 @@ it('uses only accepted inputs and discards a late response from another run on t
 
 it('opens the selected result directly from its formal result and keeps legacy unit display', async () => {
   const formalResult = {
-    calculationNodeId: 'calculate', calculationNodeTitle: '红酒指标计算',
+    calculationNodeId: 'calculate', calculationNodeTitle: 'Wine metric calculation',
     calculationId: 'calc-a', stepNumber: 3, variableName: 'Hue', input: {}, config: {},
     result: { value: 98765, unit: null, readings: [] }, resultManifest: {}, provenance: null,
   };
@@ -202,12 +202,12 @@ it('opens the selected result directly from its formal result and keeps legacy u
       default: throw new Error(`Unexpected request: ${path}`);
     }
   });
-  const entry = await screen.findByRole('button', { name: '查看 Hue 公式追溯' });
+  const entry = await screen.findByRole('button', { name: 'View Hue formula trace' });
   expect(screen.getByText('107')).toBeInTheDocument();
   expect(screen.getByText('98765')).toBeInTheDocument();
   await user.click(entry);
   const dialog = within(screen.getByRole('dialog'));
-  expect(await dialog.findByText('所选登记结果')).toBeInTheDocument();
+  expect(await dialog.findByText('Selected registered result')).toBeInTheDocument();
   expect(dialog.queryByText('98765')).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([request]) => requestPath(request).includes('/nodes/'))).toBe(false);
 });

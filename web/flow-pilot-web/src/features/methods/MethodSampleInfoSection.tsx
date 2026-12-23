@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
+import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
@@ -76,6 +77,7 @@ interface SampleInfoProps {
 }
 
 export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, onEditingChange, resize, groupAppend, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
+  const { t } = useTranslation('methods');
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
@@ -260,7 +262,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   function addRow() {
     if (exceedsReplicateCapacity(template, methodType)) {
-      setCountError('重复样品行超出可调整容量，未新增样品。');
+      setCountError(t('sampleInfo.replicateCapacityAdd'));
       return;
     }
     setCountError(undefined);
@@ -298,7 +300,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function duplicate() {
     if (!row) return;
     if (exceedsReplicateCapacity(template, methodType, row.type)) {
-      setCountError('重复样品行超出可调整容量，未复制样品。');
+      setCountError(t('sampleInfo.replicateCapacityDuplicate'));
       return;
     }
     setCountError(undefined);
@@ -387,7 +389,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     clipboardSource.current = plan.issues.length ? { text, anchor } : null;
     setIssuePage(1);
     setPasteOutcome({
-      message: changed ? `已粘贴 ${plan.editedCells} 个值，新增 ${plan.addedRows} 行。` : '没有可粘贴的更改。',
+      message: changed ? t('sampleInfo.pasteApplied', { edited: plan.editedCells, added: plan.addedRows }) : t('sampleInfo.pasteNoChanges'),
       issues: plan.issues,
     });
     return { changed };
@@ -396,7 +398,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function retrySampleIdentity(context: SampleIdentityPasteRetry) {
     if (!canRetrySampleIdentity || pasteOutcome?.retry !== context) return;
     if (!context.stillCurrent()) {
-      setPasteOutcome({ message: '粘贴目标已变化。请重新定位后粘贴。', issues: [], fatal: true });
+      setPasteOutcome({ message: t('sampleInfo.pasteRetryTargetChanged'), issues: [], fatal: true });
       return;
     }
     applyPaste(context.text, context.anchor, 'confirmed');
@@ -436,11 +438,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   function tableValue(item: SampleRow, definition: PasteColumn) {
     const key = definition.id;
     if (key === 'cell') return item.cell == null ? '' : String(item.cell);
-    if (key === SAMPLE_TEMPERATURE) return item.targetTemperatureCOverride ?? '默认';
+    if (key === SAMPLE_TEMPERATURE) return item.targetTemperatureCOverride ?? t('common.default');
     const samplerField = samplerRowField(key);
     if (samplerField) return sampleSamplerValue(item, samplerField) || (samplerField === 'returnPosition' ? autoSampler?.returns[0] ?? '' : '');
     const sipperField = sipperRowField(key);
-    if (sipperField) return sampleSipperValue(item, sipperField) || '默认';
+    if (sipperField) return sampleSipperValue(item, sipperField) || t('common.default');
     if (definition.custom) return item.values[key] ?? '';
     const raw = item[key as keyof SampleRow];
     return typeof raw === 'string' ? raw : '';
@@ -454,12 +456,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   return (
-    <Box ref={ref} tabIndex={-1} aria-label={readOnly ? '冻结的样品信息' : '样品信息编辑器'} sx={{ outline: 0 }}>
+    <Box ref={ref} tabIndex={-1} aria-label={readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.editorLabel')} sx={{ outline: 0 }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
-        <Typography variant="h2">{readOnly ? '冻结的样品信息' : '样品信息'}</Typography>
-        <Typography variant="body2" color="text.secondary">{rows.length} 行 · 可选默认样品</Typography>
+        <Typography variant="h2">{readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.title')}</Typography>
+        <Typography variant="body2" color="text.secondary">{t('sampleInfo.rowCountMeta', { count: rows.length })}</Typography>
         {readOnly && onOpenFormat &&
-          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
+          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>{t('sampleInfo.formatTable')}</Button>}
       </Stack>
       <Box sx={{
         display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
@@ -467,11 +469,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       }}>
         <Stack spacing={1.25} sx={{ minWidth: 0 }}>
           {!readOnly && <Stack sx={{ gap: 0.75 }}>
-            <Stack direction="row" role="group" aria-label="添加与导入样品" sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+            <Stack direction="row" role="group" aria-label={t('sampleInfo.addImportGroup')} sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'flex-start' }}>
               {resize && <TextField
-                inputRef={sampleCountInput} type="number" label="样品组数量" size="small"
+                inputRef={sampleCountInput} type="number" label={t('sampleInfo.sampleGroupsCount')} size="small"
                 value={countDraft ?? count} disabled={!canResize} error={!!countError}
-                helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? 'Enter 确认，Esc 取消。' : undefined)}
+                helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? t('sampleInfo.countHint') : undefined)}
                 onChange={(event) => { setCountDraft(event.target.value); setCountError(undefined); }}
                 onBlur={(event) => {
                   if (countDraft === undefined) return;
@@ -492,9 +494,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}),
                 } }}
                 sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
-              <Button size="small" variant="contained" onClick={addRow}>新增样品行</Button>
+              <Button size="small" variant="contained" onClick={addRow}>{t('sampleInfo.addSampleRow')}</Button>
               {groupAppend && <Button size="small" variant="outlined"
-                title={groupAppend.blockedReason ?? '只在当前方法草稿追加空白行，不会触发采集。'}
+                title={groupAppend.blockedReason ?? t('sampleInfo.addGroupMemberTitle')}
                 disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
                 onClick={() => {
                   const selected = rows[selectedIndex];
@@ -502,35 +504,35 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   const added = groupAppend.apply(template, selected);
                   if (added) selectRow(added.id);
                   else setAppendError(true);
-                }}>新增组内样品行</Button>}
-              <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>复制</Button>
-              <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>粘贴 Excel / CSV</Button>
+                }}>{t('sampleInfo.addGroupMember')}</Button>}
+              <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>{t('common.copy')}</Button>
+              <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>{t('sampleInfo.pasteButton')}</Button>
             </Stack>
-            <Stack direction="row" role="group" aria-label="排列与移除样品" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
-              <Button size="small" variant="outlined" aria-label="上移样品组" title="上移样品组" sx={{ minWidth: 34 }}
+            <Stack direction="row" role="group" aria-label={t('sampleInfo.orderRemoveGroup')} sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+              <Button size="small" variant="outlined" aria-label={t('sampleInfo.moveGroupUp')} title={t('sampleInfo.moveGroupUp')} sx={{ minWidth: 34 }}
                 disabled={!row || selectedGroupIndex < 1}
                 onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}><ArrowUpwardIcon fontSize="small" /></Button>
-              <Button size="small" variant="outlined" aria-label="下移样品组" title="下移样品组" sx={{ minWidth: 34 }}
+              <Button size="small" variant="outlined" aria-label={t('sampleInfo.moveGroupDown')} title={t('sampleInfo.moveGroupDown')} sx={{ minWidth: 34 }}
                 disabled={!row || selectedGroupIndex >= groupIds.length - 1}
                 onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}><ArrowDownwardIcon fontSize="small" /></Button>
               <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
-                {groupMembers.length > 1 ? `移除重复组（${groupMembers.length} 行）` : '移除样品行'}
+                {groupMembers.length > 1 ? t('sampleInfo.removeGroup', { count: groupMembers.length }) : t('sampleInfo.removeRow')}
               </Button>
             </Stack>
-            <Stack direction="row" role="group" aria-label="样品表设置" sx={{ gap: 0.75, flexWrap: 'wrap' }}>
+            <Stack direction="row" role="group" aria-label={t('sampleInfo.tableSettingsGroup')} sx={{ gap: 0.75, flexWrap: 'wrap' }}>
               {inspectorDock && <Button size="small" variant="outlined" color="inherit"
-                startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>检查器</Button>}
-              {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>Format Table</Button>}
-              <Button size="small" variant="outlined" onClick={addColumn}>新增自定义列</Button>
+                startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>{t('sampleInfo.inspector')}</Button>}
+              {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>{t('sampleInfo.formatTable')}</Button>}
+              <Button size="small" variant="outlined" onClick={addColumn}>{t('sampleInfo.addCustomColumn')}</Button>
             </Stack>
           </Stack>}
-          {roleChangeError && <Alert severity="warning">无法生成重复样品行，样品类型未更改。</Alert>}
-          {appendError && <Alert severity="warning">未新增组内样品行。请检查分组或重新选择当前样品。</Alert>}
+          {roleChangeError && <Alert severity="warning">{t('sampleInfo.roleChangeError')}</Alert>}
+          {appendError && <Alert severity="warning">{t('sampleInfo.appendError')}</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
-            溶解固体 · 在检查器输入重量与制备体积。浓度由服务器计算，本模式暂不支持批量粘贴。
+            {t('sampleInfo.dissolvedHint')}
           </Typography>}
           {rows.length > 2_000 && (
-            <Alert severity="warning" role="status">{rows.length.toLocaleString('en-US')} 行。超过 2,000 行时，表格操作可能变慢。</Alert>
+            <Alert severity="warning" role="status">{t('sampleInfo.largeTableWarning', { count: rows.length.toLocaleString('en-US') })}</Alert>
           )}
           {!readOnly && pasteOutcome && (
             <Alert severity={pasteOutcome.fatal ? 'error' : pasteOutcome.issues.length ? 'warning' : 'info'}
@@ -538,16 +540,16 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               {pasteOutcome.message}
               {pasteOutcome.retry && <Stack sx={{ alignItems: "flex-start" }}>
                 <Button size="small" color="inherit" onClick={() => retrySampleIdentity(pasteOutcome.retry!)}>
-                  从第 {pasteOutcome.retry.rowNumber} 行的样品名称列粘贴（首行是数据）
+                  {t('sampleInfo.pasteRetryIdentity', { row: pasteOutcome.retry.rowNumber })}
                 </Button>
               </Stack>}
-              {pasteOutcome.issues.length > 0 && ` 跳过 ${pasteOutcome.issues.length} 个无效单元格。`}
+              {pasteOutcome.issues.length > 0 && t('sampleInfo.pasteSkipped', { count: pasteOutcome.issues.length })}
               {pasteOutcome.issues.length > 0 && (
                 <Stack sx={{ alignItems: 'flex-start' }}>
                   {pasteOutcome.issues.slice((issuePage - 1) * 20, issuePage * 20).map((error, index) => (
                     <Button key={index} size="small" color="inherit" onClick={() => locatePasteIssue(error)}
                       disabled={!error.rowId && !clipboardSource.current} sx={{ textAlign: 'start' }}>
-                      粘贴第 {error.sourceRow} 行 · {error.label}：{error.reason}
+                      {t('sampleInfo.pasteIssueItem', { row: error.sourceRow, label: error.label, reason: error.reason })}
                     </Button>
                   ))}
                   {pasteOutcome.issues.length > 20 && <Pagination size="small" page={issuePage}
@@ -572,10 +574,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
             onPaste={dissolved ? undefined : (text, anchor, stillCurrent) => applyPaste(text, anchor, stillCurrent).changed} pasteFocus={pasteFocus} />
             : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
-            <Table size="small" aria-label="方法样品模板" sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
+            <Table size="small" aria-label={t('sampleInfo.readOnlyTableLabel')} sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
               <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
                 <TableRow>
-                  <TableCell>序号</TableCell>
+                  <TableCell>{t('sampleInfo.sequenceHeader')}</TableCell>
                   {displayColumns.map((field) => (
                     <TableCell key={field.id}>
                       {field.custom
@@ -600,9 +602,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                         const shown = field.numeric ? displaySampleNumber(raw, displayById.get(field.id)) : raw;
                         return <TableCell key={field.id}>
                           {field.id === 'sampleId' ? <>
-                            <Button size="small" variant="text" aria-label={`检查第 ${i + 1} 行：${item.sampleId || '未命名样品'}`}
+                            <Button size="small" variant="text" aria-label={t('sampleInfo.inspectRowLabel', { index: i + 1, name: item.sampleId || t('common.unnamedSample') })}
                               aria-pressed={rowId === item.id} color={badRows.has(i) ? 'error' : 'primary'}>
-                              {item.sampleId || '未命名样品'}
+                              {item.sampleId || t('common.unnamedSample')}
                             </Button>
                             {siblings.length > 1 && <Typography variant="caption" color="text.secondary">
                               {siblings.indexOf(item.id) + 1}/{siblings.length}
@@ -610,7 +612,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                           </> : field.id === 'concentration' && dissolved
                             ? displaySampleNumber(effectiveConcentrations?.[item.id] ?? '—', displayById.get(field.id))
                             : field.id === 'concentration' && sampleConcentrationMissing(item)
-                            ? <Typography component="span" color="error.main">必填</Typography>
+                            ? <Typography component="span" color="error.main">{t('common.required')}</Typography>
                             : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
                             ? <Chip size="small" variant="outlined" label={raw} /> : shown || '—'}
                         </TableCell>;
@@ -619,7 +621,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   );
                 })}
                 {!rows.length && <TableRow><TableCell colSpan={1 + displayColumns.length} sx={{ py: 3, color: 'text.secondary' }}>
-                  暂无默认样品行。可仅定义输入列，在运行时录入样品。
+                  {t('sampleInfo.emptyRows')}
                 </TableCell></TableRow>}
               </TableBody>
             </Table>
@@ -627,43 +629,43 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
         </Stack>
         <SampleInspectorSurface ref={inspectorRef} dock={inspectorDock}>
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Typography variant="subtitle2">{row ? '选中样品' : column ? '自定义列' : '样品检查器'}</Typography>
+            <Typography variant="subtitle2">{row ? t('sampleInfo.selectedSample') : column ? t('sampleInfo.customColumn') : t('sampleInfo.sampleInspector')}</Typography>
             {row && issueGridColumn && <Button size="small"
               onClick={() => focusEditableCellRef.current?.({ rowId: row.id, columnId: issueGridColumn.id })}>
-              在表格中定位
+              {t('sampleInfo.locateInTable')}
             </Button>}
           </Stack>
           {row && <>
             {hiddenIssueColumn && <Alert severity="warning">
-              “{hiddenIssueColumn.title}”列已隐藏。{hiddenIssueMessage}
+              {t('sampleInfo.hiddenColumnNotice', { title: hiddenIssueColumn.title, message: hiddenIssueMessage })}
               {onOpenFormat && <Button size="small" color="inherit" sx={{ mt: 0.5, display: 'block', textAlign: 'start' }}
-                onClick={() => onOpenFormat(hiddenIssueColumn.id)}>在 Format Table 中查看此列</Button>}
+                onClick={() => onOpenFormat(hiddenIssueColumn.id)}>{t('sampleInfo.viewInFormatTable')}</Button>}
             </Alert>}
-            {input('样品名称', `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
+            {input(t('sampleInfo.sampleId'), `${activeRowPath}.sampleId`, { required: true, value: row.sampleId,
               onChange: (e) => onChange?.(editSampleRow(template, row, { sampleId: e.target.value })) })}
-            {input('样品类型', `${activeRowPath}.type`, { select: true, value: row.type,
+            {input(t('sampleInfo.sampleType'), `${activeRowPath}.type`, { select: true, value: row.type,
               onChange: (e) => editRole(row, e.target.value),
               children: SAMPLE_TYPES.map((type) => <MenuItem key={type} value={type}>{type}</MenuItem>) })}
-            {isRepeatable(row.type) && input('重复样品组', `${activeRowPath}.groupId`, {
+            {isRepeatable(row.type) && input(t('sampleInfo.replicateGroup'), `${activeRowPath}.groupId`, {
               select: true, value: groupMembers.length > 1 ? sampleGroupId(row) : '',
               onChange: (e) => onChange?.(changeSampleGroup(template, row, rows.find((item) => sampleGroupId(item) === e.target.value))),
               children: [
-                <MenuItem key="single" value="">独立样品</MenuItem>,
+                <MenuItem key="single" value="">{t('sampleInfo.standaloneSample')}</MenuItem>,
                 ...Array.from(new Map(rows.filter((item) => item.type === row.type &&
                   (item.id !== row.id || groupMembers.length > 1)).map((item) => [sampleGroupId(item), item])).entries())
                   .map(([id, item]) => <MenuItem key={id} value={id}>{item.sampleId}</MenuItem>),
               ],
             })}
-            {displayed.has('description') && input('样品说明', `${activeRowPath}.description`, { value: row.description ?? '',
+            {displayed.has('description') && input(t('sampleInfo.description'), `${activeRowPath}.description`, { value: row.description ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
-            {quantified && (!dissolved || fieldErrors[`${activeRowPath}.concentration`]) && input(dissolved ? '手工浓度（保留值）' : '浓度', `${activeRowPath}.concentration`, {
+            {quantified && (!dissolved || fieldErrors[`${activeRowPath}.concentration`]) && input(t(dissolved ? 'sampleInfo.manualConcentrationPreserved' : 'sampleInfo.concentration'), `${activeRowPath}.concentration`, {
               required: sampleRoleRequiresConcentration(row.type), value: row.concentration ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
             })}
             {quantified && (['weightMg', 'preparationVolumeMl'] as const).map(field => {
               const path = activeRowPath + '.dissolvedSolid.' + field;
               if (!dissolved && !fieldErrors[path]) return null;
-              return input(field === 'weightMg' ? '重量 (mg)' : '制备体积 (mL)', path, {
+              return input(t(field === 'weightMg' ? 'sampleInfo.weightMg' : 'sampleInfo.preparationVolumeMl'), path, {
                 required: dissolved && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.[field] ?? '',
                 onChange: event => onChange?.(editSampleRow(template, row, {
                   dissolvedSolid: { weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid, [field]: event.target.value },
@@ -673,7 +675,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {quantified && (['aliquotVolumeMl', 'finalVolumeMl'] as const).map(field => {
               const path = activeRowPath + '.dissolvedSolid.dilution.' + field;
               if (!dilution && !fieldErrors[path]) return null;
-              return input(field === 'aliquotVolumeMl' ? '取液体积 (mL)' : '终体积 (mL)', path, {
+              return input(t(field === 'aliquotVolumeMl' ? 'sampleInfo.aliquotVolumeMl' : 'sampleInfo.finalVolumeMl'), path, {
                 required: dilution && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.dilution?.[field] ?? '',
                 onChange: event => onChange?.(editSampleRow(template, row, {
                   dissolvedSolid: {
@@ -684,11 +686,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               });
             })}
             {dissolved && <Typography variant="body2" color="text.secondary">
-              浓度 (mg/mL)：{effectiveConcentrations?.[row.id] ?? '—'}
+              {t('sampleInfo.effectiveConcentration', { value: effectiveConcentrations?.[row.id] ?? '—' })}
             </Typography>}
-            {displayed.has('factor') && input('因子', `${activeRowPath}.factor`, { value: row.factor ?? '',
+            {displayed.has('factor') && input(t('sampleInfo.factor'), `${activeRowPath}.factor`, { value: row.factor ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
-            {cellSlots && input('池架槽位', `${activeRowPath}.cell`, {
+            {cellSlots && input(t('sampleInfo.cellSlot'), `${activeRowPath}.cell`, {
               select: true, required: true, value: String(row.cell ?? ''),
               onChange: (event) => editGridCell(row, 'cell', event.target.value),
               children: [
@@ -697,8 +699,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 ...cellSlots.map((slot) => <MenuItem key={slot} value={String(slot)}>{slot}</MenuItem>),
               ],
             })}
-            {targetTemperature !== undefined && input('样品目标温度 (°C)', `${activeRowPath}.${SAMPLE_TEMPERATURE}`, {
-              value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? '默认' : `默认 · ${targetTemperature} °C`,
+            {targetTemperature !== undefined && input(t('sampleInfo.targetTemperature'), `${activeRowPath}.${SAMPLE_TEMPERATURE}`, {
+              value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: targetTemperature, unit: '°C' }),
               onChange: (event) => editGridCell(row, SAMPLE_TEMPERATURE, event.target.value),
             })}
             {autoSampler && samplerRowColumns.map((column) => {
@@ -708,37 +710,37 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               return input(title + ('unit' in column ? ` (${column.unit})` : ''), `${activeRowPath}.${samplerColumnId(field)}`, {
                 ...(choices ? {
                   select: true, required: field === 'position', children: [
-                    ...(field === 'returnPosition' ? [<MenuItem key="" value="">默认 · {autoSampler.returns[0]}</MenuItem>] : []),
-                    ...(saved && !choices.includes(saved) ? [<MenuItem key={saved} value={saved} disabled>{saved}（无效）</MenuItem>] : []),
+                    ...(field === 'returnPosition' ? [<MenuItem key="" value="">{t('common.default')} · {autoSampler.returns[0]}</MenuItem>] : []),
+                    ...(saved && !choices.includes(saved) ? [<MenuItem key={saved} value={saved} disabled>{saved}{t('sampleInfo.invalidSuffix')}</MenuItem>] : []),
                     ...choices.map((choice) => <MenuItem key={choice} value={choice}>{choice}</MenuItem>),
                   ],
-                } : { placeholder: '默认' }),
+                } : { placeholder: t('common.default') }),
                 value: saved, onChange: (event) => editGridCell(row, samplerColumnId(field), event.target.value),
               });
             })}
             {sipper && sipperRowColumns.map(({ field, title, methodField }) => input(title + ' (s)', `${activeRowPath}.${sipperColumnId(field)}`, {
-              value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? '默认' : `默认 · ${sipper[methodField]} s`,
+              value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: sipper[methodField], unit: 's' }),
               onChange: (event) => editGridCell(row, sipperColumnId(field), event.target.value),
             }))}
-            {displayed.has('comments') && input('备注', `${activeRowPath}.comments`, { value: row.comments ?? '',
+            {displayed.has('comments') && input(t('sampleInfo.comments'), `${activeRowPath}.comments`, { value: row.comments ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
-            {columns.map((field, i) => displayed.has(field.id) && input(field.name || `未命名列 ${i + 1}`, `${activeRowPath}.values.${field.id}`, {
+            {columns.map((field, i) => displayed.has(field.id) && input(field.name || t('common.unnamedColumn', { index: i + 1 }), `${activeRowPath}.values.${field.id}`, {
               required: field.required, value: row.values[field.id] ?? '', select: field.fieldType === 'Enum',
               onChange: (e) => onChange?.(editSampleRow(template, row, { values: { ...row.values, [field.id]: e.target.value || null } })),
               children: field.fieldType === 'Enum' ? [
-                <MenuItem key="none" value="">未填写</MenuItem>,
+                <MenuItem key="none" value="">{t('sampleInfo.emptyChoice')}</MenuItem>,
                 ...Array.from(new Set([...field.choices.filter(Boolean), ...(row.values[field.id] ? [row.values[field.id]!] : [])]))
                   .map((choice) => <MenuItem key={choice} value={choice}>{choice}</MenuItem>),
               ] : undefined,
             }))}
           </>}
           {column && <>
-            {input('列名称', `${activeColumnPath}.name`, {
+            {input(t('sampleInfo.columnName'), `${activeColumnPath}.name`, {
               required: true, value: column.name, onChange: (e) => editColumn({ name: e.target.value }),
               ...(column.kind === 'SampleTag' && tagNameCollision && !fieldErrors[`${activeColumnPath}.name`]
-                ? { helperText: 'Sample Tag 已用于另一列，请输入其他列名称。' } : {}),
+                ? { helperText: t('sampleInfo.sampleTagCollision') } : {}),
             })}
-            {input('列用途', `${activeColumnPath}.kind`, {
+            {input(t('sampleInfo.columnKind'), `${activeColumnPath}.kind`, {
               select: true, value: column.kind,
               onChange: (e) => {
                 const kind = e.target.value;
@@ -754,11 +756,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 {kind.label}
               </MenuItem>),
             })}
-            {column.kind === 'DataEntry' && input('字段类型', `${activeColumnPath}.fieldType`, {
+            {column.kind === 'DataEntry' && input(t('sampleInfo.fieldType'), `${activeColumnPath}.fieldType`, {
               select: true, value: column.fieldType, onChange: (e) => editColumn({ fieldType: e.target.value }),
-              children: [<MenuItem key="Text" value="Text">文本</MenuItem>, <MenuItem key="Number" value="Number">数字</MenuItem>],
+              children: [<MenuItem key="Text" value="Text">{t('sampleInfo.fieldText')}</MenuItem>, <MenuItem key="Number" value="Number">{t('sampleInfo.fieldNumber')}</MenuItem>],
             })}
-            {column.fieldType === 'Enum' && input('选项（每行一项）', `${activeColumnPath}.choices`, {
+            {column.fieldType === 'Enum' && input(t('sampleInfo.choicesLabel'), `${activeColumnPath}.choices`, {
               multiline: true, minRows: 2, value: column.choices.join('\n'),
               onChange: (e) => editColumn({ choices: e.target.value ? e.target.value.split(/\r?\n/u) : [] }),
               onBlur: () => {
@@ -766,41 +768,41 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 if (choices.join('\n') !== column.choices.join('\n')) editColumn({ choices });
               },
             })}
-            {input('单位', `${activeColumnPath}.unit`, { value: column.unit ?? '', onChange: (e) => editColumn({ unit: e.target.value || null }) })}
-            <FormControlLabel label="必填" control={<Checkbox size="small" disabled={readOnly} checked={column.required ?? false}
+            {input(t('sampleInfo.unit'), `${activeColumnPath}.unit`, { value: column.unit ?? '', onChange: (e) => editColumn({ unit: e.target.value || null }) })}
+            <FormControlLabel label={t('sampleInfo.required')} control={<Checkbox size="small" disabled={readOnly} checked={column.required ?? false}
               onChange={(e) => editColumn({ required: e.target.checked })} />} />
             {!readOnly && <Box><Button size="small" color="error" onClick={() => {
               onChange?.(reconcileSampleTableDisplay(removeSampleColumn(template, column.id)));
               setColumnId(undefined);
-            }}>移除此列</Button></Box>}
+            }}>{t('sampleInfo.removeColumn')}</Button></Box>}
           </>}
-          {!row && !column && <Typography variant="body2" color="text.secondary">选中样品或列标题查看详情。</Typography>}
+          {!row && !column && <Typography variant="body2" color="text.secondary">{t('sampleInfo.inspectorEmpty')}</Typography>}
         </SampleInspectorSurface>
       </Box>
       <Dialog open={!!canConfirmResize} onClose={() => setResizePending(undefined)}
         aria-labelledby={resizeTitleId} maxWidth="xs" fullWidth
         slotProps={{ transition: { onExited: () => { if (canResize) sampleCountInput.current?.focus(); } } }}>
-        <DialogTitle id={resizeTitleId}>减少样品组</DialogTitle>
+        <DialogTitle id={resizeTitleId}>{t('sampleInfo.resizeDialogTitle')}</DialogTitle>
         <DialogContent>
-          <Typography>将移除末尾 {resizePending?.plan.removedGroups} 个 Sample 组，共 {resizePending?.plan.removedRows} 行及其已填写的数据。</Typography>
-          <Typography color="text.secondary">其他组和样品顺序不变。此草稿操作可以撤销。</Typography>
+          <Typography>{t('sampleInfo.resizeDialogBody', { groups: resizePending?.plan.removedGroups, rows: resizePending?.plan.removedRows })}</Typography>
+          <Typography color="text.secondary">{t('sampleInfo.resizeDialogHint')}</Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setResizePending(undefined)} autoFocus>取消</Button>
-          <Button onClick={confirmSampleResize} disabled={!canConfirmResize} color="error" variant="contained">移除样品组</Button>
+          <Button onClick={() => setResizePending(undefined)} autoFocus>{t('common.cancel')}</Button>
+          <Button onClick={confirmSampleResize} disabled={!canConfirmResize} color="error" variant="contained">{t('sampleInfo.removeGroups')}</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={active && !!pasteDialog} onClose={closePasteDialog} aria-labelledby="sample-paste-title" maxWidth="sm" fullWidth>
-        <DialogTitle id="sample-paste-title">{pasteReview ? '查看原始粘贴内容' : '从 Excel / CSV 粘贴'}</DialogTitle>
+        <DialogTitle id="sample-paste-title">{t(pasteReview ? 'sampleInfo.pasteDialogReviewTitle' : 'sampleInfo.pasteDialogTitle')}</DialogTitle>
         <Box component="form" onSubmit={(event) => {
           event.preventDefault();
           if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
           if (pasteDialog.attachmentColumns !== attachmentColumns) {
-            setManualError('可用槽位已变化。请复制此处内容，关闭后重新打开粘贴。');
+            setManualError(t('sampleInfo.pasteSlotsChanged'));
             return;
           }
           if (pasteDialog.base !== template) {
-            setManualError('样品表已变化。请复制此处内容，关闭后重新定位并粘贴。');
+            setManualError(t('sampleInfo.pasteTableChanged'));
             return;
           }
           const outcome = applyPaste(pasteDraft, pasteDialog.anchor);
@@ -810,15 +812,15 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           <DialogContent>
             {manualError && <Alert severity="error" sx={{ mb: 1 }}>{manualError}</Alert>}
             {pasteReview && <Alert severity="info" sx={{ mb: 1 }}>
-              不会重复粘贴。若要重试整批，请先撤销本次已应用的更改；也可以只补粘缺失的行。
+              {t('sampleInfo.pasteReviewNotice')}
             </Alert>}
-            <TextField label="表格数据（TSV 或 CSV）" multiline minRows={6} fullWidth autoFocus
+            <TextField label={t('sampleInfo.pasteInputLabel')} multiline minRows={6} fullWidth autoFocus
               value={pasteDraft} onChange={(event) => { setPasteDraft(event.target.value); setManualError(undefined); }}
               slotProps={{ input: { readOnly: pasteReview }, htmlInput: { maxLength: SAMPLE_PASTE_MAX_CHARS + 1 } }} />
           </DialogContent>
           <DialogActions>
-            <Button onClick={closePasteDialog}>{pasteReview ? '关闭' : '取消'}</Button>
-            {!pasteReview && <Button type="submit" variant="contained" disabled={!pasteDraft.trim()}>粘贴</Button>}
+            <Button onClick={closePasteDialog}>{t(pasteReview ? 'common.close' : 'common.cancel')}</Button>
+            {!pasteReview && <Button type="submit" variant="contained" disabled={!pasteDraft.trim()}>{t('sampleInfo.pasteSubmit')}</Button>}
           </DialogActions>
         </Box>
       </Dialog>
@@ -830,7 +832,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 function SampleInspectorSurface({ dock, ref, children }: {
   dock?: SampleInfoProps['inspectorDock']; ref: Ref<HTMLDivElement>; children: ReactNode;
 }) {
+  const { t } = useTranslation('methods');
   if (dock) return dock.target ? createPortal(<Stack ref={ref} spacing={1.5}>{children}</Stack>, dock.target) : null;
-  return <Stack ref={ref} component="aside" aria-label="样品检查器" spacing={1.5}
+  return <Stack ref={ref} component="aside" aria-label={t('sampleInfo.sampleInspector')} spacing={1.5}
     sx={{ p: 1.25, border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>{children}</Stack>;
 }

@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
@@ -26,9 +27,9 @@ export function defaultSipper(capability?: FluidicsCapability | null): SipperSet
 export const defaultStirrer: StirrerSettings = { enabled: false, speed: 'High' };
 
 export const sipperRowColumns = [
-  { field: 'fillSecondsOverride', methodField: 'fillSeconds', title: 'Sipper 吸样时间', aliases: ['Fill Time [Sipper]', 'sipperFill'] },
-  { field: 'purgeSecondsOverride', methodField: 'purgeSeconds', title: 'Sipper 冲洗／归位时间', aliases: ['Flush/Return Time [Sipper]', 'sipperPurge'] },
-  { field: 'delaySecondsOverride', methodField: 'delaySeconds', title: 'Sipper 延迟时间', aliases: ['Delay Time [Sipper]', 'sipperDelay'] },
+  { field: 'fillSecondsOverride', methodField: 'fillSeconds', get title() { return i18n.t('methods:fluidics.fillSeconds'); }, aliases: ['Fill Time [Sipper]', 'sipperFill'] },
+  { field: 'purgeSecondsOverride', methodField: 'purgeSeconds', get title() { return i18n.t('methods:fluidics.purgeSecondsColumn'); }, aliases: ['Flush/Return Time [Sipper]', 'sipperPurge'] },
+  { field: 'delaySecondsOverride', methodField: 'delaySeconds', get title() { return i18n.t('methods:fluidics.delaySeconds'); }, aliases: ['Delay Time [Sipper]', 'sipperDelay'] },
 ] as const;
 type RowSipperField = typeof sipperRowColumns[number]['field'];
 export const sipperColumnId = (field: RowSipperField) => `sipper.${field}`;
@@ -87,7 +88,7 @@ export function sipperDraftIssues(settings: SipperSettings | null | undefined, r
     const input = raw[field];
     const pump = field === 'pumpSpeedRpm';
     if (input === undefined || accessoryDefaultText(input, pump ? 0.01 : 0, pump ? 100 : 9999) !== undefined) return [];
-    return [{ field: `${SIPPER_PATH}.${field}`, severity: 'error', code: 'InvalidSipperNumber', message: '请输入有效的 Sipper 参数。' }];
+    return [{ field: `${SIPPER_PATH}.${field}`, severity: 'error', code: 'InvalidSipperNumber', message: i18n.t('methods:fluidics.invalidSipperNumber') }];
   });
 }
 

@@ -1,4 +1,5 @@
 import type { components } from '../../../infrastructure/http/generated/schema';
+import { i18n } from '../../../shared/i18n';
 
 export type PortType = 'spectrum' | 'calculationResult';
 
@@ -10,24 +11,24 @@ export type PortSpec = {
 };
 
 export const nodeTypes: Record<NodeTypeId, { readonly title: string }> = {
-  'manual.confirm': { title: '人工确认' },
-  'measurement.scan': { title: '可见光扫描' },
-  'processing.scientific': { title: '科学计算' },
-  'result.register': { title: '结果登记' },
+  'manual.confirm': { title: i18n.t('workflows:schema.nodeTypes.manualConfirm') },
+  'measurement.scan': { title: i18n.t('workflows:schema.nodeTypes.measurementScan') },
+  'processing.scientific': { title: i18n.t('workflows:schema.nodeTypes.processingScientific') },
+  'result.register': { title: i18n.t('workflows:schema.nodeTypes.resultRegister') },
 };
 
 export const portSpecs: Record<NodeTypeId, { input: PortSpec | null; output: PortSpec | null }> = {
   'manual.confirm': { input: null, output: null },
   'measurement.scan': {
     input: null,
-    output: { id: 'spectrum', type: 'spectrum', label: '保存的原谱' },
+    output: { id: 'spectrum', type: 'spectrum', label: i18n.t('workflows:schema.ports.spectrum') },
   },
   'processing.scientific': {
-    input: { id: 'spectrum', type: 'spectrum', label: '保存的原谱', multiple: false },
-    output: { id: 'result', type: 'calculationResult', label: '正式计算结果' },
+    input: { id: 'spectrum', type: 'spectrum', label: i18n.t('workflows:schema.ports.spectrum'), multiple: false },
+    output: { id: 'result', type: 'calculationResult', label: i18n.t('workflows:schema.ports.calculationResult') },
   },
   'result.register': {
-    input: { id: 'results', type: 'calculationResult', label: '正式计算结果', multiple: true },
+    input: { id: 'results', type: 'calculationResult', label: i18n.t('workflows:schema.ports.calculationResult'), multiple: true },
     output: null,
   },
 };
@@ -61,7 +62,7 @@ export function makeNode(typeId: NodeTypeId, id: string = crypto.randomUUID()): 
   const base = { id, title: nodeTypes[typeId].title, typeVersion: '1.0.0' } as const;
   switch (typeId) {
     case 'manual.confirm':
-      return { ...base, typeId, config: { instruction: '完成制样并确认样品已就绪。', role: 'preparation' } };
+      return { ...base, typeId, config: { instruction: i18n.t('workflows:schema.defaults.prepareInstruction'), role: 'preparation' } };
     case 'measurement.scan':
       return { ...base, typeId, config: { methodRevisionId: null } };
     case 'processing.scientific':
@@ -74,11 +75,11 @@ export function makeNode(typeId: NodeTypeId, id: string = crypto.randomUUID()): 
 export const chiantiDefinition: WorkflowDefinition = {
   schemaVersion: 1,
   definitionId: 'chianti-colour-analysis',
-  title: 'Chianti 单样品色强分析',
+  title: i18n.t('workflows:schema.defaults.chiantiTitle'),
   nodes: [
-    { ...makeNode('manual.confirm', 'prepare'), title: '制样确认' },
+    { ...makeNode('manual.confirm', 'prepare'), title: i18n.t('workflows:schema.defaults.prepareTitle') },
     makeNode('measurement.scan', 'scan'),
-    { id: 'colour', typeId: 'processing.scientific', typeVersion: '1.0.0', title: '色强计算',
+    { id: 'colour', typeId: 'processing.scientific', typeVersion: '1.0.0', title: i18n.t('workflows:schema.defaults.colourTitle'),
       config: { configId: 'wine-colour-intensity/v1', pathlengthMm: 2 } },
     makeNode('result.register', 'register'),
   ],
@@ -169,9 +170,9 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
   const errors: string[] = [];
   const nodes = new Map(definition.nodes.map((node) => [node.id, node]));
   const order = linearOrder(nodes, definition.edges);
-  if (!definition.title.trim()) errors.push('填写工作流名称。');
-  if (nodes.size !== definition.nodes.length) errors.push('节点 ID 必须唯一。');
-  if (!order) errors.push('控制边须把所有节点连成一条无环路径。');
+  if (!definition.title.trim()) errors.push(i18n.t('workflows:schema.validation.titleRequired'));
+  if (nodes.size !== definition.nodes.length) errors.push(i18n.t('workflows:schema.validation.uniqueNodeId'));
+  if (!order) errors.push(i18n.t('workflows:schema.validation.linearPathRequired'));
 
   const boundTargets = new Set<string>();
   const boundSources = new Set<string>();
@@ -183,7 +184,7 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
     if (!source || !target || !outPort || !inPort ||
         outPort.id !== binding.from.portId || inPort.id !== binding.to.portId ||
         outPort.type !== inPort.type) {
-      errors.push('数据绑定须引用存在且类型匹配的输出和输入端口。');
+      errors.push(i18n.t('workflows:schema.validation.bindingPortMismatch'));
       continue;
     }
 
@@ -192,18 +193,18 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
       boundTargets.add(targetKey);
       const sourceKey = `${targetKey}:${source.id}:${outPort.id}`;
       if (boundSources.has(sourceKey)) {
-        errors.push(`同一来源不能重复绑定到「${target.title}」。`);
+        errors.push(i18n.t('workflows:schema.validation.duplicateBindingSource', { title: target.title }));
       }
       boundSources.add(sourceKey);
     } else {
       if (boundTargets.has(targetKey)) {
-        errors.push(`「${target.title}」的输入只能绑定一次。`);
+        errors.push(i18n.t('workflows:schema.validation.singleBindingOnly', { title: target.title }));
       }
       boundTargets.add(targetKey);
     }
 
     if (order && (order.get(source.id)! >= order.get(target.id)!)) {
-      errors.push(`「${target.title}」的数据来源须先于该步骤执行。`);
+      errors.push(i18n.t('workflows:schema.validation.upstreamRequired', { title: target.title }));
     }
   }
 
@@ -213,23 +214,23 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
       .map(([id]) => nodes.get(id)!);
     const registrations = ordered.filter((node) => node.typeId === 'result.register');
     if (registrations.length === 0) {
-      errors.push('每条线性工作流必须包含一个结果登记节点。');
+      errors.push(i18n.t('workflows:schema.validation.registrationRequired'));
     } else if (registrations.length > 1) {
-      errors.push('每条线性工作流最多只能包含一个结果登记节点。');
+      errors.push(i18n.t('workflows:schema.validation.registrationSingle'));
     }
 
     const firstScan = ordered.findIndex((node) => node.typeId === 'measurement.scan');
     if (firstScan >= 0) {
       for (const node of ordered.slice(firstScan + 1)) {
         if (node.typeId === 'manual.confirm' && (node.config.role ?? 'preparation') === 'preparation') {
-          errors.push(`制样确认「${node.title}」必须先于可见光扫描执行。`);
+          errors.push(i18n.t('workflows:schema.validation.preparationBeforeScan', { title: node.title }));
         }
       }
     }
 
     const firstRegister = ordered.findIndex((node) => node.typeId === 'result.register');
     if (firstRegister >= 0 && firstRegister !== ordered.length - 1) {
-      errors.push('结果登记必须位于线性工作流的最后一步。');
+      errors.push(i18n.t('workflows:schema.validation.registrationLast'));
     }
 
     let lastScanOrProcessing = -1;
@@ -245,43 +246,43 @@ export function validateWorkflow(definition: WorkflowDefinition): string[] {
       const node = ordered[i];
       if (node.typeId !== 'manual.confirm' || node.config.role !== 'review') continue;
       if (lastScanOrProcessing >= 0 && i < lastScanOrProcessing) {
-        errors.push(`人工复核「${node.title}」必须在采集和科学计算完成之后执行。`);
+        errors.push(i18n.t('workflows:schema.validation.reviewAfterWork', { title: node.title }));
       }
       if (firstRegister >= 0 && i > firstRegister) {
-        errors.push(`人工复核「${node.title}」必须先于结果登记执行。`);
+        errors.push(i18n.t('workflows:schema.validation.reviewBeforeRegistration', { title: node.title }));
       }
     }
   }
 
   for (const node of definition.nodes) {
-    if (!node.title.trim()) errors.push(`填写节点 ${node.id} 的名称。`);
+    if (!node.title.trim()) errors.push(i18n.t('workflows:schema.validation.nodeTitleRequired', { id: node.id }));
     const inPort = portSpecs[node.typeId].input;
     if (inPort && !boundTargets.has(`${node.id}:${inPort.id}`)) {
-      errors.push(`绑定「${node.title}」的输入。`);
+      errors.push(i18n.t('workflows:schema.validation.inputBindingRequired', { title: node.title }));
     }
     if (node.typeId === 'manual.confirm') {
       if (!node.config.instruction.trim()) {
-        errors.push(`填写「${node.title}」的确认说明。`);
+        errors.push(i18n.t('workflows:schema.validation.instructionRequired', { title: node.title }));
       }
       if (node.config.role !== undefined && node.config.role !== 'preparation' && node.config.role !== 'review') {
-        errors.push(`检查「${node.title}」的确认角色。`);
+        errors.push(i18n.t('workflows:schema.validation.invalidRole', { title: node.title }));
       }
     }
     if (node.typeId === 'measurement.scan' && !node.config.methodRevisionId?.trim()) {
-      errors.push(`为「${node.title}」选择已发布的采集方法修订。`);
+      errors.push(i18n.t('workflows:schema.validation.methodRevisionRequired', { title: node.title }));
     }
     if (node.typeId === 'processing.scientific') {
       if ('steps' in node.config) {
         if (!node.config.steps.some(step => step.registerResult)) {
-          errors.push(`为「${node.title}」至少登记一个结果。`);
+          errors.push(i18n.t('workflows:schema.validation.resultRequired', { title: node.title }));
         }
         continue;
       }
       if (!node.config.configId?.trim()) {
-        errors.push(`为「${node.title}」选择处理配置。`);
+        errors.push(i18n.t('workflows:schema.validation.processingConfigRequired', { title: node.title }));
       }
       if (!Number.isFinite(node.config.pathlengthMm) || node.config.pathlengthMm <= 0) {
-        errors.push(`「${node.title}」的光程须大于 0。`);
+        errors.push(i18n.t('workflows:schema.validation.pathlengthPositive', { title: node.title }));
       }
     }
   }

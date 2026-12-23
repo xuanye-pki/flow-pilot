@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
@@ -84,6 +85,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
   onTogglePin,
   onCloseOthers,
 }: WorkbenchTabStripProps<TDocument>) {
+  const { t } = useTranslation('shell');
   const trackRef = useRef<HTMLDivElement>(null);
   const pinnedTrackRef = useRef<HTMLDivElement>(null);
   const leftScrollRef = useRef<HTMLButtonElement>(null);
@@ -247,7 +249,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
           aria-selected={selected}
           aria-controls={`panel-${key}`}
           tabIndex={selected ? 0 : -1}
-          title={readOnly ? `${title}（只读）` : dirty ? `${title}（未保存修改）` : title}
+          title={readOnly ? t('tabs.readOnlyTitle', { title }) : dirty ? t('tabs.dirtyTitle', { title }) : title}
           // Pointer activation can return to the last editor field. Keep keyboard focus
           // in the tab strip so users can continue navigating with arrows.
           onClick={(event) => onActivate(document, event.detail > 0)}
@@ -260,12 +262,12 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
             <AssessmentOutlinedIcon fontSize="inherit" />
           )}
           <span className="wb-tab-label">{title}</span>
-          {dirty && <span className="wb-tab-dirty" aria-hidden="true" title="未保存修改" />}
+          {dirty && <span className="wb-tab-dirty" aria-hidden="true" title={t('tabs.unsavedIndicator')} />}
         </button>
         {pinned ? (
           <IconButton
-            aria-label={`取消固定 ${title}`}
-            title="取消固定"
+            aria-label={t('tabs.unpinNamed', { title })}
+            title={t('tabs.unpin')}
             onClick={() => {
               pendingFocusTabKeyRef.current = key;
               onTogglePin(key);
@@ -274,7 +276,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
             <PushPinIcon fontSize="inherit" />
           </IconButton>
         ) : (
-          <IconButton aria-label={`关闭 ${title}`} title="关闭" onClick={() => onClose(document)}>
+          <IconButton aria-label={t('tabs.closeNamed', { title })} title={t('tabs.close')} onClick={() => onClose(document)}>
             <CloseIcon fontSize="inherit" />
           </IconButton>
         )}
@@ -286,7 +288,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
 
   return (
     <div className="wb-tabbar">
-      <div className="wb-tabs" role="tablist" aria-label="工作台文档">
+      <div className="wb-tabs" role="tablist" aria-label={t('tabs.listAriaLabel')}>
         {pinnedDocuments.length > 0 && (
           <div ref={pinnedTrackRef} className="wb-tabs-pinned" data-sole={unpinnedDocuments.length === 0}>
             {pinnedDocuments.map((document, index) => renderTab(document, index, true))}
@@ -298,7 +300,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
             className="wb-tab-scroll"
             tabIndex={-1}
             disabled={!scrollState.canScrollLeft}
-            aria-label="向左滚动页签"
+            aria-label={t('tabs.scrollLeft')}
             onClick={() => scrollTrack(-SCROLL_STEP)}
           >
             <ChevronLeftIcon fontSize="small" />
@@ -317,7 +319,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
             className="wb-tab-scroll"
             tabIndex={-1}
             disabled={!scrollState.canScrollRight}
-            aria-label="向右滚动页签"
+            aria-label={t('tabs.scrollRight')}
             onClick={() => scrollTrack(SCROLL_STEP)}
           >
             <ChevronRightIcon fontSize="small" />
@@ -326,10 +328,10 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
       </div>
 
       <div className="wb-tabbar-end">
-        <Tooltip title="所有已打开页签" disableInteractive>
+        <Tooltip title={t('tabs.allOpenTabs')} disableInteractive>
           <IconButton
             className="wb-tabbar-menu-btn"
-            aria-label="所有已打开页签"
+            aria-label={t('tabs.allOpenTabs')}
             aria-haspopup="dialog"
             aria-expanded={Boolean(menuAnchor)}
             onClick={(event) => setMenuAnchor(event.currentTarget)}
@@ -358,7 +360,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
           paper: {
             ref: popoverPaperRef,
             role: 'dialog',
-            'aria-label': '所有已打开页签',
+            'aria-label': t('tabs.allOpenTabs'),
             sx: {
               minWidth: 240,
               maxWidth: 340,
@@ -395,16 +397,16 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
                 </ListItemButton>
                 <div className="wb-tab-menu-actions">
                   <IconButton
-                    aria-label={isPinned ? `取消固定 ${document.title}` : `固定 ${document.title}`}
-                    title={isPinned ? '取消固定' : '固定页签'}
+                    aria-label={isPinned ? t('tabs.unpinNamed', { title: document.title }) : t('tabs.pinNamed', { title: document.title })}
+                    title={isPinned ? t('tabs.unpin') : t('tabs.pinTab')}
                     onClick={() => onTogglePin(document.key)}
                   >
                     {isPinned ? <PushPinIcon fontSize="inherit" /> : <PushPinOutlinedIcon fontSize="inherit" />}
                   </IconButton>
                   {!isPinned && (
                     <IconButton
-                      aria-label={`从列表关闭 ${document.title}`}
-                      title="关闭"
+                      aria-label={t('tabs.closeFromListNamed', { title: document.title })}
+                      title={t('tabs.close')}
                       onClick={() => onClose(document)}
                     >
                       <CloseIcon fontSize="inherit" />
@@ -424,7 +426,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
                 }}
               >
                 <ListItemText
-                  primary="关闭其他未固定页签"
+                  primary={t('tabs.closeOtherUnpinned')}
                   slotProps={{ primary: { variant: 'body2' } }}
                 />
               </ListItemButton>
@@ -451,7 +453,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
               setContextMenu(null);
             }}
           >
-            {contextIsPinned ? '取消固定页签' : '固定页签'}
+            {contextIsPinned ? t('tabs.unpinTab') : t('tabs.pinTab')}
           </MenuItem>
         )}
         {contextMenu && !contextIsPinned && (
@@ -463,7 +465,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
               onClose(target);
             }}
           >
-            关闭
+            {t('tabs.close')}
           </MenuItem>
         )}
         {contextMenu && (
@@ -476,7 +478,7 @@ export function WorkbenchTabStrip<TDocument extends TabStripDocument>({
               onCloseOthers(keepKey);
             }}
           >
-            关闭其他未固定页签
+            {t('tabs.closeOtherUnpinned')}
           </MenuItem>
         )}
       </Menu>

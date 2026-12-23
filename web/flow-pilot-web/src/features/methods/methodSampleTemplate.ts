@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import type { components } from '../../infrastructure/http/generated/schema';
 
 export type SampleTemplate = components['schemas']['MethodSampleTemplate'];
@@ -5,11 +6,13 @@ export type SampleRow = components['schemas']['MethodSampleTemplateRow'];
 export type SampleColumn = components['schemas']['MethodSampleTemplateColumn'];
 export type SamplePreparationMode = 'Concentration' | 'DissolvedSolid' | 'DissolvedAndDilution';
 export const samplePreparationLabels: Record<SamplePreparationMode, string> = {
-  Concentration: '手工浓度', DissolvedSolid: '溶解固体', DissolvedAndDilution: '溶解固体加稀释',
+  get Concentration() { return i18n.t('methods:sampleTemplate.preparation.Concentration'); },
+  get DissolvedSolid() { return i18n.t('methods:sampleTemplate.preparation.DissolvedSolid'); },
+  get DissolvedAndDilution() { return i18n.t('methods:sampleTemplate.preparation.DissolvedAndDilution'); },
 };
 export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
 export const dissolvedSolidUnit = 'mg/mL';
-export const samplePreparationCopyUnavailable = '本版本不支持克隆或另存为包含样品制备的定量方法。';
+export const samplePreparationCopyUnavailable = i18n.t('methods:sampleTemplate.copyUnavailable');
 export function hasSamplePreparation(template: SampleTemplate | null | undefined) {
   return template?.preparationMode != null || template?.rows.some(row => row.dissolvedSolid != null) === true;
 }
@@ -33,9 +36,9 @@ export const supportsDilutionPreparation = (capabilities: components['schemas'][
 
 export const SAMPLE_TYPES = ['Blank', 'Standard', 'Sample', 'Control'] as const;
 export const COLUMN_KINDS = [
-  { value: 'DataEntry', label: '数据录入' },
-  { value: 'TextSelection', label: '文本选择' },
-  { value: 'SampleTag', label: '样品标签' },
+  { value: 'DataEntry', get label() { return i18n.t('methods:sampleTemplate.columnKinds.DataEntry'); } },
+  { value: 'TextSelection', get label() { return i18n.t('methods:sampleTemplate.columnKinds.TextSelection'); } },
+  { value: 'SampleTag', get label() { return i18n.t('methods:sampleTemplate.columnKinds.SampleTag'); } },
 ] as const;
 export const SAMPLE_PATH = 'configuration.sampleTemplate';
 export const MAX_SAMPLE_GROUP_COUNT = 999;
@@ -207,7 +210,7 @@ function hasKnownResizeShape(template: SampleTemplate, manual: boolean) {
       manual && key === 'dissolvedSolid' && row.dissolvedSolid == null));
 }
 
-export const manualSampleResizeUnavailable = '手工浓度批量调整仅支持无制备输入、附件、自定义列或自定义格式的普通样品组。';
+export const manualSampleResizeUnavailable = i18n.t('methods:sampleTemplate.manualResizeUnavailable');
 
 export function canResizeCleanManualSampleGroups(template: SampleTemplate | null | undefined, methodType: string) {
   if (!isQuant(methodType) || !isCleanManualConcentration(template) || !Array.isArray(template.columns) ||
@@ -229,30 +232,30 @@ type SampleGroupResizePlan =
 
 export function planSampleGroupResize(template: SampleTemplate, desired: number, methodType = ''): SampleGroupResizePlan {
   if (!Number.isInteger(desired) || desired < 1 || desired > MAX_SAMPLE_GROUP_COUNT)
-    return { kind: 'invalid', message: '请输入 1–999 的整数样品组数量。' };
+    return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeInvalidRange') };
 
   const manual = template.preparationMode === 'Concentration';
   if (hasSamplePreparation(template) && !canResizeCleanManualSampleGroups(template, methodType))
-    return { kind: 'invalid', message: manual ? manualSampleResizeUnavailable : '样品制备模板暂不支持批量调整样品组。' };
+    return { kind: 'invalid', message: manual ? i18n.t('methods:sampleTemplate.manualResizeUnavailable') : i18n.t('methods:sampleTemplate.resizePreparationUnsupported') };
 
   const groupIds = ordinarySampleGroups(template.rows);
   if (desired === groupIds.size) return { kind: 'noop' };
 
   // Methods owns editable templates only. Do not guess how unfamiliar runtime or protected row data should be rewritten.
   if (!manual && !hasKnownResizeShape(template, false))
-    return { kind: 'invalid', message: '样品模板包含不受支持的行或表属性，未调整数量。' };
+    return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeUnsupportedShape') };
 
   const names = new Map<string, string>();
   const ids = new Set<string>();
   for (const row of template.rows) {
     if (!row.id || ids.has(row.id))
-      return { kind: 'invalid', message: '存在重复或缺失的行标识，未调整数量。' };
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeInvalidIds') };
     ids.add(row.id);
     const groupId = sampleGroupId(row);
     if (!groupIds.has(groupId)) continue;
     const name = row.sampleId.trim();
     if (row.type !== 'Sample' || names.has(groupId) && names.get(groupId) !== name)
-      return { kind: 'invalid', message: '样品组混用了类型或名称。请修复分组后再调整数量。' };
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeMixedGroups') };
     names.set(groupId, name);
   }
 
@@ -263,13 +266,13 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number,
       const used = new Set(template.rows.flatMap(row => [row.id, sampleGroupId(row)]));
       for (const { id } of added) {
         if (!validTemplateUuid(id) || id !== id.toLowerCase() || used.has(id))
-          return { kind: 'invalid', message: '未能生成唯一的样品行标识，未调整数量。' };
+          return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeUniqueIdFailed') };
         used.add(id);
       }
     }
     const count = defaultReplicateSize(template, methodType);
     if (count > 1 && template.rows.length + count * added.length > MAX_REPLICATE_TEMPLATE_ROWS)
-      return { kind: 'invalid', message: '重复样品行超出可调整容量，未新增样品。' };
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeReplicateCapacity') };
     return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added.flatMap(row => newReplicateRows(row, count))] }, lastId: added.at(-1)!.id };
   }
 

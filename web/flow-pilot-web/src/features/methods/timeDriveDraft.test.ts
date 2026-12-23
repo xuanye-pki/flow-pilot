@@ -71,7 +71,7 @@ describe('reconstructed TimeDrive validation', () => {
   ]))('locates the $window.mode reversal $start → $end at Start without changing raw values', ({ window, start, end }) => {
     const draft = draftWindow(window, start, end);
     expect(draft.issues).toEqual([{ field: 'configuration.' + window.start, code: 'InvalidTimeDriveSetting',
-      severity: 'error', message: '起点必须早于终点。' }]);
+      severity: 'error', message: 'Start must be earlier than end.' }]);
     expect(draft.decimalText).toEqual(expect.arrayContaining([{ field: window.start, text: start }, { field: window.end, text: end }]));
     expect(draft.configuration.rate).toMatchObject({ [window.start.slice(5)]: Number(start), [window.end.slice(5)]: Number(end) });
   });
@@ -154,9 +154,9 @@ describe('reconstructed TimeDrive validation', () => {
         .filter(issue => issue.field === 'configuration.durationSeconds')
         .map(issue => issue.message);
 
-    expect(durationMessages('0')).toEqual(['时长必须大于 0 s。']);
-    expect(durationMessages('-5', '0')).toEqual(['时长必须大于 0 s。']);
-    expect(durationMessages('10', '10')).toEqual(['时间序列必须包含 3–59,990 个采样点（含 0 s）。']);
-    expect(durationMessages('599900', '10')).toEqual(['时间序列必须包含 3–59,990 个采样点（含 0 s）。']);
+    expect(durationMessages('0')).toEqual(['Duration must be greater than 0 s.']);
+    expect(durationMessages('-5', '0')).toEqual(['Duration must be greater than 0 s.']);
+    expect(durationMessages('10', '10')).toEqual(['Time series must contain 3–59,990 sample points (including 0 s).']);
+    expect(durationMessages('599900', '10')).toEqual(['Time series must contain 3–59,990 sample points (including 0 s).']);
   });
 });

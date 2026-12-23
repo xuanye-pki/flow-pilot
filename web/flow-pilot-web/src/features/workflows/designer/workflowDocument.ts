@@ -1,6 +1,7 @@
 import type { Edge, Node } from '@xyflow/react';
 import { createStore } from 'zustand/vanilla';
 import type { DocumentSession } from '../../../workbench/sessions/useDocumentSessions';
+import { i18n } from '../../../shared/i18n';
 import {
   WorkflowCommandError,
   type MethodRevisionSummary,
@@ -144,7 +145,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
         loadState: 'ready',
       });
     } catch {
-      store.setState({ loadState: 'error', error: '无法读取 Chianti 草稿。' });
+      store.setState({ loadState: 'error', error: i18n.t('workflows:document.loadError') });
     }
   }
 
@@ -175,7 +176,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
         store.setState({ saved: content, version: result?.version ?? state.version + 1, latestRevision: result?.latestRevision ?? null });
         return !isDirty(store.getState());
       } catch (error) {
-        showError(error, '无法保存草稿，本页修改已保留。', JSON.stringify(content.definition));
+        showError(error, i18n.t('workflows:document.saveError'), JSON.stringify(content.definition));
         return false;
       } finally {
         store.setState({ busy: null });
@@ -203,7 +204,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
       if (error instanceof WorkflowCommandError && error.issues.length > 0) {
         store.setState({ validation: { definitionKey, issues: error.issues } });
       } else {
-        showError(error, '无法校验工作流。', definitionKey);
+        showError(error, i18n.t('workflows:document.validateError'), definitionKey);
       }
     } finally {
       store.setState({ busy: null });
@@ -241,7 +242,7 @@ export function createWorkflowDocument(client?: WorkflowClient) {
       const latestRevision = await client.publish(state.version);
       store.setState({ latestRevision, validation: { definitionKey, issues: [] } });
     } catch (error) {
-      showError(error, '无法确认发布结果。可再次提交此草稿版本以核对修订。', definitionKey);
+      showError(error, i18n.t('workflows:document.publishError'), definitionKey);
     } finally {
       store.setState({ busy: null });
     }

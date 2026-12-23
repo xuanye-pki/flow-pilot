@@ -1,13 +1,14 @@
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import type { AcquisitionConsole } from '../features/measurement/AcquisitionWorkspaces';
 
-const signalLabels = {
-  connecting: '连接中',
-  connected: '已连接',
-  reconnecting: '正在重连',
-  disconnected: '已断开',
+const signalLabelKeys = {
+  connecting: 'statusBar.signalConnecting',
+  connected: 'statusBar.signalConnected',
+  reconnecting: 'statusBar.signalReconnecting',
+  disconnected: 'statusBar.signalDisconnected',
 } as const;
 
 export interface BottomStatusBarProps {
@@ -27,6 +28,7 @@ export function BottomStatusBar({
   onOpenInstruments,
   onOpenRecovery,
 }: BottomStatusBarProps) {
+  const { t } = useTranslation('shell');
   const { systemStatus, serverReachable, statusError, realtimeState } = runtime;
   const readiness = systemStatus?.deviceHostReadiness;
   const current = systemStatus?.currentInstrument;
@@ -38,7 +40,7 @@ export function BottomStatusBar({
     <Box
       component="footer"
       className="wb-footer"
-      aria-label="工作台状态"
+      aria-label={t('statusBar.ariaLabel')}
       sx={{
         height: 'var(--wb-status)',
         flexShrink: 0,
@@ -60,7 +62,7 @@ export function BottomStatusBar({
         {offlineWorkflow ? (
           <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
             <Box component="i" className="wb-dot warning" aria-hidden="true" />
-            模拟数据 · 无仪器连接
+            {t('statusBar.mockData')}
           </Box>
         ) : (
           <Typography variant="body2" noWrap sx={{ color: 'inherit' }}>
@@ -68,7 +70,7 @@ export function BottomStatusBar({
           </Typography>
         )}
         <Typography variant="body2" noWrap sx={{ color: 'inherit', display: { xs: 'none', lg: 'block' } }}>
-          {hasActiveSession ? 'Ctrl+S 保存 · Ctrl+Z / Ctrl+Y 撤销重做 · Ctrl+B 侧栏' : 'Ctrl+B 侧栏'}
+          {hasActiveSession ? t('statusBar.shortcutsWithSession') : t('statusBar.shortcutsDefault')}
         </Typography>
       </Stack>
 
@@ -76,15 +78,15 @@ export function BottomStatusBar({
         <Stack direction="row" spacing={2} className="tabular-nums" sx={{ alignItems: 'center', flexShrink: 0 }}>
           <button type="button" onClick={onOpenRecovery}>
             <i className={`wb-dot ${serverOk ? 'good' : 'warning'}`} aria-hidden="true" />
-            Server {serverOk ? '可用' : '状态待核对'}
+            {t('statusBar.serverStatus', { state: serverOk ? t('statusBar.serverOk') : t('statusBar.serverCheck') })}
           </button>
           <button type="button" onClick={onOpenRecovery}>
             <i className={`wb-dot ${realtimeState === 'connected' ? 'good' : 'warning'}`} aria-hidden="true" />
-            SignalR {signalLabels[realtimeState]}
+            {t('statusBar.signalRStatus', { state: t(signalLabelKeys[realtimeState]) })}
           </button>
           <button type="button" onClick={onOpenRecovery}>
             <i className={`wb-dot ${canAcceptNewWork ? 'good' : 'warning'}`} aria-hidden="true" />
-            {canAcceptNewWork ? '允许新采集' : '新采集受限'}
+            {canAcceptNewWork ? t('statusBar.acceptingWork') : t('statusBar.workRestricted')}
           </button>
           <button
             type="button"
@@ -94,7 +96,7 @@ export function BottomStatusBar({
             <i className={`wb-dot ${instrumentConnected ? 'good' : 'warning'}`} aria-hidden="true" />
             <span>
               <strong style={{ color: 'var(--wb-text)', fontWeight: 600 }}>
-                {current ? current.displayName ?? current.serialNumber : '未选择仪器'}
+                {current ? current.displayName ?? current.serialNumber : t('statusBar.noInstrument')}
               </strong>
               {current?.displayName && (
                 <>

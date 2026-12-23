@@ -1,8 +1,9 @@
+import { i18n } from '../../i18n';
 import { parseNumberDraft, type NumberRules } from '../../ui/inputs/numberDraft';
 
 export interface WavelengthRow { id: string; wavelength: string }
 export type DuplicateWavelengths = 'allow' | 'reject';
-export const duplicateWavelengthMessage = '波长不得重复。';
+export const duplicateWavelengthMessage = i18n.t('common:wavelength.duplicate');
 
 export function duplicateWavelengthIds(rows: readonly WavelengthRow[], rules: NumberRules = {}): ReadonlySet<string> {
   const duplicate = new Set<string>();

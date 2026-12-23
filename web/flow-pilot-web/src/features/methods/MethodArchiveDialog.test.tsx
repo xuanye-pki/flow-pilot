@@ -31,35 +31,35 @@ function setup(state: ArchiveSessionState = 'clean') {
   return { getPreview, archive, checkSession, onClose, onOpenMethod, onArchived };
 }
 
-const dialog = () => within(screen.getByRole('dialog', { name: '归档方法' }));
+const dialog = () => within(screen.getByRole('dialog', { name: 'Archive method' }));
 
 describe('method archive confirmation', () => {
   it.each(['dirty', 'saving', 'resolve-edit'] as const)('never reads or submits a preview while the open editor is %s', async (state) => {
     const user = userEvent.setup();
     const { getPreview, archive, onOpenMethod } = setup(state);
     await dialog().findByRole('alert');
-    expect(dialog().getByRole('button', { name: '归档方法' })).toBeDisabled();
+    expect(dialog().getByRole('button', { name: 'Archive method' })).toBeDisabled();
     expect(getPreview).not.toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
-    await user.click(dialog().getByRole('button', { name: '返回方法' }));
+    await user.click(dialog().getByRole('button', { name: 'Return to method' }));
     expect(onOpenMethod).toHaveBeenCalledOnce();
   });
 
   it('checks for a newly dirty editor before submitting a previously reviewed archive', async () => {
     const user = userEvent.setup();
     const { checkSession, archive } = setup();
-    await dialog().findByText(/1 个已发布版本/);
+    await dialog().findByText(/1 published revisions/);
     checkSession.mockResolvedValueOnce('dirty');
-    await user.click(dialog().getByRole('button', { name: '归档方法' }));
-    expect(await dialog().findByText(/未保存/)).toBeVisible();
+    await user.click(dialog().getByRole('button', { name: 'Archive method' }));
+    expect(await dialog().findByText(/unsaved changes/)).toBeVisible();
     expect(archive).not.toHaveBeenCalled();
   });
 
   it('cancels without a write after showing exact reference counts', async () => {
     const user = userEvent.setup();
     const { archive, onClose, onArchived } = setup();
-    await dialog().findByText(/1 个已发布版本，1 个已保存草稿/);
-    await user.click(dialog().getByRole('button', { name: '取消' }));
+    await dialog().findByText(/1 published revisions, 1 saved drafts/);
+    await user.click(dialog().getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(archive).not.toHaveBeenCalled();
     expect(onArchived).not.toHaveBeenCalled();
@@ -72,22 +72,22 @@ describe('method archive confirmation', () => {
     getPreview.mockResolvedValueOnce(first).mockResolvedValue(second);
     archive.mockRejectedValueOnce(new ApiError(409, 'MethodArchiveReferencesChanged', '工作流引用已变更，请重新核对归档预览。'));
 
-    await dialog().findByText(/1 个已发布版本，1 个已保存草稿/);
+    await dialog().findByText(/1 published revisions, 1 saved drafts/);
     await act(async () => {
       focusManager.setFocused(false);
       focusManager.setFocused(true);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(getPreview).toHaveBeenCalledTimes(1);
-    await user.click(dialog().getByRole('button', { name: '归档方法' }));
+    await user.click(dialog().getByRole('button', { name: 'Archive method' }));
     expect(archive).toHaveBeenCalledExactlyOnceWith(method.methodId, {
       expectedMethodId: first.methodId, expectedVersion: first.version, expectedReferences: first.references,
     });
     expect(await dialog().findByText(/工作流引用已变更/)).toBeVisible();
-    await waitFor(() => expect(dialog().getByRole('button', { name: '归档方法' })).toBeEnabled());
+    await waitFor(() => expect(dialog().getByRole('button', { name: 'Archive method' })).toBeEnabled());
     expect(getPreview).toHaveBeenCalledTimes(2);
     expect(onArchived).not.toHaveBeenCalled();
-    await user.click(dialog().getByRole('button', { name: '归档方法' }));
+    await user.click(dialog().getByRole('button', { name: 'Archive method' }));
     expect(archive).toHaveBeenLastCalledWith(method.methodId, {
       expectedMethodId: second.methodId, expectedVersion: second.version, expectedReferences: second.references,
     });

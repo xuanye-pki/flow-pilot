@@ -4,6 +4,8 @@ import Chip, { type ChipProps } from '@mui/material/Chip';
 import LinearProgress from '@mui/material/LinearProgress';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
+import { useTranslation } from 'react-i18next';
+import { getActiveLocale } from '../../shared/i18n';
 import {
   isActiveAcquisitionState,
   type AcquisitionRecord,
@@ -22,46 +24,32 @@ const stateColor: Partial<Record<AcquisitionRecord['state'], ChipProps['color']>
   Rejected: 'error',
 };
 
-const STAGE_LABELS: Record<string, string> = {
-  ReadinessCheck: '仪器就绪检查',
-  SlitSetup: '狭缝设置',
-  LampSetup: '光源设置',
-  LampSwitchSetup: '灯切换波长设置',
-  SpeedSetup: '扫描速度设置',
-  ReadbackVerification: '回读核验',
-  BaselineVerification: '参比与基线核验',
-  ScanExecution: '扫描执行',
-  Completed: '已完成',
-};
+const STAGE_KEYS = {
+  ReadinessCheck: 'detail.stages.ReadinessCheck',
+  SlitSetup: 'detail.stages.SlitSetup',
+  LampSetup: 'detail.stages.LampSetup',
+  LampSwitchSetup: 'detail.stages.LampSwitchSetup',
+  SpeedSetup: 'detail.stages.SpeedSetup',
+  ReadbackVerification: 'detail.stages.ReadbackVerification',
+  BaselineVerification: 'detail.stages.BaselineVerification',
+  ScanExecution: 'detail.stages.ScanExecution',
+  Completed: 'detail.stages.Completed',
+} as const;
 
-const UNVERIFIED_FIELD_LABELS: Record<string, string> = {
-  slitPositionIndex: '狭缝位置索引',
-  slitBandwidthNm: '狭缝带宽',
-  uvLampEnabled: 'UV 灯（氘灯）',
-  visibleLampEnabled: '可见光灯（钨灯）',
-  lampSwitchWavelengthNm: '灯切换波长',
-  scanSpeedCode: '扫描速度',
-};
-
-function formatStage(stage: string): string {
-  const label = STAGE_LABELS[stage];
-  return label ? `${label} (${stage})` : stage;
-}
+const UNVERIFIED_FIELD_KEYS = {
+  slitPositionIndex: 'detail.unverifiedFields.slitPositionIndex',
+  slitBandwidthNm: 'detail.unverifiedFields.slitBandwidthNm',
+  uvLampEnabled: 'detail.unverifiedFields.uvLampEnabled',
+  visibleLampEnabled: 'detail.unverifiedFields.visibleLampEnabled',
+  lampSwitchWavelengthNm: 'detail.unverifiedFields.lampSwitchWavelengthNm',
+  scanSpeedCode: 'detail.unverifiedFields.scanSpeedCode',
+} as const;
 
 function resolveDisplayResultUnit(mode?: string | null, unit?: string | null): string | null {
   if (unit) return unit;
   if (mode === 'Absorbance') return 'A';
   if (mode === 'PercentTransmittance') return '%T';
   return mode ?? null;
-}
-
-function formatMeasurementMode(mode?: string | null, unit?: string | null): string {
-  if (!mode && !unit) return '—';
-  const effectiveUnit = resolveDisplayResultUnit(mode, unit);
-  if (mode === 'Absorbance') return `吸光度 (${effectiveUnit ?? 'A'})`;
-  if (mode === 'PercentTransmittance') return `透射率 (${effectiveUnit ?? '%T'})`;
-  if (mode && unit && unit !== mode) return `${mode} (${unit})`;
-  return mode ?? unit ?? '—';
 }
 
 export interface MethodRevisionLinkRef {
@@ -85,13 +73,30 @@ export function AcquisitionDetailPanel({
   onOpenMethodRevision,
   onOpenRecovery,
 }: AcquisitionDetailPanelProps) {
+  const { t, i18n: activeI18n } = useTranslation('measurement');
+  const locale = activeI18n.resolvedLanguage ?? getActiveLocale();
+
+  function formatStage(stage: string): string {
+    const key = STAGE_KEYS[stage as keyof typeof STAGE_KEYS];
+    return key ? `${t(key)} (${stage})` : stage;
+  }
+
+  function formatMeasurementMode(mode?: string | null, unit?: string | null): string {
+    if (!mode && !unit) return '—';
+    const effectiveUnit = resolveDisplayResultUnit(mode, unit);
+    if (mode === 'Absorbance') return t('detail.modeAbsorbance', { unit: effectiveUnit ?? 'A' });
+    if (mode === 'PercentTransmittance') return t('detail.modeTransmittance', { unit: effectiveUnit ?? '%T' });
+    if (mode && unit && unit !== mode) return `${mode} (${unit})`;
+    return mode ?? unit ?? '—';
+  }
+
   if (!acquisition) {
     return (
       <section className="panel detail-panel" aria-labelledby="detail-heading">
         <div className="panel-header">
-          <h2 id="detail-heading">采集详情</h2>
+          <h2 id="detail-heading">{t('detail.heading')}</h2>
         </div>
-        <p className="empty-hint">请从历史记录中选择一次采集，或开始新的扫描。</p>
+        <p className="empty-hint">{t('detail.empty')}</p>
       </section>
     );
   }
@@ -124,7 +129,7 @@ export function AcquisitionDetailPanel({
       <div className="panel-header">
         <div>
           <h2 id="detail-heading">
-            {acquisition.sampleLabel || `采集 ${acquisition.acquisitionId.slice(0, 8)}`}
+            {acquisition.sampleLabel || t('detail.fallbackTitle', { shortId: acquisition.acquisitionId.slice(0, 8) })}
           </h2>
           <span className="mono-id">{acquisition.acquisitionId}</span>
         </div>
@@ -132,13 +137,13 @@ export function AcquisitionDetailPanel({
           <Chip size="small" label={acquisition.state} color={stateColor[acquisition.state]} />
           <Chip size="small" variant="outlined"
             label={`${acquisition.coverageState} (${acquisition.receivedPointCount}/${acquisition.expectedPointCount} pts)`} />
-          <Chip size="small" variant="outlined" label={`单位 ${resultUnit ?? '—'}`} />
+          <Chip size="small" variant="outlined" label={t('detail.unitBadge', { unit: resultUnit ?? '—' })} />
         </div>
       </div>
 
       {isActive && (
         <div className="progress-row">
-          <LinearProgress variant="determinate" value={progressPct} aria-label="Acquisition Progress" sx={{ flex: 1 }} />
+          <LinearProgress variant="determinate" value={progressPct} aria-label={t('detail.progressAriaLabel')} sx={{ flex: 1 }} />
           <span className="progress-label">{progressPct}%</span>
         </div>
       )}
@@ -147,21 +152,21 @@ export function AcquisitionDetailPanel({
         <Alert
           severity="warning"
           role="note"
-          aria-label="Historical Unknown Evidence"
+          aria-label={t('detail.unknownNoteAriaLabel')}
         >
-          <strong>历史 Unknown 状态说明：</strong>{' '}
-          该采集因调用窗口或通信异常进入终态 <code>Unknown</code>，缺失数据点如实保留且未自动续扫或重扫；已保存部分谱与历史结果永久保持原样。
+          <strong>{t('detail.unknownNoteTitle')}</strong>{' '}
+          {t('detail.unknownNoteBodyBefore')}<code>Unknown</code>{t('detail.unknownNoteBodyAfter')}
           {acquisition.recoveryConfirmation ? (
             <div className="unknown-confirmation-meta">
-              <strong>关联人工恢复确认：</strong>
+              <strong>{t('detail.unknownConfirmedLabel')}</strong>{' '}
               {acquisition.recoveryConfirmation.operatorName} ·{' '}
-              {new Date(acquisition.recoveryConfirmation.confirmedAtUtc).toLocaleString()} (
-              {acquisition.recoveryConfirmation.confirmedAtUtc}) · 原因：
+              {new Date(acquisition.recoveryConfirmation.confirmedAtUtc).toLocaleString(locale)} (
+              {acquisition.recoveryConfirmation.confirmedAtUtc}) · {t('detail.unknownReasonPrefix')}
               {acquisition.recoveryConfirmation.reason}
             </div>
           ) : (
             <div className="unknown-confirmation-meta">
-              尚未关联人工恢复确认（PreSecurityTechnicalConfirmation）。
+              {t('detail.unknownUnconfirmed')}
             </div>
           )}
         </Alert>
@@ -174,7 +179,7 @@ export function AcquisitionDetailPanel({
           action={
             onOpenRecovery && (acquisition.state === 'Unknown' || acquisition.state === 'Failed') ? (
               <Button color="inherit" size="small" onClick={onOpenRecovery}>
-                前往状态与恢复
+                {t('detail.goToRecovery')}
               </Button>
             ) : undefined
           }
@@ -182,17 +187,17 @@ export function AcquisitionDetailPanel({
           <Stack spacing={0.5}>
             {ev && (
               <div>
-                <strong>执行阶段：</strong> {formatStage(ev.stage)}
+                <strong>{t('detail.stageLabel')}</strong> {formatStage(ev.stage)}
               </div>
             )}
             {(ev?.blockingReason || acquisition.failureReason) && (
               <div>
-                <strong>结果说明：</strong> {ev?.blockingReason ?? acquisition.failureReason}
+                <strong>{t('detail.outcomeLabel')}</strong> {ev?.blockingReason ?? acquisition.failureReason}
               </div>
             )}
             {acquisition.operationId && (
               <div>
-                <strong>保留操作标识：</strong> <span className="mono-id">{acquisition.operationId}</span>
+                <strong>{t('detail.preservedOperationLabel')}</strong> <span className="mono-id">{acquisition.operationId}</span>
               </div>
             )}
           </Stack>
@@ -201,18 +206,18 @@ export function AcquisitionDetailPanel({
 
       <div className="detail-cards">
         <Paper variant="outlined" className="subcard">
-          <h3>方法来源与冻结参数</h3>
+          <h3>{t('detail.snapshotHeading')}</h3>
           <dl className="kv-grid">
-            <dt>参数来源</dt>
-            <dd>{isPublishedMethod ? '已发布方法' : '手动输入'}</dd>
+            <dt>{t('detail.parameterSource')}</dt>
+            <dd>{isPublishedMethod ? t('detail.sourcePublished') : t('detail.sourceManual')}</dd>
             {isPublishedMethod && (
               <>
-                <dt>方法</dt>
+                <dt>{t('detail.method')}</dt>
                 <dd>
                   {methodCode ? `${methodCode} · ` : ''}
-                  {methodName ?? '已发布方法'}
+                  {methodName ?? t('detail.sourcePublished')}
                 </dd>
-                <dt>来源修订</dt>
+                <dt>{t('detail.sourceRevision')}</dt>
                 <dd>
                   {methodRevisionId && methodRevisionNumber !== null && onOpenMethodRevision ? (
                     <Button
@@ -223,12 +228,12 @@ export function AcquisitionDetailPanel({
                       onClick={() =>
                         onOpenMethodRevision({
                           revisionId: methodRevisionId,
-                          methodName: methodName ?? '方法修订',
+                          methodName: methodName ?? t('detail.defaultMethodRevisionTitle'),
                           revisionNumber: methodRevisionNumber,
                         })
                       }
                     >
-                      查看修订 V{methodRevisionNumber}
+                      {t('detail.viewRevision', { revision: methodRevisionNumber })}
                     </Button>
                   ) : (
                     methodRevisionNumber !== null ? `V${methodRevisionNumber}` : '—'
@@ -238,139 +243,144 @@ export function AcquisitionDetailPanel({
             )}
             {instrumentLabel && (
               <>
-                <dt>仪器</dt>
+                <dt>{t('detail.instrument')}</dt>
                 <dd>{instrumentLabel}</dd>
               </>
             )}
-            <dt>仪器 ID</dt>
+            <dt>{t('detail.instrumentId')}</dt>
             <dd className="mono-id">{acquisition.instrumentId}</dd>
-            <dt>波长范围</dt>
+            <dt>{t('detail.wavelengthRange')}</dt>
             <dd className="mono-id">
               {snap.startWavelengthNm} → {snap.endWavelengthNm} nm
             </dd>
-            <dt>采点间隔</dt>
+            <dt>{t('detail.interval')}</dt>
             <dd className="mono-id">{snap.intervalNm} nm</dd>
-            <dt>扫描速度</dt>
+            <dt>{t('detail.scanSpeed')}</dt>
             <dd className="mono-id">
               {snap.scanSpeedNmPerMin
                 ? `${snap.scanSpeedCode} · ${snap.scanSpeedNmPerMin} nm/min`
                 : `${snap.scanSpeedCode}`}
             </dd>
-            <dt>测量模式与单位</dt>
+            <dt>{t('detail.measurementModeUnit')}</dt>
             <dd>{formatMeasurementMode(measurementMode, resultUnit)}</dd>
-            <dt>狭缝带宽</dt>
+            <dt>{t('detail.slitBandwidth')}</dt>
             <dd className="mono-id">
               {snap.slitBandwidthNm !== null && snap.slitBandwidthNm !== undefined
                 ? `${snap.slitBandwidthNm} nm`
-                : '未指定'}
+                : t('detail.unspecified')}
             </dd>
-            <dt>UV 灯（氘灯）</dt>
+            <dt>{t('detail.uvLamp')}</dt>
             <dd>
-              {snap.uvLampEnabled === true ? '启用' : snap.uvLampEnabled === false ? '关闭' : '未指定'}
+              {snap.uvLampEnabled === true ? t('detail.lampOn') : snap.uvLampEnabled === false ? t('detail.lampOff') : t('detail.unspecified')}
             </dd>
-            <dt>可见光灯（钨灯）</dt>
+            <dt>{t('detail.visibleLamp')}</dt>
             <dd>
-              {snap.visibleLampEnabled === true ? '启用' : snap.visibleLampEnabled === false ? '关闭' : '未指定'}
+              {snap.visibleLampEnabled === true ? t('detail.lampOn') : snap.visibleLampEnabled === false ? t('detail.lampOff') : t('detail.unspecified')}
             </dd>
-            <dt>灯切换波长</dt>
+            <dt>{t('detail.lampSwitch')}</dt>
             <dd className={snap.effectiveLampSwitchWavelengthNm ? 'mono-id' : undefined}>
               {snap.effectiveLampSwitchWavelengthNm !== null && snap.effectiveLampSwitchWavelengthNm !== undefined
                 ? `${snap.effectiveLampSwitchWavelengthNm} nm`
                 : isSingleLamp
-                  ? '单灯模式下当前不生效'
-                  : '未指定'}
+                  ? t('detail.singleLampInactive')
+                  : t('detail.unspecified')}
             </dd>
-            <dt>预计采点</dt>
+            <dt>{t('detail.expectedPoints')}</dt>
             <dd>{snap.expectedPointCount}</dd>
-            <dt>动作</dt>
+            <dt>{t('detail.action')}</dt>
             <dd>
               {snap.actionType} v{snap.actionVersion}
             </dd>
-            <dt>语义摘要</dt>
+            <dt>{t('detail.semanticDigest')}</dt>
             <dd className="mono-break">{snap.semanticDigest}</dd>
           </dl>
         </Paper>
 
         <Paper variant="outlined" className="subcard">
-          <h3>实际设备核验与执行证据</h3>
+          <h3>{t('detail.evidenceHeading')}</h3>
           {ev ? (
             <Stack spacing={1}>
               <dl className="kv-grid">
-                <dt>执行阶段</dt>
+                <dt>{t('detail.stageLabel').replace(/:$/, '')}</dt>
                 <dd>{formatStage(ev.stage)}</dd>
-                <dt>仪器就绪核验</dt>
-                <dd>{ev.readinessVerified ? '已核实' : '未核实'}</dd>
-                <dt>参比 / 基线核验</dt>
-                <dd>{ev.baselineOrReferenceVerified ? '已核实' : '未核实'}</dd>
-                <dt>实测狭缝带宽</dt>
+                <dt>{t('detail.readinessVerification')}</dt>
+                <dd>{ev.readinessVerified ? t('detail.verified') : t('detail.unverified')}</dd>
+                <dt>{t('detail.baselineVerification')}</dt>
+                <dd>{ev.baselineOrReferenceVerified ? t('detail.verified') : t('detail.unverified')}</dd>
+                <dt>{t('detail.verifiedSlit')}</dt>
                 <dd className={ev.verifiedSlitBandwidthNm ? 'mono-id' : undefined}>
                   {ev.verifiedSlitBandwidthNm !== null && ev.verifiedSlitBandwidthNm !== undefined
                     ? `${ev.verifiedSlitBandwidthNm} nm`
-                    : '未核实'}
+                    : t('detail.unverified')}
                 </dd>
-                <dt>实测 UV 灯</dt>
+                <dt>{t('detail.verifiedUvLamp')}</dt>
                 <dd>
                   {ev.verifiedUvLampEnabled === true
-                    ? '启用'
+                    ? t('detail.lampOn')
                     : ev.verifiedUvLampEnabled === false
-                      ? '关闭'
-                      : '未核实'}
+                      ? t('detail.lampOff')
+                      : t('detail.unverified')}
                 </dd>
-                <dt>实测可见光灯</dt>
+                <dt>{t('detail.verifiedVisibleLamp')}</dt>
                 <dd>
                   {ev.verifiedVisibleLampEnabled === true
-                    ? '启用'
+                    ? t('detail.lampOn')
                     : ev.verifiedVisibleLampEnabled === false
-                      ? '关闭'
-                      : '未核实'}
+                      ? t('detail.lampOff')
+                      : t('detail.unverified')}
                 </dd>
-                <dt>实测灯切换波长</dt>
+                <dt>{t('detail.verifiedLampSwitch')}</dt>
                 <dd className={ev.verifiedLampSwitchWavelengthNm ? 'mono-id' : undefined}>
                   {ev.verifiedLampSwitchWavelengthNm !== null && ev.verifiedLampSwitchWavelengthNm !== undefined
                     ? `${ev.verifiedLampSwitchWavelengthNm} nm`
                     : isSingleLamp && !unverifiedSet.has('lampSwitchWavelengthNm')
-                      ? '单灯模式下当前不生效'
-                      : '未核实'}
+                      ? t('detail.singleLampInactive')
+                      : t('detail.unverified')}
                 </dd>
-                <dt>实测速度码</dt>
+                <dt>{t('detail.verifiedSpeedCode')}</dt>
                 <dd className={ev.verifiedScanSpeedCode !== null && ev.verifiedScanSpeedCode !== undefined ? 'mono-id' : undefined}>
                   {ev.verifiedScanSpeedCode !== null && ev.verifiedScanSpeedCode !== undefined
                     ? String(ev.verifiedScanSpeedCode)
-                    : '未核实'}
+                    : t('detail.unverified')}
                 </dd>
-                <dt>核验时间</dt>
-                <dd>{ev.observedAtUtc ? new Date(ev.observedAtUtc).toLocaleString() : '—'}</dd>
+                <dt>{t('detail.observedAt')}</dt>
+                <dd>{ev.observedAtUtc ? new Date(ev.observedAtUtc).toLocaleString(locale) : '—'}</dd>
               </dl>
               {ev.unverifiedFields.length > 0 && (
                 <Alert severity="warning">
-                  <strong>未核实字段：</strong>
-                  {ev.unverifiedFields.map((field) => UNVERIFIED_FIELD_LABELS[field] ?? field).join('、')}
+                  <strong>{t('detail.unverifiedFieldsLabel')}</strong>{' '}
+                  {ev.unverifiedFields
+                    .map((field) => {
+                      const key = UNVERIFIED_FIELD_KEYS[field as keyof typeof UNVERIFIED_FIELD_KEYS];
+                      return key ? t(key) : field;
+                    })
+                    .join(', ')}
                 </Alert>
               )}
             </Stack>
           ) : (
-            <p className="empty-hint">未执行方法光学前置核验（手动或历史采集记录）。</p>
+            <p className="empty-hint">{t('detail.noEvidence')}</p>
           )}
         </Paper>
 
         <Paper variant="outlined" className="subcard">
-          <h3>不可变原谱文件 (.sp)</h3>
+          <h3>{t('detail.artifactHeading')}</h3>
           {acquisition.artifactId ? (
             <>
               <dl className="kv-grid">
-                <dt>Artifact ID</dt>
+                <dt>{t('detail.artifactId')}</dt>
                 <dd className="mono-break">{acquisition.artifactId}</dd>
-                <dt>格式</dt>
+                <dt>{t('detail.artifactFormat')}</dt>
                 <dd>{artifactInfo?.formatId ?? 'Pki.Matchar.DSet.IDSet2D'}</dd>
-                <dt>SHA-256</dt>
-                <dd className="mono-break">{artifactInfo?.contentSha256 ?? 'Loading checksum…'}</dd>
-                <dt>大小</dt>
+                <dt>{t('detail.artifactSha')}</dt>
+                <dd className="mono-break">{artifactInfo?.contentSha256 ?? t('detail.loadingChecksum')}</dd>
+                <dt>{t('detail.artifactSize')}</dt>
                 <dd>
-                  {artifactInfo ? `${artifactInfo.byteLength.toLocaleString()} bytes` : '—'}
+                  {artifactInfo ? t('detail.artifactBytes', { size: artifactInfo.byteLength.toLocaleString(locale) }) : '—'}
                 </dd>
-                <dt>数据覆盖</dt>
+                <dt>{t('detail.artifactCoverage')}</dt>
                 <dd>{acquisition.coverageState}</dd>
-                <dt>结果单位</dt>
+                <dt>{t('detail.artifactUnit')}</dt>
                 <dd>{resultUnit}</dd>
               </dl>
               <div className="artifact-actions">
@@ -379,12 +389,12 @@ export function AcquisitionDetailPanel({
                   href={artifactInfo?.downloadUrl ?? `/api/acquisitions/${acquisition.acquisitionId}/sp`}
                   download={artifactInfo?.fileName ?? `${acquisition.artifactId}.sp`}
                 >
-                  Download .sp
+                  {t('detail.downloadSp')}
                 </Button>
               </div>
             </>
           ) : (
-            <p className="empty-hint">尚未发布不可变 .sp 原谱文件。</p>
+            <p className="empty-hint">{t('detail.noArtifact')}</p>
           )}
         </Paper>
       </div>

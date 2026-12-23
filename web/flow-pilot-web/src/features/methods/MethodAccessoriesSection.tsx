@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -24,6 +25,7 @@ interface Props {
 }
 
 export function MethodAccessoriesSection({ accessories, counts, fieldErrors, focusRef, onChange }: Props) {
+  const { t } = useTranslation('methods');
   const changer = accessories?.linearCellChanger ?? defaultCellChanger(counts);
   const count = changer.slotCount;
   const enabled = changer.enabled;
@@ -58,58 +60,58 @@ export function MethodAccessoriesSection({ accessories, counts, fieldErrors, foc
     });
   }
 
-  return <FormSection title="附件">
+  return <FormSection title={t('accessories.title')}>
     <Stack spacing={2}>
       <Box sx={{ border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)', px: 1.5 }}>
-        <FormControlLabel label="启用 Linear Cell Changer"
+        <FormControlLabel label={t('accessories.enableCellChanger')}
           control={<Switch checked={enabled} disabled={!enabled && (conflicting || unavailable)}
             slotProps={{ input: { ref: ref('enabled') } }}
             onChange={(_, checked) => toggle(checked)} />} />
       </Box>
-      {unavailable && <Alert severity="info">Server 未提供此型号的线性池架能力。</Alert>}
+      {unavailable && <Alert severity="info">{t('accessories.unavailable')}</Alert>}
       {(conflicting || error('enabled')) && <Alert severity={error('enabled') ? 'error' : 'info'}>
-        {error('enabled') ?? '请先停用 Legacy AutoSampler，两个附件不能同时启用。'}
+        {error('enabled') ?? t('accessories.conflictWithSampler')}
       </Alert>}
-      {enabled && <Alert severity="info">线性池架仅支持配置，暂不能发布执行。</Alert>}
-      <TextField label="线性池架说明" size="small" value={changer.description ?? ''} disabled={!enabled && !error('description')}
+      {enabled && <Alert severity="info">{t('accessories.offlineNotice')}</Alert>}
+      <TextField label={t('accessories.description')} size="small" value={changer.description ?? ''} disabled={!enabled && !error('description')}
         error={!!error('description')} helperText={error('description')} slotProps={{ htmlInput: { maxLength: 1000 } }}
         inputRef={ref('description')} onChange={(event) => patch({ description: event.target.value || null })}
         sx={formControlSx} />
       <FormGrid>
         <Stack spacing={1.25}>
-          <Typography variant="h3">配置</Typography>
-          <SearchSelect label="池架型号" value={String(count)} clearable={false}
+          <Typography variant="h3">{t('accessories.configurationTitle')}</Typography>
+          <SearchSelect label={t('accessories.slotModel')} value={String(count)} clearable={false}
             disabled={!enabled || counts.length < 2} inputRef={ref('slotCount')}
             error={enabled && !!error('slotCount')} helperText={enabled ? error('slotCount') : undefined}
             options={countOptions} onChange={(value) => { if (value !== null) setCount(Number(value)); }} />
           <Stack spacing={0.5}>
-            <Typography variant="caption" color="text.secondary">Autozero</Typography>
-            <ToggleButtonGroup aria-label="Autozero" exclusive size="small" fullWidth
+            <Typography variant="caption" color="text.secondary">{t('accessories.autozero')}</Typography>
+            <ToggleButtonGroup aria-label={t('accessories.autozero')} exclusive size="small" fullWidth
               value={changer.autozeroEveryCell ? 'every' : 'fixed'} disabled={!enabled}
               onChange={(_, value: 'every' | 'fixed' | null) => { if (value) patch({
                 autozeroEveryCell: value === 'every',
                 ...(value === 'fixed' && !slots.includes(changer.autozeroCell ?? 0)
                   ? { autozeroCell: slots[0] ?? null } : {}),
               }); }}>
-              <ToggleButton value="every" color="primary" ref={ref('autozeroEveryCell')}>每个槽位</ToggleButton>
-              <ToggleButton value="fixed" color="primary">固定槽位</ToggleButton>
+              <ToggleButton value="every" color="primary" ref={ref('autozeroEveryCell')}>{t('accessories.everyCell')}</ToggleButton>
+              <ToggleButton value="fixed" color="primary">{t('accessories.fixedCell')}</ToggleButton>
             </ToggleButtonGroup>
           </Stack>
-          {!changer.autozeroEveryCell && <SearchSelect label="Autozero 槽位" value={String(changer.autozeroCell ?? '')}
+          {!changer.autozeroEveryCell && <SearchSelect label={t('accessories.autozeroCell')} value={String(changer.autozeroCell ?? '')}
             clearable={false} disabled={!enabled} inputRef={ref('autozeroCell')}
             error={enabled && !!error('autozeroCell')} helperText={enabled ? error('autozeroCell') : undefined}
             options={options} onChange={(value) => { if (value !== null) patch({ autozeroCell: Number(value) }); }} />}
         </Stack>
         <Stack spacing={1.25}>
-          <Typography variant="h3">可用样品槽位 <Typography component="span" variant="caption" color="text.secondary">
+          <Typography variant="h3">{t('accessories.enabledSlots')} <Typography component="span" variant="caption" color="text.secondary">
             {selected.length} / {count}
           </Typography></Typography>
-          <Box role="group" aria-label="可用样品槽位" sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 1 }}>
+          <Box role="group" aria-label={t('accessories.enabledSlots')} sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 1 }}>
             {slots.map((slot, index) => {
               const active = selected.includes(slot);
               const zero = !changer.autozeroEveryCell && changer.autozeroCell === slot;
               return <ToggleButton key={slot} value={slot} size="small" selected={active}
-                aria-label={`槽位 ${slot}${zero ? '，固定 Autozero' : ''}`}
+                aria-label={zero ? t('accessories.slotLabelAutozero', { slot }) : t('accessories.slotLabel', { slot })}
                 ref={index === 0 ? ref('enabledSlots') : undefined} disabled={!enabled || (active && selected.length === 1)}
                 onChange={() => patch({ enabledSlots: active ? selected.filter((n) => n !== slot) : [...selected, slot].sort((a, b) => a - b) })}
                 sx={{ px: 0, minWidth: 0, gap: 0.5,
@@ -123,7 +125,7 @@ export function MethodAccessoriesSection({ accessories, counts, fieldErrors, foc
           </Box>
           {enabled && error('enabledSlots') && <Typography color="error" variant="caption">{error('enabledSlots')}</Typography>}
           <Box><Button size="small" disabled={!enabled || selected.length === count} onClick={() => patch({ enabledSlots: slots })}>
-            启用所有槽位
+            {t('accessories.enableAllSlots')}
           </Button></Box>
         </Stack>
       </FormGrid>

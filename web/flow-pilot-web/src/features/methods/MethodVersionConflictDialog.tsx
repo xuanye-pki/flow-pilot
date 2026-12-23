@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../shared/i18n';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -18,7 +20,6 @@ import Typography from '@mui/material/Typography';
 import { alpha } from '@mui/material/styles';
 import MergeTypeOutlinedIcon from '@mui/icons-material/MergeTypeOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
-import { typography } from '../../shared/tokens/designTokens';
 import { compareNumberDrafts, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationLimitInput } from './calibrationDraft';
 import type { Lambda35PeakCapabilities } from './methodApi';
@@ -55,7 +56,7 @@ function formatWavelengthValue(raw: string): string {
 }
 
 function formatSpeedValue(code: number, capabilities: Lambda35PeakCapabilities): string {
-  return capabilities.speeds.find((item) => item.code === code)?.label ?? `速度码 ${code}`;
+  return capabilities.speeds.find((item) => item.code === code)?.label ?? i18n.t('methods:conflictDialog.speedCode', { code });
 }
 
 function formatMeasurementMode(mode: string, capabilities: Lambda35PeakCapabilities): string {
@@ -69,28 +70,30 @@ function formatSlitValue(slitNm: number): string {
 function formatScanCycle(fields: MethodFormFields): string {
   const { multiple, timed, issues, settings } = parseCycleDraft(fields);
   if (issues.some(issue => issue.field === cyclePaths.count))
-    return `扫描次数：${fields.cycleCountInput || '未填写'}（无效）`;
-  if (!multiple) return '1 次（单次扫描）';
+    return i18n.t('methods:conflictDialog.cycleCountInvalid', { value: fields.cycleCountInput || i18n.t('methods:common.notFilled') });
+  if (!multiple) return i18n.t('methods:conflictDialog.cycleSingle');
   const count = Number(fields.cycleCountInput);
-  if (!timed) return `${count} 次 · 连续扫描`;
+  if (!timed) return i18n.t('methods:conflictDialog.cycleImmediate', { count });
   const invalid = issues.some(issue => issue.field === cyclePaths.interval);
   const raw = fields.cycleIntervalInput;
   const stored = String(settings?.interval ?? raw);
-  const interval = invalid ? raw || '未填写' : shiftDecimal(stored, 0) ?? stored;
-  return `${count} 次 · 定时间隔 · ${interval} ${fields.cycleUnit}${invalid ? '（无效）' : ''}`;
+  const interval = invalid ? raw || i18n.t('methods:common.notFilled') : shiftDecimal(stored, 0) ?? stored;
+  return i18n.t('methods:conflictDialog.cycleTimed', {
+    count, interval, unit: fields.cycleUnit, invalid: invalid ? i18n.t('methods:conflictDialog.invalidSuffix') : '',
+  });
 }
 
 function formatLampState(enabled: boolean): string {
-  return enabled ? '启用' : '停用';
+  return i18n.t(enabled ? 'methods:conflictDialog.enabled' : 'methods:conflictDialog.disabled');
 }
 
 function formatLampSwitchValue(fields: MethodFormFields): string {
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const trimmed = fields.lampSwitchWavelengthInput.trim();
   if (!dualLamp) {
-    return trimmed ? `${trimmed} nm（单灯不生效）` : '单灯模式下不生效';
+    return trimmed ? i18n.t('methods:conflictDialog.lampSingleInactive', { value: trimmed }) : i18n.t('methods:conflictDialog.lampSingle');
   }
-  return trimmed ? `${trimmed} nm` : '未填写';
+  return trimmed ? `${trimmed} nm` : i18n.t('methods:common.notFilled');
 }
 
 function readSipperDraftValue(fields: MethodFormFields, field: SipperValue): string | undefined {
@@ -127,7 +130,7 @@ function sameNumericDraft(left: string | undefined, right: string | undefined): 
 }
 
 function formatAccessoryDraft(value: string | undefined): string {
-  return value === undefined ? '—' : value === '' ? '（空文本）' : value;
+  return value === undefined ? '—' : value === '' ? i18n.t('methods:common.emptyText') : value;
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -166,58 +169,58 @@ function accessoryComparisonRows(versions: [MethodFormFields, MethodFormFields, 
     });
   };
 
-  addValue('accessories.linearCellChanger.enabled', 'Cell Changer · 启用', f => f.accessories?.linearCellChanger?.enabled);
-  addValue('accessories.linearCellChanger.slotCount', 'Cell Changer · 槽位数', f => f.accessories?.linearCellChanger?.slotCount, true);
-  addValue('accessories.linearCellChanger.enabledSlots', 'Cell Changer · 启用槽位', f => f.accessories?.linearCellChanger?.enabledSlots);
-  addValue('accessories.linearCellChanger.autozeroEveryCell', 'Cell Changer · 逐槽调零', f => f.accessories?.linearCellChanger?.autozeroEveryCell);
-  addValue('accessories.linearCellChanger.autozeroCell', 'Cell Changer · 调零槽位', f => f.accessories?.linearCellChanger?.autozeroCell, true);
-  addValue('accessories.linearCellChanger.description', 'Cell Changer · 说明', f => f.accessories?.linearCellChanger?.description);
+  addValue('accessories.linearCellChanger.enabled', i18n.t('methods:conflictDialog.labels.accChangerEnabled'), f => f.accessories?.linearCellChanger?.enabled);
+  addValue('accessories.linearCellChanger.slotCount', i18n.t('methods:conflictDialog.labels.accChangerSlotCount'), f => f.accessories?.linearCellChanger?.slotCount, true);
+  addValue('accessories.linearCellChanger.enabledSlots', i18n.t('methods:conflictDialog.labels.accChangerEnabledSlots'), f => f.accessories?.linearCellChanger?.enabledSlots);
+  addValue('accessories.linearCellChanger.autozeroEveryCell', i18n.t('methods:conflictDialog.labels.accChangerAutozeroEvery'), f => f.accessories?.linearCellChanger?.autozeroEveryCell);
+  addValue('accessories.linearCellChanger.autozeroCell', i18n.t('methods:conflictDialog.labels.accChangerAutozeroCell'), f => f.accessories?.linearCellChanger?.autozeroCell, true);
+  addValue('accessories.linearCellChanger.description', i18n.t('methods:conflictDialog.labels.accChangerDescription'), f => f.accessories?.linearCellChanger?.description);
 
-  addValue('accessories.legacyAutoSampler.enabled', 'AutoSampler · 启用', f => f.accessories?.legacyAutoSampler?.enabled);
-  addValue('accessories.legacyAutoSampler.model', 'AutoSampler · 型号', f => f.accessories?.legacyAutoSampler?.model);
-  addValue('accessories.legacyAutoSampler.trayPositions', 'AutoSampler · 托盘位数', f => f.accessories?.legacyAutoSampler?.trayPositions, true);
-  addValue('accessories.legacyAutoSampler.autozeroPosition', 'AutoSampler · 调零位置', f => f.accessories?.legacyAutoSampler?.autozeroPosition, true);
-  addDraft('accessories.legacyAutoSampler.probeDepthMm', 'AutoSampler · 进样针深度 (mm)', f => readSamplerDraftValue(f, 'probeDepthMm'));
-  addValue('accessories.legacyAutoSampler.flush', 'AutoSampler · 进样后冲洗', f => f.accessories?.legacyAutoSampler?.flush);
-  addDraft('accessories.legacyAutoSampler.fillSeconds', 'AutoSampler · 吸样时间 (s)', f => readSamplerDraftValue(f, 'fillSeconds'));
-  addDraft('accessories.legacyAutoSampler.purgeSeconds', 'AutoSampler · 冲洗/归位时间 (s)', f => readSamplerDraftValue(f, 'purgeSeconds'));
-  addDraft('accessories.legacyAutoSampler.delaySeconds', 'AutoSampler · 延迟时间 (s)', f => readSamplerDraftValue(f, 'delaySeconds'));
-  addValue('accessories.legacyAutoSampler.description', 'AutoSampler · 说明', f => f.accessories?.legacyAutoSampler?.description);
+  addValue('accessories.legacyAutoSampler.enabled', i18n.t('methods:conflictDialog.labels.accSamplerEnabled'), f => f.accessories?.legacyAutoSampler?.enabled);
+  addValue('accessories.legacyAutoSampler.model', i18n.t('methods:conflictDialog.labels.accSamplerModel'), f => f.accessories?.legacyAutoSampler?.model);
+  addValue('accessories.legacyAutoSampler.trayPositions', i18n.t('methods:conflictDialog.labels.accSamplerTrayPositions'), f => f.accessories?.legacyAutoSampler?.trayPositions, true);
+  addValue('accessories.legacyAutoSampler.autozeroPosition', i18n.t('methods:conflictDialog.labels.accSamplerAutozeroPosition'), f => f.accessories?.legacyAutoSampler?.autozeroPosition, true);
+  addDraft('accessories.legacyAutoSampler.probeDepthMm', i18n.t('methods:conflictDialog.labels.accSamplerProbeDepth'), f => readSamplerDraftValue(f, 'probeDepthMm'));
+  addValue('accessories.legacyAutoSampler.flush', i18n.t('methods:conflictDialog.labels.accSamplerFlush'), f => f.accessories?.legacyAutoSampler?.flush);
+  addDraft('accessories.legacyAutoSampler.fillSeconds', i18n.t('methods:conflictDialog.labels.accSamplerFillSeconds'), f => readSamplerDraftValue(f, 'fillSeconds'));
+  addDraft('accessories.legacyAutoSampler.purgeSeconds', i18n.t('methods:conflictDialog.labels.accSamplerPurgeSeconds'), f => readSamplerDraftValue(f, 'purgeSeconds'));
+  addDraft('accessories.legacyAutoSampler.delaySeconds', i18n.t('methods:conflictDialog.labels.accSamplerDelaySeconds'), f => readSamplerDraftValue(f, 'delaySeconds'));
+  addValue('accessories.legacyAutoSampler.description', i18n.t('methods:conflictDialog.labels.accSamplerDescription'), f => f.accessories?.legacyAutoSampler?.description);
 
-  addValue('accessories.peltier.enabled', 'Peltier · 启用', f => f.accessories?.peltier?.enabled);
-  addValue('accessories.peltier.kind', 'Peltier · 控制器类型', f => f.accessories?.peltier?.kind);
-  addDraft('accessories.peltier.targetTemperatureC', 'Peltier · 目标温度 (°C)', f => readPeltierDraftValue(f, 'targetTemperatureC'));
-  addValue('accessories.peltier.description', 'Peltier · 说明', f => f.accessories?.peltier?.description);
-  addValue('accessories.peltier.routine.temperatureControl', 'Peltier · 常规温控', f => f.accessories?.peltier?.routine?.temperatureControl);
-  addValue('accessories.peltier.routine.externalProbe', 'Peltier · 常规外部探头', f => f.accessories?.peltier?.routine?.externalProbe);
-  addDraft('accessories.peltier.ptck.errorRangeC', 'Peltier · PTCK 容差 (°C)', f => readPeltierDraftValue(f, 'ptck.errorRangeC'));
-  addValue('accessories.peltier.ptck.monitor', 'Peltier · PTCK 监测', f => f.accessories?.peltier?.ptck?.monitor);
-  addValue('accessories.peltier.ptck.displayBlock', 'Peltier · PTCK 显示温控块', f => f.accessories?.peltier?.ptck?.displayBlock);
-  addValue('accessories.peltier.ptck.displayProbe1', 'Peltier · PTCK 显示探头 1', f => f.accessories?.peltier?.ptck?.displayProbe1);
-  addValue('accessories.peltier.ptck.displayProbe2', 'Peltier · PTCK 显示探头 2', f => f.accessories?.peltier?.ptck?.displayProbe2);
-  addValue('accessories.peltier.ptck.predicted', 'Peltier · PTCK 预测模式', f => f.accessories?.peltier?.ptck?.predicted);
-  addDraft('accessories.peltier.ptck.correction.startC', 'Peltier · 校准起始温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.startC'));
-  addDraft('accessories.peltier.ptck.correction.endC', 'Peltier · 校准结束温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.endC'));
-  addDraft('accessories.peltier.ptck.correction.intervalC', 'Peltier · 校准间隔温度 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.intervalC'));
-  addDraft('accessories.peltier.ptck.correction.errorRangeC', 'Peltier · 校准容差 (°C)', f => readPeltierDraftValue(f, 'ptck.correction.errorRangeC'));
-  addValue('accessories.peltier.ptck.correction.probe', 'Peltier · 校准探头', f => f.accessories?.peltier?.ptck?.correction?.probe);
-  addValue('accessories.peltier.ptck.correction.precise', 'Peltier · 校准精确模式', f => f.accessories?.peltier?.ptck?.correction?.precise);
-  addDraft('accessories.peltier.ptck.correction.rateCPerMin', 'Peltier · 校准升温速率 (°C/min)', f => readPeltierDraftValue(f, 'ptck.correction.rateCPerMin'));
-  addDraft('accessories.peltier.ptck.correction.holdMinutes', 'Peltier · 校准保持时间 (min)', f => readPeltierDraftValue(f, 'ptck.correction.holdMinutes'));
-  addDraft('accessories.peltier.ptck.correction.waitMinutes', 'Peltier · 校准等待时间 (min)', f => readPeltierDraftValue(f, 'ptck.correction.waitMinutes'));
+  addValue('accessories.peltier.enabled', i18n.t('methods:conflictDialog.labels.accPeltierEnabled'), f => f.accessories?.peltier?.enabled);
+  addValue('accessories.peltier.kind', i18n.t('methods:conflictDialog.labels.accPeltierKind'), f => f.accessories?.peltier?.kind);
+  addDraft('accessories.peltier.targetTemperatureC', i18n.t('methods:conflictDialog.labels.accPeltierTargetTemp'), f => readPeltierDraftValue(f, 'targetTemperatureC'));
+  addValue('accessories.peltier.description', i18n.t('methods:conflictDialog.labels.accPeltierDescription'), f => f.accessories?.peltier?.description);
+  addValue('accessories.peltier.routine.temperatureControl', i18n.t('methods:conflictDialog.labels.accPeltierRoutineControl'), f => f.accessories?.peltier?.routine?.temperatureControl);
+  addValue('accessories.peltier.routine.externalProbe', i18n.t('methods:conflictDialog.labels.accPeltierRoutineProbe'), f => f.accessories?.peltier?.routine?.externalProbe);
+  addDraft('accessories.peltier.ptck.errorRangeC', i18n.t('methods:conflictDialog.labels.accPeltierPtckError'), f => readPeltierDraftValue(f, 'ptck.errorRangeC'));
+  addValue('accessories.peltier.ptck.monitor', i18n.t('methods:conflictDialog.labels.accPeltierPtckMonitor'), f => f.accessories?.peltier?.ptck?.monitor);
+  addValue('accessories.peltier.ptck.displayBlock', i18n.t('methods:conflictDialog.labels.accPeltierPtckDisplayBlock'), f => f.accessories?.peltier?.ptck?.displayBlock);
+  addValue('accessories.peltier.ptck.displayProbe1', i18n.t('methods:conflictDialog.labels.accPeltierPtckDisplayProbe1'), f => f.accessories?.peltier?.ptck?.displayProbe1);
+  addValue('accessories.peltier.ptck.displayProbe2', i18n.t('methods:conflictDialog.labels.accPeltierPtckDisplayProbe2'), f => f.accessories?.peltier?.ptck?.displayProbe2);
+  addValue('accessories.peltier.ptck.predicted', i18n.t('methods:conflictDialog.labels.accPeltierPtckPredicted'), f => f.accessories?.peltier?.ptck?.predicted);
+  addDraft('accessories.peltier.ptck.correction.startC', i18n.t('methods:conflictDialog.labels.accPeltierCorrStart'), f => readPeltierDraftValue(f, 'ptck.correction.startC'));
+  addDraft('accessories.peltier.ptck.correction.endC', i18n.t('methods:conflictDialog.labels.accPeltierCorrEnd'), f => readPeltierDraftValue(f, 'ptck.correction.endC'));
+  addDraft('accessories.peltier.ptck.correction.intervalC', i18n.t('methods:conflictDialog.labels.accPeltierCorrInterval'), f => readPeltierDraftValue(f, 'ptck.correction.intervalC'));
+  addDraft('accessories.peltier.ptck.correction.errorRangeC', i18n.t('methods:conflictDialog.labels.accPeltierCorrError'), f => readPeltierDraftValue(f, 'ptck.correction.errorRangeC'));
+  addValue('accessories.peltier.ptck.correction.probe', i18n.t('methods:conflictDialog.labels.accPeltierCorrProbe'), f => f.accessories?.peltier?.ptck?.correction?.probe);
+  addValue('accessories.peltier.ptck.correction.precise', i18n.t('methods:conflictDialog.labels.accPeltierCorrPrecise'), f => f.accessories?.peltier?.ptck?.correction?.precise);
+  addDraft('accessories.peltier.ptck.correction.rateCPerMin', i18n.t('methods:conflictDialog.labels.accPeltierCorrRate'), f => readPeltierDraftValue(f, 'ptck.correction.rateCPerMin'));
+  addDraft('accessories.peltier.ptck.correction.holdMinutes', i18n.t('methods:conflictDialog.labels.accPeltierCorrHold'), f => readPeltierDraftValue(f, 'ptck.correction.holdMinutes'));
+  addDraft('accessories.peltier.ptck.correction.waitMinutes', i18n.t('methods:conflictDialog.labels.accPeltierCorrWait'), f => readPeltierDraftValue(f, 'ptck.correction.waitMinutes'));
 
-  addValue('accessories.sipper.enabled', 'Sipper · 启用', f => f.accessories?.sipper?.enabled);
-  addValue('accessories.sipper.flush', 'Sipper · 进样后冲洗', f => f.accessories?.sipper?.flush);
-  addValue('accessories.sipper.promptBeforeFlushing', 'Sipper · 冲洗前提示', f => f.accessories?.sipper?.promptBeforeFlushing);
-  addDraft('accessories.sipper.fillSeconds', 'Sipper · 吸样时间 (s)', f => readSipperDraftValue(f, 'fillSeconds'));
-  addDraft('accessories.sipper.purgeSeconds', 'Sipper · 冲洗/归位时间 (s)', f => readSipperDraftValue(f, 'purgeSeconds'));
-  addDraft('accessories.sipper.delaySeconds', 'Sipper · 延迟时间 (s)', f => readSipperDraftValue(f, 'delaySeconds'));
-  addDraft('accessories.sipper.pumpSpeedRpm', 'Sipper 泵速 (rpm)', f => readSipperDraftValue(f, 'pumpSpeedRpm'), true);
-  addValue('accessories.sipper.description', 'Sipper · 说明', f => f.accessories?.sipper?.description);
+  addValue('accessories.sipper.enabled', i18n.t('methods:conflictDialog.labels.accSipperEnabled'), f => f.accessories?.sipper?.enabled);
+  addValue('accessories.sipper.flush', i18n.t('methods:conflictDialog.labels.accSipperFlush'), f => f.accessories?.sipper?.flush);
+  addValue('accessories.sipper.promptBeforeFlushing', i18n.t('methods:conflictDialog.labels.accSipperPrompt'), f => f.accessories?.sipper?.promptBeforeFlushing);
+  addDraft('accessories.sipper.fillSeconds', i18n.t('methods:conflictDialog.labels.accSipperFillSeconds'), f => readSipperDraftValue(f, 'fillSeconds'));
+  addDraft('accessories.sipper.purgeSeconds', i18n.t('methods:conflictDialog.labels.accSipperPurgeSeconds'), f => readSipperDraftValue(f, 'purgeSeconds'));
+  addDraft('accessories.sipper.delaySeconds', i18n.t('methods:conflictDialog.labels.accSipperDelaySeconds'), f => readSipperDraftValue(f, 'delaySeconds'));
+  addDraft('accessories.sipper.pumpSpeedRpm', i18n.t('methods:conflictDialog.labels.accSipperPumpSpeed'), f => readSipperDraftValue(f, 'pumpSpeedRpm'), true);
+  addValue('accessories.sipper.description', i18n.t('methods:conflictDialog.labels.accSipperDescription'), f => f.accessories?.sipper?.description);
 
-  addValue('accessories.stirrer.enabled', 'Stirrer · 启用', f => f.accessories?.stirrer?.enabled);
-  addValue('accessories.stirrer.speed', 'Stirrer · 转速', f => f.accessories?.stirrer?.speed);
-  addValue('accessories.stirrer.description', 'Stirrer · 说明', f => f.accessories?.stirrer?.description);
+  addValue('accessories.stirrer.enabled', i18n.t('methods:conflictDialog.labels.accStirrerEnabled'), f => f.accessories?.stirrer?.enabled);
+  addValue('accessories.stirrer.speed', i18n.t('methods:conflictDialog.labels.accStirrerSpeed'), f => f.accessories?.stirrer?.speed);
+  addValue('accessories.stirrer.description', i18n.t('methods:conflictDialog.labels.accStirrerDescription'), f => f.accessories?.stirrer?.description);
 
   return rows;
 }
@@ -226,8 +229,8 @@ type ConflictItem = { id: string; label: string; fields: Record<string, unknown>
 
 function displayValue(value: unknown): string {
   if (value == null) return '—';
-  if (value === '') return '（空文本）';
-  if (typeof value === 'boolean') return value ? '启用' : '停用';
+  if (value === '') return i18n.t('methods:common.emptyText');
+  if (typeof value === 'boolean') return i18n.t(value ? 'methods:conflictDialog.enabled' : 'methods:conflictDialog.disabled');
   if (Array.isArray(value)) return JSON.stringify(value);
   return String(value);
 }
@@ -276,9 +279,11 @@ function collectionComparison(
     const next = items.filter(({ id }) => prevIds.has(id));
     return ordered.some(({ id }, index) => id !== next[index]?.id);
   }
-  add('order', '顺序', ['原顺序',
-    orderChange(versions[1], versions[0]) ? '已重新排序' : '原顺序',
-    orderChange(versions[2], versions[0]) ? '已重新排序' : '原顺序']);
+  const originalOrder = i18n.t('methods:conflictDialog.originalOrder');
+  const reordered = i18n.t('methods:conflictDialog.reordered');
+  add('order', i18n.t('methods:conflictDialog.orderField'), [originalOrder,
+    orderChange(versions[1], versions[0]) ? reordered : originalOrder,
+    orderChange(versions[2], versions[0]) ? reordered : originalOrder]);
 
   for (const id of ids) {
     const entities = [base.get(id), server.get(id), local.get(id)] as const;
@@ -302,8 +307,8 @@ function collectionComparison(
     }
   }
   if (omittedServer || omittedLocal) {
-    rows.push({ key: `${key}.more`, label: `${label} · 其余字段`, baseValue: '—',
-      serverValue: `${omittedServer} 项变更`, workingValue: `${omittedLocal} 项变更`,
+    rows.push({ key: `${key}.more`, label: `${label} · ${i18n.t('methods:conflictDialog.remainingFields')}`, baseValue: '—',
+      serverValue: i18n.t('methods:conflictDialog.moreChanges', { count: omittedServer }), workingValue: i18n.t('methods:conflictDialog.moreChanges', { count: omittedLocal }),
       serverChanged: omittedServer > 0, workingChanged: omittedLocal > 0, hasDiff: true });
   }
   return rows;
@@ -315,35 +320,36 @@ function sampleDisplayItems(fields: MethodFormFields, methodType: string): Confl
   // Attachment columns are not configurable in Format Table.
   const columns = samplePasteColumns(template, quantified, !quantified && methodType !== 'TimeDrive');
   const options = new Map(template.display?.columns.map(option => [option.columnId, option]));
+  const configField = i18n.t('methods:conflictDialog.configField');
   return projectSampleColumns(columns, template.display, true).filter(configurableSampleColumn).map(column => {
     const saved = options.get(column.id);
-    const visibility = saved?.hidden && !requiredDisplayColumn(column) ? '隐藏' : '显示';
+    const visibility = saved?.hidden && !requiredDisplayColumn(column) ? i18n.t('methods:conflictDialog.formatHidden') : i18n.t('methods:conflictDialog.formatVisible');
     const digits = saved?.digits;
     let precision = '';
     if (column.numeric) {
-      precision = ' · 自动（原样）';
+      precision = i18n.t('methods:conflictDialog.formatAuto');
       if (digits != null && Number.isInteger(digits) && digits <= 9) {
-        if (saved?.precisionMode === 'DecimalPlaces' && digits >= 0) precision = ` · ${digits} 位小数`;
-        if (saved?.precisionMode === 'SignificantFigures' && digits >= 1) precision = ` · ${digits} 位有效数字`;
+        if (saved?.precisionMode === 'DecimalPlaces' && digits >= 0) precision = i18n.t('methods:conflictDialog.formatDecimals', { digits });
+        if (saved?.precisionMode === 'SignificantFigures' && digits >= 1) precision = i18n.t('methods:conflictDialog.formatSigFigs', { digits });
       }
     }
-    const defaultFormat = column.numeric ? '显示 · 自动（原样）' : '显示';
-    return { id: column.id, label: column.title, fields: { 配置: visibility + precision }, defaults: { 配置: defaultFormat } };
+    const defaultFormat = column.numeric ? i18n.t('methods:conflictDialog.formatDefaultNumeric') : i18n.t('methods:conflictDialog.formatDefault');
+    return { id: column.id, label: column.title, fields: { [configField]: visibility + precision }, defaults: { [configField]: defaultFormat } };
   });
 }
 
 type CalibrationValue = string | boolean | undefined;
 type CalibrationValues = [CalibrationValue, CalibrationValue, CalibrationValue];
 
-const calibrationScalars = [
-  ['type', '校准类型'], ['curveType', '曲线拟合'], ['forceZero', '强制过原点'],
-  ['forceRecalibration', '强制定期重校准'], ['recalDaysInput', '重校准周期 (天)', true],
-  ['checkR2', '检查决定系数 (R²)'], ['r2Limit', 'R² 阈值', true],
-  ['checkStandardTolerance', '检查标准容差'], ['standardTolerance', '标准容差 (%)', true],
-  ['checkControlTolerance', '检查质控容差'], ['controlTolerance', '质控容差 (%)', true],
-  ['allowExtrapolation', '允许外推'], ['standardLevel', '标准水平', true],
-  ['factor', '校准因子', true], ['slope', '斜率', true], ['intercept', '截距', true],
-] as const satisfies readonly (readonly [Exclude<keyof CalibrationFields, 'standards'>, string, true?])[];
+const calibrationScalarKeys = [
+  ['type', 'methods:conflictDialog.labels.calType'], ['curveType', 'methods:conflictDialog.labels.calCurveType'], ['forceZero', 'methods:conflictDialog.labels.calForceZero'],
+  ['forceRecalibration', 'methods:conflictDialog.labels.calForceRecalibration'], ['recalDaysInput', 'methods:conflictDialog.labels.calRecalDays', true],
+  ['checkR2', 'methods:conflictDialog.labels.calCheckR2'], ['r2Limit', 'methods:conflictDialog.labels.calR2Limit', true],
+  ['checkStandardTolerance', 'methods:conflictDialog.labels.calCheckStandardTolerance'], ['standardTolerance', 'methods:conflictDialog.labels.calStandardTolerance', true],
+  ['checkControlTolerance', 'methods:conflictDialog.labels.calCheckControlTolerance'], ['controlTolerance', 'methods:conflictDialog.labels.calControlTolerance', true],
+  ['allowExtrapolation', 'methods:conflictDialog.labels.calAllowExtrapolation'], ['standardLevel', 'methods:conflictDialog.labels.calStandardLevel', true],
+  ['factor', 'methods:conflictDialog.labels.calFactor', true], ['slope', 'methods:conflictDialog.labels.calSlope', true], ['intercept', 'methods:conflictDialog.labels.calIntercept', true],
+] as const satisfies readonly (readonly [Exclude<keyof CalibrationFields, 'standards'>, `methods:conflictDialog.labels.${string}`, true?])[];
 
 function calibrationDeltaRow(
   key: string, label: string, values: CalibrationValues, numeric = false, limit?: CalibrationLimitInput,
@@ -381,12 +387,12 @@ function calibrationComparison(versions: [MethodFormFields, MethodFormFields, Me
   if (settings.every((value) => value === undefined)) return [];
   const results: ConflictComparisonRow[] = [];
   const addScalar = (row: ConflictComparisonRow | undefined) => { if (row) results.push(row); };
-  addScalar(calibrationDeltaRow('calibration.present', '校准配置',
-    settings.map((setting) => setting ? '已配置' : undefined) as CalibrationValues));
-  for (const [key, label, numeric] of calibrationScalars) {
+  addScalar(calibrationDeltaRow('calibration.present', i18n.t('methods:conflictDialog.labels.calibrationPresent'),
+    settings.map((setting) => setting ? i18n.t('methods:conflictDialog.configured') : undefined) as CalibrationValues));
+  for (const [key, labelKey, numeric] of calibrationScalarKeys) {
     const limit = key === 'recalDaysInput' || key === 'r2Limit' || key === 'standardTolerance' || key === 'controlTolerance'
       ? key : undefined;
-    addScalar(calibrationDeltaRow(`calibration.${key}`, `校准 · ${label}`,
+    addScalar(calibrationDeltaRow(`calibration.${key}`, i18n.t('methods:conflictDialog.labels.calibrationPrefix', { label: i18n.t(labelKey) }),
       settings.map((setting) => setting?.[key]) as CalibrationValues, numeric, limit));
   }
 
@@ -404,15 +410,15 @@ function calibrationComparison(versions: [MethodFormFields, MethodFormFields, Me
     if (samples.every((entry) => !entry?.standard)) continue;
     const label = samples.find((entry) => entry !== undefined)!.label;
     const key = `calibration.standards.${id}`;
-    addStandard(calibrationDeltaRow(`${key}.response`, `校准 · ${label} · 响应`,
+    addStandard(calibrationDeltaRow(`${key}.response`, i18n.t('methods:conflictDialog.labels.calibrationStandardResponse', { label }),
       samples.map((entry) => entry?.standard?.response ?? undefined) as CalibrationValues, true));
     // An absent response entry for an existing standard is not an exclusion change.
-    addStandard(calibrationDeltaRow(`${key}.excluded`, `校准 · ${label} · 排除`,
+    addStandard(calibrationDeltaRow(`${key}.excluded`, i18n.t('methods:conflictDialog.labels.calibrationStandardExcluded', { label }),
       samples.map((entry) => entry?.standard?.excluded ?? false) as CalibrationValues));
   }
   if (omittedServer || omittedLocal) {
-    results.push({ key: 'calibration.standards.more', label: '校准 · 其余标准字段', baseValue: '—',
-      serverValue: `${omittedServer} 项变更`, workingValue: `${omittedLocal} 项变更`,
+    results.push({ key: 'calibration.standards.more', label: i18n.t('methods:conflictDialog.remainingStandards'), baseValue: '—',
+      serverValue: i18n.t('methods:conflictDialog.moreChanges', { count: omittedServer }), workingValue: i18n.t('methods:conflictDialog.moreChanges', { count: omittedLocal }),
       serverChanged: omittedServer > 0, workingChanged: omittedLocal > 0, hasDiff: true });
   }
   return results;
@@ -434,84 +440,99 @@ export function buildConflictComparisonRows(
     numeric?: boolean;
     format: (fields: MethodFormFields) => string;
   }> = [
-    { key: 'name', label: '方法名称', format: (f: MethodFormFields) => formatOptionalText(f.name) },
-    { key: 'description', label: '方法说明', format: (f: MethodFormFields) => formatOptionalText(f.description) },
+    { key: 'name', label: i18n.t('methods:conflictDialog.labels.name'), format: (f: MethodFormFields) => formatOptionalText(f.name) },
+    { key: 'description', label: i18n.t('methods:conflictDialog.labels.description'), format: (f: MethodFormFields) => formatOptionalText(f.description) },
     ...([baseFields, serverFields, workingFields].some(f => f.sampleTemplate?.preparationMode) ? [{
-      key: 'preparationMode', label: '样品制备方式',
-      format: (f: MethodFormFields) => f.sampleTemplate?.preparationMode === 'DissolvedAndDilution' ? '溶解固体加稀释' :
-        f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? '溶解固体' :
-        f.sampleTemplate?.preparationMode === 'Concentration' ? '手工浓度（保留制备配置）' : '手工浓度',
+      key: 'preparationMode', label: i18n.t('methods:conflictDialog.labels.preparationMode'),
+      format: (f: MethodFormFields) => i18n.t(
+        f.sampleTemplate?.preparationMode === 'DissolvedAndDilution' ? 'methods:conflictDialog.prepDilution' :
+        f.sampleTemplate?.preparationMode === 'DissolvedSolid' ? 'methods:conflictDialog.prepDissolved' :
+        f.sampleTemplate?.preparationMode === 'Concentration' ? 'methods:conflictDialog.prepManualPreserved' : 'methods:conflictDialog.prepManual',
+      ),
     }] : []),
     ...([baseFields, serverFields, workingFields].some(f => f.sampleTemplate?.replicatesPerSample != null) ? [{
-      key: 'replicatesPerSample', label: '每样品重复次数', numeric: true,
+      key: 'replicatesPerSample', label: i18n.t('methods:conflictDialog.labels.replicatesPerSample'), numeric: true,
       format: (f: MethodFormFields) => f.sampleTemplate?.replicatesPerSample == null
         ? '—' : String(f.sampleTemplate.replicatesPerSample),
     }] : []),
     ...(localBase.configuration.methodType === 'ScanningQuant' || localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant' ? [] : localBase.configuration.methodType === 'ThermalDenaturation' ? [{
-      key: 'thermalWavelength', label: '采集波长', numeric: true,
+      key: 'thermalWavelength', label: i18n.t('methods:conflictDialog.labels.thermalWavelength'), numeric: true,
       format: (f: MethodFormFields) => formatWavelengthValue(f.thermalWavelengthInput ?? ''),
     }] : localBase.configuration.methodType === 'TimeDrive' ? [
-      { key: 'wavelengthNm', label: '波长 (nm)', format: (f: MethodFormFields) => f.timeDrive?.values.wavelengthNm ?? '—' },
-      { key: 'durationSeconds', label: '时长 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.durationSeconds ?? '—' },
-      { key: 'durationDisplayUnit', label: '时长单位', format: (f: MethodFormFields) => f.timeDrive?.durationDisplayUnit ?? 's' },
-      { key: 'intervalSeconds', label: '采样间隔 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.intervalSeconds ?? '—' },
-      { key: 'responseSeconds', label: '响应时间 (s)', format: (f: MethodFormFields) => f.timeDrive?.values.responseSeconds ?? '—' },
-      { key: 'rateMode', label: '速率分析模式', format: (f: MethodFormFields) => f.timeDrive?.rateMode ?? 'None' },
-      { key: 'rateEndpoint', label: '终点模式与时间', format: (f: MethodFormFields) => {
+      { key: 'wavelengthNm', label: i18n.t('methods:conflictDialog.labels.wavelengthNm'), format: (f: MethodFormFields) => f.timeDrive?.values.wavelengthNm ?? '—' },
+      { key: 'durationSeconds', label: i18n.t('methods:conflictDialog.labels.durationSeconds'), format: (f: MethodFormFields) => f.timeDrive?.values.durationSeconds ?? '—' },
+      { key: 'durationDisplayUnit', label: i18n.t('methods:conflictDialog.labels.durationDisplayUnit'), format: (f: MethodFormFields) => f.timeDrive?.durationDisplayUnit ?? 's' },
+      { key: 'intervalSeconds', label: i18n.t('methods:conflictDialog.labels.intervalSeconds'), format: (f: MethodFormFields) => f.timeDrive?.values.intervalSeconds ?? '—' },
+      { key: 'responseSeconds', label: i18n.t('methods:conflictDialog.labels.responseSeconds'), format: (f: MethodFormFields) => f.timeDrive?.values.responseSeconds ?? '—' },
+      { key: 'rateMode', label: i18n.t('methods:conflictDialog.labels.rateMode'), format: (f: MethodFormFields) => f.timeDrive?.rateMode ?? 'None' },
+      { key: 'rateEndpoint', label: i18n.t('methods:conflictDialog.labels.rateEndpoint'), format: (f: MethodFormFields) => {
         const time = f.timeDrive;
         return time?.rateMode === 'Endpoint' ? `${time.endpointMode ?? 'Automatic'} · ${time.values['rate.endpointSeconds']}` : '—';
       } },
-      { key: 'rateSlope', label: '斜率区间 (s)', format: (f: MethodFormFields) => f.timeDrive?.rateMode === 'Slope'
+      { key: 'rateSlope', label: i18n.t('methods:conflictDialog.labels.rateSlope'), format: (f: MethodFormFields) => f.timeDrive?.rateMode === 'Slope'
         ? `${f.timeDrive.values['rate.startSeconds']} → ${f.timeDrive.values['rate.endSeconds']}` : '—' },
-      { key: 'rateBaseline', label: '基线区间 (s)', format: (f: MethodFormFields) => f.timeDrive &&
+      { key: 'rateBaseline', label: i18n.t('methods:conflictDialog.labels.rateBaseline'), format: (f: MethodFormFields) => f.timeDrive &&
         (f.timeDrive.useBaseline || f.timeDrive.endpointMode === 'BaselineCorrected')
         ? `${f.timeDrive.values['rate.baselineStartSeconds']} → ${f.timeDrive.values['rate.baselineEndSeconds']}` : '—' },
-      { key: 'rateEnzyme', label: '酶活性', format: (f: MethodFormFields) => f.timeDrive?.calculateEnzyme
+      { key: 'rateEnzyme', label: i18n.t('methods:conflictDialog.labels.rateEnzyme'), format: (f: MethodFormFields) => f.timeDrive?.calculateEnzyme
         ? `${f.timeDrive.enzymeName} · ${f.timeDrive.enzymeUnit} · ${f.timeDrive.values['rate.enzymeFactor']}` : '—' },
-      { key: 'rateSubstrate', label: '底物浓度', format: (f: MethodFormFields) => f.timeDrive?.calculateSubstrate
+      { key: 'rateSubstrate', label: i18n.t('methods:conflictDialog.labels.rateSubstrate'), format: (f: MethodFormFields) => f.timeDrive?.calculateSubstrate
         ? `${f.timeDrive.substrateName} · ${f.timeDrive.substrateUnit} · ${f.timeDrive.values['rate.substrateMolarMass']} / ${f.timeDrive.values['rate.substratePathLengthCm']} / ${f.timeDrive.values['rate.substrateExtinction']}` : '—' },
     ] : [
-    { key: 'startWavelengthNm', label: '起始波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.startWavelengthInput) },
-    { key: 'endWavelengthNm', label: '结束波长', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.endWavelengthInput) },
-    { key: 'intervalNm', label: '采点间隔', numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.intervalInput) },
-    { key: 'scanSpeedCode', label: '扫描速度', numeric: true, format: (f: MethodFormFields) => isReference ? `${f.scanSpeedCode} nm/min` : formatSpeedValue(f.scanSpeedCode, capabilities) },
-    { key: 'measurementMode', label: '测量模式', format: (f: MethodFormFields) => formatMeasurementMode(f.measurementMode, capabilities) },
-    { key: 'slitBandwidthNm', label: '狭缝带宽', numeric: true, format: (f: MethodFormFields) => formatSlitValue(f.slitBandwidthNm) },
-    { key: 'uvLampEnabled', label: 'UV 灯', format: (f: MethodFormFields) => formatLampState(f.uvLampEnabled) },
-    { key: 'visibleLampEnabled', label: '可见光灯', format: (f: MethodFormFields) => formatLampState(f.visibleLampEnabled) },
-    { key: 'lampSwitchWavelengthNm', label: '灯切换波长', numeric: true, format: formatLampSwitchValue },
+    { key: 'startWavelengthNm', label: i18n.t('methods:conflictDialog.labels.startWavelengthNm'), numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.startWavelengthInput) },
+    { key: 'endWavelengthNm', label: i18n.t('methods:conflictDialog.labels.endWavelengthNm'), numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.endWavelengthInput) },
+    { key: 'intervalNm', label: i18n.t('methods:conflictDialog.labels.intervalNm'), numeric: true, format: (f: MethodFormFields) => formatWavelengthValue(f.intervalInput) },
+    { key: 'scanSpeedCode', label: i18n.t('methods:conflictDialog.labels.scanSpeedCode'), numeric: true, format: (f: MethodFormFields) => isReference ? `${f.scanSpeedCode} nm/min` : formatSpeedValue(f.scanSpeedCode, capabilities) },
+    { key: 'measurementMode', label: i18n.t('methods:conflictDialog.labels.measurementMode'), format: (f: MethodFormFields) => formatMeasurementMode(f.measurementMode, capabilities) },
+    { key: 'slitBandwidthNm', label: i18n.t('methods:conflictDialog.labels.slitBandwidthNm'), numeric: true, format: (f: MethodFormFields) => formatSlitValue(f.slitBandwidthNm) },
+    { key: 'uvLampEnabled', label: i18n.t('methods:conflictDialog.labels.uvLampEnabled'), format: (f: MethodFormFields) => formatLampState(f.uvLampEnabled) },
+    { key: 'visibleLampEnabled', label: i18n.t('methods:conflictDialog.labels.visibleLampEnabled'), format: (f: MethodFormFields) => formatLampState(f.visibleLampEnabled) },
+    { key: 'lampSwitchWavelengthNm', label: i18n.t('methods:conflictDialog.labels.lampSwitchWavelengthNm'), numeric: true, format: formatLampSwitchValue },
     ]),
   ];
 
   if (localBase.configuration.methodType === 'ScanningQuant') {
-    for (const [key, label] of [
-      ['startWavelengthInput', '起始波长 (nm)'], ['endWavelengthInput', '结束波长 (nm)'], ['intervalInput', '采点间隔 (nm)'],
-    ] as const) specs.push({ key, label, numeric: true, format: f => formatOptionalText(f[key]) });
-    for (const [key, label] of [
-      ['speedInput', '扫描速度 (nm/min)'], ['componentName', '分析物名称'], ['concentrationUnit', '浓度单位'],
-      ['ordinateMode', '信号类型'], ['signalStartNm', '信号起始波长'], ['signalEndNm', '信号结束波长'],
-      ['baselineMode', '基线模式'], ['basePoint1Nm', '基线点 1'], ['basePoint2Nm', '基线点 2'],
-    ] as const) specs.push({ key, label, format: f => formatOptionalText(f.scanningQuant?.[key] ?? '') });
+    for (const [key, labelKey] of [
+      ['startWavelengthInput', 'methods:conflictDialog.labels.startWavelengthInput'],
+      ['endWavelengthInput', 'methods:conflictDialog.labels.endWavelengthInput'],
+      ['intervalInput', 'methods:conflictDialog.labels.intervalInput'],
+    ] as const) specs.push({ key, label: i18n.t(labelKey), numeric: true, format: f => formatOptionalText(f[key]) });
+    for (const [key, labelKey] of [
+      ['speedInput', 'methods:conflictDialog.labels.speedInput'],
+      ['componentName', 'methods:conflictDialog.labels.componentName'],
+      ['concentrationUnit', 'methods:conflictDialog.labels.concentrationUnit'],
+      ['ordinateMode', 'methods:conflictDialog.labels.ordinateMode'],
+      ['signalStartNm', 'methods:conflictDialog.labels.signalStartNm'],
+      ['signalEndNm', 'methods:conflictDialog.labels.signalEndNm'],
+      ['baselineMode', 'methods:conflictDialog.labels.baselineMode'],
+      ['basePoint1Nm', 'methods:conflictDialog.labels.basePoint1Nm'],
+      ['basePoint2Nm', 'methods:conflictDialog.labels.basePoint2Nm'],
+    ] as const) specs.push({ key, label: i18n.t(labelKey), format: f => formatOptionalText(f.scanningQuant?.[key] ?? '') });
   } else if (localBase.configuration.methodType === 'WavelengthQuant') {
-    for (const [key, label] of [
-      ['componentName', '分析物名称'], ['concentrationUnit', '浓度单位'],
-      ['ordinateMode', '信号类型'], ['baselineMode', '基线模式'],
-    ] as const) specs.push({ key, label, format: f => formatOptionalText(f.wavelengthQuant?.quant?.[key] ?? '') });
+    for (const [key, labelKey] of [
+      ['componentName', 'methods:conflictDialog.labels.componentName'],
+      ['concentrationUnit', 'methods:conflictDialog.labels.concentrationUnit'],
+      ['ordinateMode', 'methods:conflictDialog.labels.ordinateMode'],
+      ['baselineMode', 'methods:conflictDialog.labels.baselineMode'],
+    ] as const) specs.push({ key, label: i18n.t(labelKey), format: f => formatOptionalText(f.wavelengthQuant?.quant?.[key] ?? '') });
     const boundText = (f: MethodFormFields, id?: string | null) => {
       if (!id) return '—';
       const row = f.wavelengthRows?.find(row => row.id === id);
-      return row ? `${formatWavelengthValue(row.input)} (${id})` : `引用不可用 (${id})`;
+      return row ? `${formatWavelengthValue(row.input)} (${id})` : i18n.t('methods:conflictDialog.refUnavailable', { id });
     };
-    specs.push({ key: 'analyticalWavelengthId', label: '定量波长绑定',
+    specs.push({ key: 'analyticalWavelengthId', label: i18n.t('methods:conflictDialog.labels.analyticalWavelengthId'),
       format: f => boundText(f, f.wavelengthQuant?.analyticalWavelengthId) });
-    for (const [key, label] of [['signalEndWavelengthId', '信号结束波长绑定'],
-      ['basePoint1WavelengthId', '基线点 1 绑定'], ['basePoint2WavelengthId', '基线点 2 绑定']] as const)
-      specs.push({ key, label, format: f => boundText(f, f.wavelengthQuant?.quant?.[key]) });
+    for (const [key, labelKey] of [
+      ['signalEndWavelengthId', 'methods:conflictDialog.labels.signalEndWavelengthId'],
+      ['basePoint1WavelengthId', 'methods:conflictDialog.labels.basePoint1WavelengthId'],
+      ['basePoint2WavelengthId', 'methods:conflictDialog.labels.basePoint2WavelengthId'],
+    ] as const)
+      specs.push({ key, label: i18n.t(labelKey), format: f => boundText(f, f.wavelengthQuant?.quant?.[key]) });
   }
   if (localBase.configuration.methodType === 'Scan') specs.push(
-    { key: 'cycles', label: '扫描周期', format: formatScanCycle },
-    { key: 'use100Baseline', label: '100%T / 0A 基线', format: (f) => formatLampState(f.use100Baseline) },
-    { key: 'use0Baseline', label: '0%T 基线', format: (f) => formatLampState(f.use0Baseline) },
+    { key: 'cycles', label: i18n.t('methods:conflictDialog.labels.cycles'), format: formatScanCycle },
+    { key: 'use100Baseline', label: i18n.t('methods:conflictDialog.labels.use100Baseline'), format: (f) => formatLampState(f.use100Baseline) },
+    { key: 'use0Baseline', label: i18n.t('methods:conflictDialog.labels.use0Baseline'), format: (f) => formatLampState(f.use0Baseline) },
   );
   const rows: ConflictComparisonRow[] = specs.map((spec) => {
     const baseValue = spec.format(baseFields);
@@ -534,25 +555,26 @@ export function buildConflictComparisonRows(
   const compareAcross = <T,>(select: (fields: MethodFormFields) => T): [T, T, T] =>
     [select(baseFields), select(serverFields), select(workingFields)];
   rows.push(...accessoryComparisonRows([baseFields, serverFields, workingFields]));
+  const wavelengthField = i18n.t('methods:conflictDialog.wavelengthField');
   return [
     ...(localBase.configuration.methodType === 'ScanningQuant' || localBase.configuration.methodType === 'WavelengthQuant'
       ? calibrationComparison([baseFields, serverFields, workingFields]) : []),
     ...rows,
     ...((localBase.configuration.methodType === 'WavelengthProgram' || localBase.configuration.methodType === 'WavelengthQuant')
-      ? collectionComparison('wavelengthRows', '离散波长', compareAcross((f) => (f.wavelengthRows ?? [])
-        .map(({ id, input }) => ({ id, label: formatWavelengthValue(input), fields: { 波长: formatWavelengthValue(input) } }))))
+      ? collectionComparison('wavelengthRows', i18n.t('methods:conflictDialog.labels.discreteWavelengths'), compareAcross((f) => (f.wavelengthRows ?? [])
+        .map(({ id, input }) => ({ id, label: formatWavelengthValue(input), fields: { [wavelengthField]: formatWavelengthValue(input) } }))))
       : []),
-    ...collectionComparison('thermalRamp', '温度阶段', compareAcross((f) => (f.thermalRows ?? [])
+    ...collectionComparison('thermalRamp', i18n.t('methods:conflictDialog.labels.thermalRamp'), compareAcross((f) => (f.thermalRows ?? [])
       .map(({ id, savedSeconds: _savedSeconds, ...fields }, index) => ({ id, label: String(index + 1), fields })))),
-    ...collectionComparison('sampleColumns', '样品列', compareAcross((f) => (f.sampleTemplate?.columns ?? [])
+    ...collectionComparison('sampleColumns', i18n.t('methods:conflictDialog.labels.sampleColumns'), compareAcross((f) => (f.sampleTemplate?.columns ?? [])
       .map(({ id, name, ...fields }) => ({ id, label: name, fields: { name, ...fields } })))),
     // Sample-column membership is already shown by the schema comparison.
-    ...collectionComparison('sampleDisplay', '列显示格式',
+    ...collectionComparison('sampleDisplay', i18n.t('methods:conflictDialog.labels.sampleDisplay'),
       compareAcross((f) => sampleDisplayItems(f, localBase.configuration.methodType)), false),
-    ...collectionComparison('sampleRows', '样品行', compareAcross((f) => (f.sampleTemplate?.rows ?? [])
+    ...collectionComparison('sampleRows', i18n.t('methods:conflictDialog.labels.sampleRows'), compareAcross((f) => (f.sampleTemplate?.rows ?? [])
       .map(({ id, sampleId, ...fields }) => ({ id, label: sampleId, fields: { sampleId, ...fields } })))),
     ...(['preProcessChain', 'postProcessChain'] as const).flatMap((key) => collectionComparison(
-      key, key === 'preProcessChain' ? '预处理' : '后处理',
+      key, i18n.t(key === 'preProcessChain' ? 'methods:conflictDialog.preProcess' : 'methods:conflictDialog.postProcess'),
       compareAcross((f) => (f.processing?.[key] ?? []).map(({ id, type, ...fields }) =>
         ({ id, label: type, fields: { type, ...fields } }))))),
   ];
@@ -585,6 +607,7 @@ export function MethodVersionConflictDialog({
   onSaveAsNewDraft,
   onExited,
 }: MethodVersionConflictDialogProps) {
+  const { t } = useTranslation('methods');
   const [reloadVersion, setReloadVersion] = useState<number | null>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const confirmingReload = reloadVersion !== null && reloadVersion === conflict?.serverDraft.draftVersion;
@@ -611,10 +634,10 @@ export function MethodVersionConflictDialog({
   }
 
   const { localBase, serverDraft, operation } = conflict;
-  const operationLabel = operation === 'publish' ? '发布冲突' : '保存冲突';
+  const operationLabel = t(operation === 'publish' ? 'conflictDialog.publishConflict' : 'conflictDialog.saveConflict');
   const latestPublished = serverDraft.latestPublishedRevision
     ? `V${serverDraft.latestPublishedRevision.revisionNumber}`
-    : '尚未发布';
+    : t('conflictDialog.notPublished');
 
   return (
     <Dialog
@@ -643,28 +666,16 @@ export function MethodVersionConflictDialog({
         <MergeTypeOutlinedIcon color="error" fontSize="small" sx={{ mt: 0.35 }} />
         <Box>
           <Typography component="span" variant="h2" sx={{ display: 'block' }}>
-            {operationLabel}：服务端草稿版本已更新
+            {t('conflictDialog.title', { operation: operationLabel })}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-            方法{' '}
-            <Box
-              component="code"
-              sx={{
-                ...typography.code,
-                px: 0.5,
-                py: 0.125,
-                bgcolor: 'var(--wb-subtle)',
-                border: '1px solid var(--wb-rule)',
-                borderRadius: '2px',
-              }}
-            >
-              {serverDraft.methodCode} · {serverDraft.name}
-            </Box>{' '}
-            在您编辑期间已被更新至{' '}
-            <Box component="strong" sx={{ color: 'text.primary' }}>
-              v{serverDraft.draftVersion}
-            </Box>
-            （本地基准为 v{localBase.draftVersion} · 最新发布 {latestPublished}）。
+            {t('conflictDialog.summary', {
+              code: serverDraft.methodCode,
+              name: serverDraft.name,
+              serverVersion: serverDraft.draftVersion,
+              baseVersion: localBase.draftVersion,
+              published: latestPublished,
+            })}
           </Typography>
         </Box>
       </DialogTitle>
@@ -673,11 +684,11 @@ export function MethodVersionConflictDialog({
         <Stack spacing={1.5}>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
             <Typography variant="caption" color="text.secondary">
-              字段级对比（共 {rows.length} 项，其中 {changedCount} 项存在差异）
+              {t('conflictDialog.diffSummary', { total: rows.length, changed: changedCount })}
             </Typography>
             <Stack direction="row" spacing={1}>
-              <Chip size="small" variant="outlined" color="warning" label="服务端已更新" />
-              <Chip size="small" variant="outlined" color="primary" label="工作副本已修改" />
+              <Chip size="small" variant="outlined" color="warning" label={t('conflictDialog.legendServer')} />
+              <Chip size="small" variant="outlined" color="primary" label={t('conflictDialog.legendLocal')} />
             </Stack>
           </Box>
 
@@ -688,18 +699,18 @@ export function MethodVersionConflictDialog({
               borderRadius: '2px',
             }}
           >
-            <Table size="small" stickyHeader aria-label="版本冲突字段对比">
+            <Table size="small" stickyHeader aria-label={t('conflictDialog.tableAria')}>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={{ bgcolor: 'background.default', fontWeight: 600 }}>参数</TableCell>
+                  <TableCell sx={{ bgcolor: 'background.default', fontWeight: 600 }}>{t('conflictDialog.colParam')}</TableCell>
                   <TableCell sx={{ bgcolor: 'background.default', fontWeight: 600 }}>
-                    本地基准 (v{localBase.draftVersion})
+                    {t('conflictDialog.colBase', { version: localBase.draftVersion })}
                   </TableCell>
                   <TableCell sx={{ bgcolor: 'background.default', fontWeight: 600 }}>
-                    服务端最新 (v{serverDraft.draftVersion})
+                    {t('conflictDialog.colServer', { version: serverDraft.draftVersion })}
                   </TableCell>
                   <TableCell sx={{ bgcolor: 'background.default', fontWeight: 600 }}>
-                    当前工作副本
+                    {t('conflictDialog.colWorking')}
                   </TableCell>
                 </TableRow>
               </TableHead>
@@ -720,7 +731,7 @@ export function MethodVersionConflictDialog({
                             size="small"
                             variant="outlined"
                             color={row.serverChanged && row.workingChanged ? 'error' : row.serverChanged ? 'warning' : 'primary'}
-                            label={row.serverChanged && row.workingChanged ? '双向差异' : row.serverChanged ? '服务端变更' : '本地修改'}
+                            label={t(row.serverChanged && row.workingChanged ? 'conflictDialog.diffBoth' : row.serverChanged ? 'conflictDialog.diffServer' : 'conflictDialog.diffLocal')}
                             sx={{ height: 22, fontSize: 12 }}
                           />
                         )}
@@ -781,7 +792,7 @@ export function MethodVersionConflictDialog({
           >
             <ShieldOutlinedIcon color="warning" fontSize="small" />
             <Typography variant="body2" color="text.secondary">
-              系统不会静默覆盖服务端 v{serverDraft.draftVersion} 或丢弃您的当前工作副本；请显式选择处置方式。
+              {t('conflictDialog.safetyNotice', { version: serverDraft.draftVersion })}
             </Typography>
           </Box>
 
@@ -796,7 +807,7 @@ export function MethodVersionConflictDialog({
                     disabled={isResolving}
                     onClick={() => setReloadVersion(null)}
                   >
-                    返回
+                    {t('common.back')}
                   </Button>
                   <Button
                     size="small"
@@ -805,12 +816,12 @@ export function MethodVersionConflictDialog({
                     disabled={isResolving}
                     onClick={() => onConfirmReload(serverDraft.draftVersion)}
                   >
-                    {busy === 'reload' ? '重载中…' : '确认重载服务端版本'}
+                    {busy === 'reload' ? t('common.reloading') : t('conflictDialog.confirmReloadBtn')}
                   </Button>
                 </Stack>
               }
             >
-              确认放弃当前工作副本中的未保存修改，并重载服务端草稿版本 v{serverDraft.draftVersion}？
+              {t('conflictDialog.confirmReloadPrompt', { version: serverDraft.draftVersion })}
             </Alert>
           )}
 
@@ -825,7 +836,7 @@ export function MethodVersionConflictDialog({
           disabled={isResolving || confirmingReload}
           onClick={() => setReloadVersion(serverDraft.draftVersion)}
         >
-          重载服务端版本
+          {t('conflictDialog.reloadBtn')}
         </Button>
 
         <Stack direction="row" spacing={1}>
@@ -834,7 +845,7 @@ export function MethodVersionConflictDialog({
             disabled={isResolving}
             onClick={onCancelAndKeep}
           >
-            取消并保留
+            {t('conflictDialog.cancelAndKeep')}
           </Button>
           <Button
             variant="contained"
@@ -842,7 +853,7 @@ export function MethodVersionConflictDialog({
             title={copyUnavailable}
             onClick={onSaveAsNewDraft}
           >
-            {busy === 'saveAsNew' ? '另存中…' : '另存为新草稿'}
+            {busy === 'saveAsNew' ? t('conflictDialog.savingAsNew') : t('conflictDialog.saveAsNewDraft')}
           </Button>
         </Stack>
       </DialogActions>

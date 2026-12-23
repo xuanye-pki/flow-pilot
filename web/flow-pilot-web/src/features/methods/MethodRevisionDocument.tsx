@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { getActiveLocale } from '../../shared/i18n';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -17,7 +19,8 @@ import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { methodTypeLabel } from './methodTypes';
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const formatRevisionDate = (value: string) =>
+  new Intl.DateTimeFormat(getActiveLocale(), { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value));
 
 export interface MethodRevisionDocumentProps {
   revisionId: string;
@@ -25,6 +28,7 @@ export interface MethodRevisionDocumentProps {
 }
 
 export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocumentProps) {
+  const { t } = useTranslation('methods');
   const revQuery = useQuery({
     queryKey: ['methods', 'revision', revisionId],
     queryFn: () => api.getRevision(revisionId),
@@ -44,7 +48,7 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
     return (
       <Box sx={{ p: 'var(--wb-workspace-inset)' }}>
         <Typography role="status" color="text.secondary">
-          正在读取只读方法修订…
+          {t('revision.loading')}
         </Typography>
       </Box>
     );
@@ -54,10 +58,10 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
     return (
       <Stack spacing={1.5} sx={{ p: 'var(--wb-workspace-inset)', alignItems: 'flex-start' }}>
         <Alert severity="error">
-          无法读取方法修订：{revQuery.error instanceof ApiError ? revQuery.error.message : 'Server 不可达。'}
+          {t('revision.loadError', { message: revQuery.error instanceof ApiError ? revQuery.error.message : t('revision.serverUnreachable') })}
         </Alert>
         <Button variant="outlined" onClick={() => void revQuery.refetch()}>
-          重试
+          {t('common.retry')}
         </Button>
       </Stack>
     );
@@ -80,35 +84,35 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
 
   const speedDisplay = `${p.scanSpeedCode} · ${revision.scanSpeedNmPerMin} nm/min`;
   const modeDisplay = p.measurementMode === 'Absorbance'
-    ? '吸光度 (A)'
+    ? t('revision.modeAbsorbance')
     : p.measurementMode === 'PercentTransmittance'
-      ? '透射率 (%T)'
+      ? t('revision.modeTransmittance')
       : p.measurementMode;
 
   const rows: Array<{ label: string; value: string; mono?: boolean }> = [
-    { label: '起始波长', value: `${p.startWavelengthNm} nm`, mono: true },
-    { label: '结束波长', value: `${p.endWavelengthNm} nm`, mono: true },
-    { label: '采点间隔', value: `${p.intervalNm} nm`, mono: true },
-    { label: '扫描速度', value: speedDisplay, mono: true },
-    { label: '测量模式', value: modeDisplay },
-    { label: '结果单位', value: revision.resultUnit },
-    { label: '狭缝带宽', value: `${p.slitBandwidthNm} nm`, mono: true },
-    { label: 'UV 灯（氘灯）', value: p.uvLampEnabled ? '启用' : '关闭' },
-    { label: '可见光灯（钨灯）', value: p.visibleLampEnabled ? '启用' : '关闭' },
-    { label: '配置灯切换波长', value: p.lampSwitchWavelengthNm == null ? '未配置' : `${p.lampSwitchWavelengthNm} nm`, mono: p.lampSwitchWavelengthNm != null },
+    { label: t('revision.fields.startWavelength'), value: `${p.startWavelengthNm} nm`, mono: true },
+    { label: t('revision.fields.endWavelength'), value: `${p.endWavelengthNm} nm`, mono: true },
+    { label: t('revision.fields.interval'), value: `${p.intervalNm} nm`, mono: true },
+    { label: t('revision.fields.scanSpeed'), value: speedDisplay, mono: true },
+    { label: t('revision.fields.measurementMode'), value: modeDisplay },
+    { label: t('revision.fields.resultUnit'), value: revision.resultUnit },
+    { label: t('revision.fields.slitBandwidth'), value: `${p.slitBandwidthNm} nm`, mono: true },
+    { label: t('revision.fields.uvLamp'), value: p.uvLampEnabled ? t('revision.lampEnabled') : t('revision.lampDisabled') },
+    { label: t('revision.fields.visibleLamp'), value: p.visibleLampEnabled ? t('revision.lampEnabled') : t('revision.lampDisabled') },
+    { label: t('revision.fields.configuredLampSwitch'), value: p.lampSwitchWavelengthNm == null ? t('revision.notConfigured') : `${p.lampSwitchWavelengthNm} nm`, mono: p.lampSwitchWavelengthNm != null },
     {
-      label: '有效灯切换波长',
+      label: t('revision.fields.effectiveLampSwitch'),
       value: revision.effectiveLampSwitchWavelengthNm !== null && revision.effectiveLampSwitchWavelengthNm !== undefined
         ? `${revision.effectiveLampSwitchWavelengthNm} nm`
-        : '未生效（单灯模式）',
+        : t('revision.singleLampInactive'),
       mono: revision.effectiveLampSwitchWavelengthNm !== null && revision.effectiveLampSwitchWavelengthNm !== undefined,
     },
     ...(publication ? [
-      { label: '配置版本', value: String(publication.configuration.schemaVersion) },
-      { label: '能力依据', value: publication.capabilityVersion, mono: true },
-      { label: '校验规则', value: publication.validationVersion, mono: true },
-      { label: '发布者', value: publication.publishedBy ?? '未记录' },
-    ] : [{ label: '发布依据', value: '旧修订未保存来源' }]),
+      { label: t('revision.fields.schemaVersion'), value: String(publication.configuration.schemaVersion) },
+      { label: t('revision.fields.capabilityVersion'), value: publication.capabilityVersion, mono: true },
+      { label: t('revision.fields.validationVersion'), value: publication.validationVersion, mono: true },
+      { label: t('revision.fields.publishedBy'), value: publication.publishedBy ?? t('common.unrecorded') },
+    ] : [{ label: t('revision.fields.provenance'), value: t('revision.legacyNoProvenance') }]),
   ];
 
   return (
@@ -119,14 +123,14 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             {revision.methodName}
             <Chip size="small" label={revision.methodCode} sx={{ ...typography.code }} />
             <Chip size="small" color="primary" variant="outlined" label={`V${revision.revisionNumber}`} />
-            <Chip size="small" variant="outlined" label="只读修订" />
+            <Chip size="small" variant="outlined" label={t('revision.readOnlyBadge')} />
           </h1>
           <p>
             {methodTypeLabel(revision.methodType)} · {publication?.configuration.instrumentModel ?? 'Lambda 35 Peak'}
             <span>·</span>
-            发布时间：{dateFormat.format(new Date(revision.publishedAtUtc))}
+            {t('revision.publishedAt', { date: formatRevisionDate(revision.publishedAtUtc) })}
             <span>·</span>
-            预计采点：{revision.expectedPointCount} 点
+            {t('revision.expectedPoints', { count: revision.expectedPointCount })}
           </p>
         </div>
       </header>
@@ -134,19 +138,19 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
       <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
         <Stack spacing={2} sx={{ maxWidth: 720 }}>
           <Alert severity="info">
-            此文档为已发布方法修订的冻结只读副本（V{revision.revisionNumber}，来源草稿版本 {revision.draftVersion}）。后续编辑草稿或发布新版本不会更改此处参数。
+            {t('revision.frozenNotice', { revision: revision.revisionNumber, draftVersion: revision.draftVersion })}
           </Alert>
 
           {revision.methodDescription && (
             <Box sx={{ p: 1.5, border: '1px solid var(--wb-rule)', borderRadius: '2px' }}>
               <Typography variant="caption" color="text.secondary">
-                方法说明
+                {t('revision.descriptionLabel')}
               </Typography>
               <Typography variant="body1">{revision.methodDescription}</Typography>
             </Box>
           )}
 
-          <Table size="small" aria-label="冻结的 MP 波长扫描参数" sx={{ border: '1px solid var(--wb-rule)' }}>
+          <Table size="small" aria-label={t('revision.tableLabel')} sx={{ border: '1px solid var(--wb-rule)' }}>
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.label}>
@@ -160,7 +164,7 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
               ))}
               <TableRow>
                 <TableCell sx={{ width: 220, color: 'text.secondary', fontWeight: 500 }}>
-                  语义摘要
+                  {t('revision.semanticDigest')}
                 </TableCell>
                 <TableCell sx={{ ...typography.code, wordBreak: 'break-all' }}>
                   {revision.semanticDigest}

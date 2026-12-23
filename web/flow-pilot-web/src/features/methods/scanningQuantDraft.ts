@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import { peltierWireNumbers, type Peltier, type PeltierDecimalText } from './methodTemperature';
 import { samplerWireNumbers } from './methodAutoSampler';
@@ -53,9 +54,14 @@ export function fieldsFromQuant(config: ScanningQuantConfiguration, exact?: Scan
   };
 }
 
-const labels = { signalStartNm: '信号起始波长', signalEndNm: '信号结束波长', basePoint1Nm: '基线点 1', basePoint2Nm: '基线点 2' };
-type WavelengthKey = keyof typeof labels;
-const wavelengthKeys = Object.keys(labels) as WavelengthKey[];
+const labelKeys = {
+  signalStartNm: 'methods:scanningQuant.draft.signalStart',
+  signalEndNm: 'methods:scanningQuant.draft.signalEnd',
+  basePoint1Nm: 'methods:scanningQuant.draft.basePoint1',
+  basePoint2Nm: 'methods:scanningQuant.draft.basePoint2',
+} as const;
+type WavelengthKey = keyof typeof labelKeys;
+const wavelengthKeys = Object.keys(labelKeys) as WavelengthKey[];
 
 export function activeQuantWavelengths(value: ScanningQuantFields): Record<WavelengthKey, boolean> {
   return { signalStartNm: true, signalEndNm: value.ordinateMode !== 'Wavelength',
@@ -171,19 +177,19 @@ export function parseScanningQuant(base: ScanningQuantConfiguration,
   const issues: MethodValidationIssue[] = [];
   const add = (field: string, message: string) => issues.push({ severity: 'error', field, code: 'InvalidScanningQuantField', message });
   const { start, end, interval, speed } = readAcquisition(range, value.speedInput);
-  if (start === undefined) add(quantPaths.start, '起始波长须为 190–1100 nm 内可精确保存的数值。');
-  if (end === undefined || start === end) add(quantPaths.end, '结束波长须为 190–1100 nm 内可精确保存且不同于起点的数值。');
-  if (interval === undefined) add(quantPaths.interval, '请输入可精确保存且大于 0 的采点间隔。');
-  if (speed === undefined) add(quantPaths.speed, '请输入可精确保存且大于 0 的扫描速度。');
+  if (start === undefined) add(quantPaths.start, i18n.t('methods:scanningQuant.draft.invalidStart'));
+  if (end === undefined || start === end) add(quantPaths.end, i18n.t('methods:scanningQuant.draft.invalidEnd'));
+  if (interval === undefined) add(quantPaths.interval, i18n.t('methods:scanningQuant.draft.invalidInterval'));
+  if (speed === undefined) add(quantPaths.speed, i18n.t('methods:scanningQuant.draft.invalidSpeed'));
 
   const typed = Boolean(base.quant) || value.ordinateMode !== 'Wavelength' || value.baselineMode !== 'None' ||
     Boolean(value.componentName.trim()) || value.concentrationUnit !== 'ng/µL' ||
     Boolean(value.signalEndNm || value.basePoint1Nm || value.basePoint2Nm);
   const componentName = value.componentName.trim();
   if (typed && value.componentName.includes('\0'))
-    add(quantPaths.componentName, '分析物名称不能包含空字符。');
+    add(quantPaths.componentName, i18n.t('methods:scanningQuant.draft.componentNullChar'));
   else if (typed && (!componentName || componentName.length > 200))
-    add(quantPaths.componentName, '请输入 1–200 字的分析物名称。');
+    add(quantPaths.componentName, i18n.t('methods:scanningQuant.draft.componentLength'));
   const active = activeQuantWavelengths(value);
   const wavelengths = {} as Record<WavelengthKey, string | null>;
   const [lo, hi] = start && end ? ((compareNumberDrafts(start, end) ?? 0) < 0 ? [start, end] : [end, start]) : ['', ''];
@@ -192,16 +198,16 @@ export function parseScanningQuant(base: ScanningQuantConfiguration,
     const exact = exactDecimal(raw, bounds);
     wavelengths[key] = exact && raw.length <= 30 && /^\d+(?:\.\d+)?$/u.test(raw) ? raw : exact ?? null;
     if (active[key] && !exact)
-      add(quantPaths[key], `${labels[key]}必须为 190–1100 nm 内的有效波长。`);
+      add(quantPaths[key], i18n.t('methods:scanningQuant.draft.invalidWavelength', { label: i18n.t(labelKeys[key]) }));
     else if (exact && active[key] && lo && lo !== hi &&
         ((compareNumberDrafts(exact, lo) ?? 0) < 0 || (compareNumberDrafts(exact, hi) ?? 0) > 0))
-      add(quantPaths[key], `${labels[key]}不在采集范围 ${lo}–${hi} nm 内。`);
+      add(quantPaths[key], i18n.t('methods:scanningQuant.draft.wavelengthOutOfRange', { label: i18n.t(labelKeys[key]), lo, hi }));
   }
   const signal = wavelengths.signalStartNm;
   if (active.signalEndNm && signal && wavelengths.signalEndNm && (compareNumberDrafts(signal, wavelengths.signalEndNm) ?? 0) >= 0)
-    add(quantPaths.signalEndNm, '峰信号的结束波长必须大于起始波长。');
+    add(quantPaths.signalEndNm, i18n.t('methods:scanningQuant.draft.peakEndOrder'));
   const analytical = signal && continuousText(signal, bounds);
-  if (signal && !analytical) add(quantPaths.signalStartNm, '该定量波长无法按照当前接口格式保存。');
+  if (signal && !analytical) add(quantPaths.signalStartNm, i18n.t('methods:scanningQuant.draft.analyticalUnsupported'));
   if (issues.length || !start || !end || !interval || !speed || !signal || !analytical) return { configuration: null, issues };
 
   const legacy = base.quant && value.legacyAnalyticalProjection &&

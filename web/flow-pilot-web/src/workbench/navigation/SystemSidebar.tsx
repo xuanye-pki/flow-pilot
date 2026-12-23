@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
@@ -37,6 +38,7 @@ export function SystemSidebar<TDocument extends { key: string; title: string; na
   onActivate,
   onToggleCollapse,
 }: SystemSidebarProps<TDocument>) {
+  const { t } = useTranslation('shell');
   const rowHeight = collapsed ? 36 : spacing.density[density].treeRow + 4;
   const iconSize = collapsed ? spacing.icons.activity : spacing.icons.toolbar;
   const visibleGroups = groups.filter((group) => group.items.length > 0);
@@ -45,7 +47,7 @@ export function SystemSidebar<TDocument extends { key: string; title: string; na
     <Box
       component="nav"
       className="wb-sidebar"
-      aria-label="工作台活动栏"
+      aria-label={t('nav.activityBarAriaLabel')}
       data-collapsed={collapsed || undefined}
       sx={{
         width: collapsed ? spacing.shell.activityBar : spacing.shell.sidebarExpanded,
@@ -168,14 +170,14 @@ export function SystemSidebar<TDocument extends { key: string; title: string; na
       >
         {!collapsed && (
           <Typography variant="caption" noWrap sx={{ pl: 1, color: 'var(--wb-muted)' }}>
-            收起 (Ctrl+B)
+            {t('nav.collapseHint')}
           </Typography>
         )}
-        <Tooltip title={collapsed ? '展开导航 (Ctrl+B)' : '收起导航 (Ctrl+B)'} placement="right" disableInteractive>
+        <Tooltip title={collapsed ? t('nav.expandTooltip') : t('nav.collapseTooltip')} placement="right" disableInteractive>
           <IconButton
             size="small"
             onClick={onToggleCollapse}
-            aria-label={collapsed ? '展开系统导航' : '收起系统导航'}
+            aria-label={collapsed ? t('nav.expandAriaLabel') : t('nav.collapseAriaLabel')}
             sx={{ color: 'var(--wb-muted)', '&:hover': { color: 'var(--wb-text)' } }}
           >
             {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}

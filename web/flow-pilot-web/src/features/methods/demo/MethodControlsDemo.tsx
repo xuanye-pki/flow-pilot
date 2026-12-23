@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -21,6 +22,7 @@ export type DemoSubmission = {
 }[keyof DemoFields] & { modelId: string; methodId: DemoMethodSelection['methodId'] };
 
 function MethodDraftEditor({ selection, onSave }: { selection: DemoMethodSelection; onSave: (submission: DemoSubmission) => void }) {
+  const { t } = useTranslation('methods');
   const id = useId();
   const section = demoSection(selection.methodId);
   const resolver = useMemo(() => zodResolver(formSchema(section)), [section]);
@@ -52,7 +54,7 @@ function MethodDraftEditor({ selection, onSave }: { selection: DemoMethodSelecti
       const row = programRows[index];
       if (row) {
         rowErrors.set(row.id, message);
-        addIssue(`${rowsId}-${row.id}`, `第 ${index + 1} 行 · ${message}`);
+        addIssue(`${rowsId}-${row.id}`, t('demo.rowErrorPrefix', { index: index + 1, message }));
       } else {
         addIssue(rowsId, message);
       }
@@ -75,32 +77,32 @@ function MethodDraftEditor({ selection, onSave }: { selection: DemoMethodSelecti
   return <FormProvider {...form}>
     <Stack component="form" noValidate spacing={2} onSubmit={(event) => event.preventDefault()}>
       <FormGrid>
-        <ReadOnlyField label="仪器型号" value={selection.modelLabel} />
-        <ReadOnlyField label="方法类型" value={selection.methodLabel} />
+        <ReadOnlyField label={t('demo.instrumentModel')} value={selection.modelLabel} />
+        <ReadOnlyField label={t('demo.methodType')} value={selection.methodLabel} />
       </FormGrid>
-      <FormSection title="方法参数" id={`${id}-parameters`}>
+      <FormSection title={t('demo.parametersTitle')} id={`${id}-parameters`}>
         <FormGrid columns={section === 'program' ? 1 : 2}>
           {section === 'scan' ? <>
             <Box sx={{ gridColumn: '1 / -1' }}>
               <Controller control={control} name="scan.range" render={({ field: { ref, ...field } }) => (
-                <QuantityRangeInput {...field} {...wavelengthRules} id={scanStartId} inputRef={ref} label="扫描范围"
-                  startLabel="起始波长" endLabel="结束波长" quantityKind="wavelength" units={wavelengthUnits}
+                <QuantityRangeInput {...field} {...wavelengthRules} id={scanStartId} inputRef={ref} label={t('demo.scanRange')}
+                  startLabel={t('demo.startWavelength')} endLabel={t('demo.endWavelength')} quantityKind="wavelength" units={wavelengthUnits}
                   startError={errors.scan?.range?.start?.message} endError={errors.scan?.range?.end?.message} />
               )} />
             </Box>
-            <RHFQuantityInput control={control} name="scan.step" id={`${id}-step`} label="波长步长"
+            <RHFQuantityInput control={control} name="scan.step" id={`${id}-step`} label={t('demo.wavelengthStep')}
               quantityKind="wavelength" units={wavelengthUnits} {...intervalRules} />
           </> : null}
           {section === 'timedrive' ? <>
-            <RHFQuantityInput control={control} name="timedrive.wavelength" id={wavelengthInputId} label="波长"
+            <RHFQuantityInput control={control} name="timedrive.wavelength" id={wavelengthInputId} label={t('demo.wavelength')}
               quantityKind="wavelength" units={wavelengthUnits} {...wavelengthRules} />
-            <RHFQuantityInput control={control} name="timedrive.interval" id={`${id}-interval`} label="采样间隔"
+            <RHFQuantityInput control={control} name="timedrive.interval" id={`${id}-interval`} label={t('demo.samplingInterval')}
               quantityKind="time" units={timeUnits} {...intervalRules} />
           </> : null}
           {section === 'program' ? (
             <Box id={rowsId} tabIndex={-1}>
               <Controller control={control} name="program.rows" render={({ field }) => (
-                <WavelengthListEditor id={rowsId} label="波长程序" value={field.value} onBlur={field.onBlur}
+                <WavelengthListEditor id={rowsId} label={t('demo.wavelengthProgram')} value={field.value} onBlur={field.onBlur}
                   onChange={field.onChange} errors={rowErrors} duplicatePolicy="reject" {...wavelengthRules} />
               )} />
             </Box>
@@ -109,10 +111,10 @@ function MethodDraftEditor({ selection, onSave }: { selection: DemoMethodSelecti
       </FormSection>
       {submitCount ? <ValidationSummary issues={issues} onLocate={locate} /> : null}
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-        <Button type="button" variant="contained" onClick={() => void save()}>保存示例</Button>
-        <Button type="button" onClick={() => reset()}>恢复已保存值</Button>
+        <Button type="button" variant="contained" onClick={() => void save()}>{t('demo.saveDemo')}</Button>
+        <Button type="button" onClick={() => reset()}>{t('demo.resetSaved')}</Button>
       </Stack>
-      {saved && !isDirty ? <Typography role="status" variant="body2">示例参数已保存到当前页面。</Typography> : null}
+      {saved && !isDirty ? <Typography role="status" variant="body2">{t('demo.savedStatus')}</Typography> : null}
     </Stack>
   </FormProvider>;
 }
@@ -121,12 +123,13 @@ export function MethodControlsDemo({ showInstrumentType, onSave }: {
   showInstrumentType: boolean;
   onSave?: (submission: DemoSubmission) => void;
 }) {
+  const { t } = useTranslation('methods');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selection, setSelection] = useState<DemoMethodSelection>();
   const [editorKey, setEditorKey] = useState(0);
   return <Stack spacing={2}>
-    <Alert severity="info">示例仪器、方法组合及参数均为模拟数据。</Alert>
-    <Button type="button" variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => setDialogOpen(true)}>新建方法示例</Button>
+    <Alert severity="info">{t('demo.notice')}</Alert>
+    <Button type="button" variant="outlined" sx={{ alignSelf: 'flex-start' }} onClick={() => setDialogOpen(true)}>{t('demo.newMethodButton')}</Button>
     {dialogOpen ? <NewMethodDemoDialog showInstrumentType={showInstrumentType} onClose={() => setDialogOpen(false)}
       onCreate={(next) => {
         setSelection(next);

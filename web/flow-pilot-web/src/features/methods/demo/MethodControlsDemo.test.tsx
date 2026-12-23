@@ -12,20 +12,20 @@ it('supports the visible instrument type, clears an incompatible method, and can
   const user = userEvent.setup();
   const save = vi.fn();
   render(<MethodControlsDemo showInstrumentType onSave={save} />);
-  await user.click(screen.getByRole('button', { name: '新建方法示例' }));
-  const dialog = within(screen.getByRole('dialog', { name: '新建方法示例' }));
-  expect(dialog.getByRole('combobox', { name: '仪器型号' })).toBeDisabled();
-  await user.click(dialog.getByRole('combobox', { name: '仪器类型' }));
+  await user.click(screen.getByRole('button', { name: 'New method demo' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'New method demo' }));
+  expect(dialog.getByRole('combobox', { name: 'Instrument model' })).toBeDisabled();
+  await user.click(dialog.getByRole('combobox', { name: 'Instrument type' }));
   expect(screen.getByRole('option', { name: /High-end/ })).toHaveAttribute('aria-disabled', 'true');
   await user.click(screen.getByRole('option', { name: 'Mid-range' }));
-  await choose(user, '仪器型号', 'Lambda 35 Peak');
-  await choose(user, '方法类型', 'Timedrive');
-  await choose(user, '仪器型号', 'Lambda 365(+)');
-  expect(dialog.getByRole('combobox', { name: '方法类型' })).toHaveValue('');
-  expect(dialog.getByRole('combobox', { name: '方法类型' })).toHaveAccessibleDescription('仪器型号已变更，请重新选择方法类型。');
-  expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeDisabled();
-  await user.click(dialog.getByRole('button', { name: '取消' }));
-  expect(screen.queryByRole('textbox', { name: '方法类型' })).toBeNull();
+  await choose(user, 'Instrument model', 'Lambda 35 Peak');
+  await choose(user, 'Method type', 'Timedrive');
+  await choose(user, 'Instrument model', 'Lambda 365(+)');
+  expect(dialog.getByRole('combobox', { name: 'Method type' })).toHaveValue('');
+  expect(dialog.getByRole('combobox', { name: 'Method type' })).toHaveAccessibleDescription('Instrument model changed. Select a method type again.');
+  expect(dialog.getByRole('button', { name: 'Create and open editor' })).toBeDisabled();
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('textbox', { name: 'Method type' })).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -33,33 +33,33 @@ it('opens a local editor, locks the method type, validates the range and project
   const user = userEvent.setup();
   const save = vi.fn();
   render(<MethodControlsDemo showInstrumentType={false} onSave={save} />);
-  await user.click(screen.getByRole('button', { name: '新建方法示例' }));
-  expect(screen.queryByRole('combobox', { name: '仪器类型' })).toBeNull();
-  await choose(user, '仪器型号', 'Lambda 35 Peak');
-  await choose(user, '方法类型', 'Scan');
-  await user.click(screen.getByRole('button', { name: '创建并打开编辑器' }));
+  await user.click(screen.getByRole('button', { name: 'New method demo' }));
+  expect(screen.queryByRole('combobox', { name: 'Instrument type' })).toBeNull();
+  await choose(user, 'Instrument model', 'Lambda 35 Peak');
+  await choose(user, 'Method type', 'Scan');
+  await user.click(screen.getByRole('button', { name: 'Create and open editor' }));
   expect(save).not.toHaveBeenCalled();
-  const method = screen.getByRole('textbox', { name: '方法类型' });
+  const method = screen.getByRole('textbox', { name: 'Method type' });
   expect(method).toHaveValue('Scan');
   expect(method).toHaveAttribute('readonly');
-  const end = screen.getByRole('textbox', { name: '结束波长' });
+  const end = screen.getByRole('textbox', { name: 'End wavelength' });
   await user.clear(end);
   await user.type(end, '350{Enter}');
   expect(save).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '保存示例' }));
-  await user.click(await screen.findByRole('button', { name: '结束值必须大于起始值。' }));
+  await user.click(screen.getByRole('button', { name: 'Save demo' }));
+  await user.click(await screen.findByRole('button', { name: 'End value must be greater than start value.' }));
   expect(end).toHaveFocus();
   expect(end).toHaveValue('350');
   expect(save).not.toHaveBeenCalled();
 
   await user.clear(end);
   await user.type(end, '750.00');
-  await user.click(screen.getByRole('button', { name: '保存示例' }));
+  await user.click(screen.getByRole('button', { name: 'Save demo' }));
   await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith({
     modelId: 'lambda-35-peak', methodId: 'scan', section: 'scan',
     parameters: { range: { start: { magnitude: '400', unit: 'nm' }, end: { magnitude: '750.00', unit: 'nm' } }, step: { magnitude: '1', unit: 'nm' } },
   }));
   await user.clear(end);
-  await user.click(screen.getByRole('button', { name: '恢复已保存值' }));
+  await user.click(screen.getByRole('button', { name: 'Restore saved values' }));
   expect(end).toHaveValue('750.00');
 });

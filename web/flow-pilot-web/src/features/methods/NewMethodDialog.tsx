@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
   FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
@@ -32,6 +33,7 @@ const cloneSourcePageSize = 25;
 export function NewMethodDialog({
   api, initialSource, onClose, onCreate, folders, currentFolder: openingFolder, hasFolders,
 }: NewMethodDialogProps) {
+  const { t } = useTranslation('methods');
   const [mode, setMode] = useState<'blank' | 'clone' | 'import'>(initialSource ? 'clone' : 'blank');
   const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
   const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
@@ -137,34 +139,34 @@ export function NewMethodDialog({
       slotProps={{ paper: { component: 'form', sx: { height: 'min(590px, calc(100dvh - 48px))' } } }}>
       <DialogTitle id="new-method-heading-layout" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
         <NoteAddOutlinedIcon fontSize="small" color="primary" />
-        <span id="new-method-title">新建方法</span>
-        <IconButton size="small" aria-label="关闭新建方法" onClick={onClose} sx={{ ml: 'auto' }}><CloseOutlinedIcon fontSize="small" /></IconButton>
+        <span id="new-method-title">{t('dialogs.newMethod.title')}</span>
+        <IconButton size="small" aria-label={t('dialogs.newMethod.closeAria')} onClick={onClose} sx={{ ml: 'auto' }}><CloseOutlinedIcon fontSize="small" /></IconButton>
       </DialogTitle>
       <Box sx={{ px: 3, pb: 1.5 }}>
-        <ToggleButtonGroup exclusive size="small" value={mode} aria-label="新建方法方式"
+        <ToggleButtonGroup exclusive size="small" value={mode} aria-label={t('dialogs.newMethod.modeAria')}
           sx={{ '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}
           onChange={(_, value: typeof mode | null) => { if (value) setMode(value); }}>
-          <ToggleButton value="blank">空白方法</ToggleButton>
-          <ToggleButton value="clone">克隆现有方法</ToggleButton>
-          <ToggleButton value="import">导入 .wlmx</ToggleButton>
+          <ToggleButton value="blank">{t('dialogs.newMethod.modeBlank')}</ToggleButton>
+          <ToggleButton value="clone">{t('dialogs.newMethod.modeClone')}</ToggleButton>
+          <ToggleButton value="import">{t('dialogs.newMethod.modeImport')}</ToggleButton>
         </ToggleButtonGroup>
       </Box>
       {importing ? <DialogContent dividers>
         <Stack component="section" aria-labelledby="new-method-import-title" spacing={1.5} sx={{ maxWidth: 560 }}>
-          <Typography id="new-method-import-title" variant="subtitle1" component="h2">导入方法文件</Typography>
-          <Typography variant="body2">文件类型：.wlmx</Typography>
+          <Typography id="new-method-import-title" variant="subtitle1" component="h2">{t('dialogs.newMethod.importTitle')}</Typography>
+          <Typography variant="body2">{t('dialogs.newMethod.importFileType')}</Typography>
           <Typography variant="body2" color="text.secondary">
-            功能启用后，可选择方法文件、核对其中的配置，再打开方法草稿。
+            {t('dialogs.newMethod.importDescription')}
           </Typography>
           <Alert role="status" id="new-method-import-unavailable" severity="info">
-            暂不支持导入 .wlmx：文件格式和版本尚未完成验证。
+            {t('dialogs.newMethod.importUnavailable')}
           </Alert>
         </Stack>
       </DialogContent> : <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
         <Stack spacing={1.5} sx={{ flex: '0 0 46%', minWidth: 0, minHeight: 0 }}>
           {mode === 'blank' ? <>
             <Stack spacing={0.5}>
-              <Typography id="new-method-model-label" variant="subtitle2">目标仪器型号</Typography>
+              <Typography id="new-method-model-label" variant="subtitle2">{t('dialogs.newMethod.modelLabel')}</Typography>
               <ToggleButtonGroup aria-labelledby="new-method-model-label" exclusive size="small" value={model}
                 onChange={(_, selection: typeof model | null) => {
                   if (!selection) return;
@@ -177,7 +179,7 @@ export function NewMethodDialog({
               </ToggleButtonGroup>
             </Stack>
             <FormControl>
-              <FormLabel id="new-method-type-label">方法类型</FormLabel>
+              <FormLabel id="new-method-type-label">{t('dialogs.newMethod.typeLabel')}</FormLabel>
               <RadioGroup aria-labelledby="new-method-type-label" value={methodType}
                 onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive' || value === 'ScanningQuant' || value === 'WavelengthQuant' || (value === 'ThermalDenaturation' && supportsOfflineThermal(model))) setMethodType(value); }}
                 sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
@@ -189,13 +191,13 @@ export function NewMethodDialog({
               </RadioGroup>
             </FormControl>
             {(methodType !== 'Scan' || model !== nativeScanModel) && <Typography variant="caption" color="text.secondary">
-              {methodTypeLabels[methodType]}：可创建、编辑草稿，校验通过后可保存；当前 Flow Pilot 暂不能发布或运行此组合。
+              {t('dialogs.newMethod.offlineCombinationNote', { type: methodTypeLabels[methodType] })}
             </Typography>}
             {!supportsOfflineThermal(model) && <Typography variant="caption" color="text.secondary">
-              {model} 没有热变性硬件，不提供热变性方法。
+              {t('dialogs.newMethod.noThermalNote', { model })}
             </Typography>}
           </> : <>
-            <TextField label="搜索来源方法" size="small" value={sourceSearch}
+            <TextField label={t('dialogs.newMethod.searchSource')} size="small" value={sourceSearch}
               onChange={event => {
                 if (event.target.value.trim() !== queryText) {
                   clonePageFocus.current = null;
@@ -204,8 +206,8 @@ export function NewMethodDialog({
                 setSourceSearch(event.target.value);
               }}
               onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />
-            {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>重试</Button>}>加载克隆来源失败。</Alert>}
-            <List ref={cloneSourcesRef} dense disablePadding aria-label="克隆来源" onKeyDown={moveCloneSourceFocus}
+            {cloneList.isError && <Alert severity="error" action={<Button onClick={() => void cloneList.refetch()}>{t('common.retry')}</Button>}>{t('dialogs.newMethod.loadSourcesFailed')}</Alert>}
+            <List ref={cloneSourcesRef} dense disablePadding aria-label={t('dialogs.newMethod.sourcesAria')} onKeyDown={moveCloneSourceFocus}
               sx={{ flex: 1, minHeight: 0, overflow: 'auto', border: 1, borderColor: 'divider' }}>
               {cloneList.data?.items.map(({ method, instrumentModel }) => {
                 const unavailableReason = methodLibraryCloneUnavailableReason(method.methodType);
@@ -225,51 +227,51 @@ export function NewMethodDialog({
                 </ListItemButton>;
               })}
               {cloneList.isSuccess && cloneList.data.items.length === 0 &&
-                <Typography component="li" variant="body2" sx={{ p: 1 }}>没有匹配的方法。</Typography>}
+                <Typography component="li" variant="body2" sx={{ p: 1 }}>{t('dialogs.newMethod.noMatchingSources')}</Typography>}
             </List>
             {(hasPagedSources || (lastSourcePage ?? 0) > 0 || cloneList.isFetching) &&
-              <Stack component="nav" aria-label="克隆来源分页" direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button size="small" type="button" aria-label="上一页克隆来源" aria-disabled={sourcePage === 0 || cloneList.isFetching}
+              <Stack component="nav" aria-label={t('dialogs.newMethod.paginationAria')} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <Button size="small" type="button" aria-label={t('dialogs.newMethod.previousSources')} aria-disabled={sourcePage === 0 || cloneList.isFetching}
                   onClick={event => {
                     if (sourcePage === 0 || cloneList.isFetching) return;
                     clonePageFocus.current = event.detail === 0 ? event.currentTarget : null;
                     setSourcePage(sourcePage - 1);
-                  }}>上一页</Button>
+                  }}>{t('common.previousPage')}</Button>
                 <Typography variant="caption" aria-live="polite">
-                  {sourceTotal === undefined || sourcePage > (lastSourcePage ?? 0) ? `第 ${sourcePage + 1} 页`
+                  {sourceTotal === undefined || sourcePage > (lastSourcePage ?? 0) ? t('dialogs.newMethod.pageNumber', { page: sourcePage + 1 })
                     : sourceTotal === 0 ? "0 / 0"
                     : `${sourcePage * cloneSourcePageSize + 1}–${Math.min((sourcePage + 1) * cloneSourcePageSize, sourceTotal)} / ${sourceTotal}`}
                 </Typography>
-                <Button size="small" type="button" aria-label="下一页克隆来源"
+                <Button size="small" type="button" aria-label={t('dialogs.newMethod.nextSources')}
                   aria-disabled={lastSourcePage === undefined || sourcePage >= lastSourcePage || cloneList.isFetching}
                   onClick={event => {
                     if (lastSourcePage === undefined || sourcePage >= lastSourcePage || cloneList.isFetching) return;
                     clonePageFocus.current = event.detail === 0 ? event.currentTarget : null;
                     setHasPagedSources(true);
                     setSourcePage(sourcePage + 1);
-                  }}>下一页</Button>
+                  }}>{t('common.nextPage')}</Button>
               </Stack>}
             {source && !cloneList.data?.items.some(({ method }) => method.methodId === source.methodId) &&
-              <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>来源：{source.name} · 草稿 r{source.draftVersion}</Typography>}
-            {needsThermalFields && <Alert severity="warning">旧版方法缺少部分阶段参数，请在新草稿补齐空白项后再保存。</Alert>}
+              <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>{t('dialogs.newMethod.sourceOutsidePage', { name: source.name, version: source.draftVersion })}</Typography>}
+            {needsThermalFields && <Alert severity="warning">{t('dialogs.newMethod.legacyThermalWarning')}</Alert>}
             {preparedSource && cloneDraft && !isCleanManualConcentration(cloneConfig?.sampleTemplate) &&
-              <Alert severity="info">克隆会保留来源草稿的制备和校准输入。首存前可调整名称、说明和位置，首存后再编辑其他参数。</Alert>}
+              <Alert severity="info">{t('dialogs.newMethod.preparedCloneHint')}</Alert>}
             {unavailableSource && <Alert severity="warning"
-              action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>刷新来源</Button>}>
+              action={<Button size="small" onClick={() => { setSource(undefined); void cloneList.refetch(); }}>{t('dialogs.newMethod.refreshSources')}</Button>}>
               {savedSource && !savedSource.archivedAtUtc && !persisted.isError
                 ? methodLibraryCloneUnavailableReason(savedSource.configuration.methodType, savedSource, preparedCloneCapabilities) ??
-                  '来源草稿缺少兼容配置或完整精度信息，暂不能克隆。'
-                : '来源草稿已变化或不可用，请重新选择。'}
+                  t('dialogs.newMethod.sourceMissingConfig')
+                : t('dialogs.newMethod.sourceUnavailable')}
             </Alert>}
           </>}
         </Stack>
         <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          <TextField label="方法名称" name="name" autoFocus required={cloning} fullWidth size="small"
+          <TextField label={t('dialogs.newMethod.nameLabel')} name="name" autoFocus required={cloning} fullWidth size="small"
             value={name} placeholder={cloning ? undefined : suggestedName}
             onFocus={event => { if (!cloning && blankName === undefined) event.target.select(); }}
             onChange={event => (cloning ? setCloneName : setBlankName)(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />
-          <TextField label="方法说明（可选）" fullWidth size="small" multiline rows={2}
+          <TextField label={t('dialogs.newMethod.descriptionLabel')} fullWidth size="small" multiline rows={2}
             value={description} onChange={event => (cloning ? setCloneDescription : setBlankDescription)(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 1000 } }} />
           {hasFolders && <StagedMethodFolder enabled={stageFolder} name={newFolderName}
@@ -292,13 +294,13 @@ export function NewMethodDialog({
       <DialogActions>
         {!importing && hasFolders && (stageFolder && newFolderName.trim() && destination !== undefined
           ? <Typography variant="body2" role="status" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-            保存到：{folderPath(folders, destination)} / {newFolderName.trim()}（首存创建）
+            {t('dialogs.newMethod.stagedSaveTo', { parent: folderPath(folders, destination), folder: newFolderName.trim() })}
           </Typography>
-          : renderFolderDestination(folders, destination, '保存到', showPath, () => setShowPath(!showPath)))}
-        <Button onClick={onClose}>取消</Button>
+          : renderFolderDestination(folders, destination, t('dialogs.newMethod.saveTo'), showPath, () => setShowPath(!showPath)))}
+        <Button onClick={onClose}>{t('common.cancel')}</Button>
         <Button variant="contained" type={importing ? 'button' : 'submit'} disabled={!canSubmit}
           aria-describedby={importing ? 'new-method-import-unavailable' : undefined}>
-          {importing ? '导入方法' : mode === 'clone' ? '克隆并打开编辑器' : '创建并打开编辑器'}
+          {importing ? t('dialogs.newMethod.submitImport') : mode === 'clone' ? t('dialogs.newMethod.submitClone') : t('dialogs.newMethod.submitCreate')}
         </Button>
       </DialogActions>
     </Dialog>

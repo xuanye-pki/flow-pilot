@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { components } from '../../infrastructure/http/generated/schema';
 import type { MethodValidationIssue } from './methodApi';
@@ -149,18 +150,18 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
   const { recalDaysInput, standardLevel, standards: workingStandards, ...parameters } = fields;
   const recalDays = Number(recalDaysInput);
   check('recalDays', validCalibrationLimit('recalDaysInput', recalDaysInput),
-    '重校准周期须为 1–365 天。');
-  check('type', ['MultiStandard', 'SingleStandard', 'Factor', 'SlopeIntercept'].includes(fields.type), '请选择校准类型。');
-  check('curveType', ['Linear', 'Quadratic', 'Cubic'].includes(fields.curveType), '请选择曲线拟合类型。');
-  check('r2Limit', validCalibrationLimit('r2Limit', fields.r2Limit), 'R² 阈值必须大于 0 且不超过 1。');
-  check('standardTolerance', validCalibrationLimit('standardTolerance', fields.standardTolerance), '标准容差必须大于 0%。');
-  check('controlTolerance', validCalibrationLimit('controlTolerance', fields.controlTolerance), '质控容差必须大于 0%。');
+    i18n.t('methods:calibration.draft.invalidRecalDays'));
+  check('type', ['MultiStandard', 'SingleStandard', 'Factor', 'SlopeIntercept'].includes(fields.type), i18n.t('methods:calibration.draft.invalidType'));
+  check('curveType', ['Linear', 'Quadratic', 'Cubic'].includes(fields.curveType), i18n.t('methods:calibration.draft.invalidCurveType'));
+  check('r2Limit', validCalibrationLimit('r2Limit', fields.r2Limit), i18n.t('methods:calibration.draft.invalidR2Limit'));
+  check('standardTolerance', validCalibrationLimit('standardTolerance', fields.standardTolerance), i18n.t('methods:calibration.draft.invalidStandardTolerance'));
+  check('controlTolerance', validCalibrationLimit('controlTolerance', fields.controlTolerance), i18n.t('methods:calibration.draft.invalidControlTolerance'));
 
   // A partial inactive coefficient remains in the working copy, not in persisted settings.
   for (const [key, active, label] of [
-    ['factor', fields.type === 'Factor', '因子必须为有效数值，启用时不能为 0。'],
-    ['slope', fields.type === 'SlopeIntercept', '斜率必须为有效数值，启用时不能为 0。'],
-    ['intercept', fields.type === 'SlopeIntercept', '请输入有效截距。'],
+    ['factor', fields.type === 'Factor', i18n.t('methods:calibration.draft.invalidFactor')],
+    ['slope', fields.type === 'SlopeIntercept', i18n.t('methods:calibration.draft.invalidSlope')],
+    ['intercept', fields.type === 'SlopeIntercept', i18n.t('methods:calibration.draft.invalidIntercept')],
   ] as const) {
     const text = exactCalibrationNumber(fields[key]);
     if (active) check(key, text !== null && (key === 'intercept' || Number(text) !== 0), label);
@@ -187,7 +188,7 @@ export function parseCalibration(fields: CalibrationFields, template: SampleTemp
     const valid = !response || exactCalibrationNumber(response) !== null;
     const inactive = inactiveStandard(rowState, fields, selected, prepared);
     if (!inactive && !preparedSinglePreview)
-      check(`standards.${row.id}.response`, valid, '请输入有效标准响应或留空。');
+      check(`standards.${row.id}.response`, valid, i18n.t('methods:calibration.draft.invalidResponse'));
     // Read-only projection: the oracle must see missing, never an old response that can
     // manufacture a fit for an incomplete selected level. The working text is untouched.
     const persisted = valid ? response || null : preparedSinglePreview && !excluded ? null : savedResponse?.response ?? null;

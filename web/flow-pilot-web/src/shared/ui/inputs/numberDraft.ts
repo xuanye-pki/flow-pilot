@@ -1,3 +1,5 @@
+import { i18n } from '../../i18n';
+
 export interface NumberRules {
   min?: number;
   max?: number;
@@ -61,15 +63,15 @@ export function parseNumberDraft(text: string, rules: NumberRules = {}): NumberD
 
 export function numberIssueText(issue: NumberIssue, rules: NumberRules): string {
   switch (issue) {
-    case 'required': return '请输入数值。';
-    case 'incomplete': return '请输入完整的数值。';
-    case 'invalid': return '请输入有效数值，小数点使用 .。';
-    case 'notation': return '此字段不接受科学计数法。';
-    case 'negative': return '请输入非负数值。';
-    case 'integer': return '请输入整数。';
-    case 'representation': return '数值超出支持的数量级。';
-    case 'min': return `请输入不小于 ${rules.min} 的数值。`;
-    case 'max': return `请输入不大于 ${rules.max} 的数值。`;
+    case 'required': return i18n.t('common:number.required');
+    case 'incomplete': return i18n.t('common:number.incomplete');
+    case 'invalid': return i18n.t('common:number.invalid');
+    case 'notation': return i18n.t('common:number.notation');
+    case 'negative': return i18n.t('common:number.negative');
+    case 'integer': return i18n.t('common:number.integer');
+    case 'representation': return i18n.t('common:number.representation');
+    case 'min': return i18n.t('common:number.min', { min: rules.min });
+    case 'max': return i18n.t('common:number.max', { max: rules.max });
   }
 }
 

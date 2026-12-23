@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { numberIssueText, parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { CreateMethodPayload, MethodValidationIssue } from './methodApi';
 
@@ -21,7 +22,8 @@ const rateDefaults = {
 const textLimits = { enzymeName: 120, enzymeUnit: 40, substrateName: 120, substrateUnit: 40 } as const;
 export type RateTextField = keyof typeof textLimits;
 export const textProblem = (field: RateTextField, value: string) =>
-  value.includes('\0') || value.length > textLimits[field] ? `不能包含空字符，且最多 ${textLimits[field]} 字符。` : undefined;
+  value.includes('\0') || value.length > textLimits[field]
+    ? i18n.t('methods:timeDrive.draft.textLimit', { max: textLimits[field] }) : undefined;
 const maxCoefficient = 79228162514264337593543950335n;
 
 export const defaultTimeDrive = (instrumentModel: string): TimeDriveConfiguration => ({
@@ -165,7 +167,7 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
     const exact = exactDecimal(fields.values[field]);
     const parsed = parseNumberDraft(fields.values[field].trim(), rules);
     if (active && (exact === null || parsed.status !== 'valid')) {
-      error(field, parsed.status === 'invalid' ? numberIssueText(parsed.issue, rules) : '精度超出支持范围。');
+      error(field, parsed.status === 'invalid' ? numberIssueText(parsed.issue, rules) : i18n.t('methods:timeDrive.draft.precisionExceeded'));
       return undefined;
     }
     const value = !active && (exact === null || exact === String(rateDefaults[field.slice(5) as keyof typeof rateDefaults]) &&
@@ -186,25 +188,25 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
   const durationBound = duration !== null && duration > 0n ? duration : undefined;
   if (durationSeconds !== undefined) {
     if (durationSeconds <= 0)
-      error('durationSeconds', '时长必须大于 0 s。');
+      error('durationSeconds', i18n.t('methods:timeDrive.draft.durationPositive'));
     else if (intervalSeconds !== undefined && !schedule)
-      error('durationSeconds', '时间序列必须包含 3–59,990 个采样点（含 0 s）。');
+      error('durationSeconds', i18n.t('methods:timeDrive.draft.pointCountRange'));
   }
   if (responseSeconds !== undefined && (responseSeconds <= 0 || intervalSeconds !== undefined &&
       scaled('responseSeconds')! > scaled('intervalSeconds')!))
-    error('responseSeconds', '响应时间必须大于 0 s 且不超过采样间隔。');
+    error('responseSeconds', i18n.t('methods:timeDrive.draft.responseRange'));
 
   const active = activeRateFields(fields);
   let rate: Rate | undefined;
   if (fields.rateMode !== undefined) {
-    if (!['None', 'Slope', 'Endpoint'].includes(fields.rateMode)) error('rate.mode', '选择支持的速率分析模式。');
+    if (!['None', 'Slope', 'Endpoint'].includes(fields.rateMode)) error('rate.mode', i18n.t('methods:timeDrive.draft.invalidRateMode'));
     if (fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode))
-      error('rate.endpointMode', '选择支持的终点模式。');
+      error('rate.endpointMode', i18n.t('methods:timeDrive.draft.invalidEndpointMode'));
     for (const field of Object.keys(textLimits) as RateTextField[]) {
       const problem = textProblem(field, fields[field]);
       const required = field.startsWith('enzyme') ? active.enzyme : active.substrate;
       if (problem) error(`rate.${field}`, problem);
-      else if (required && !fields[field].trim()) error(`rate.${field}`, '请输入结果名称或单位。');
+      else if (required && !fields[field].trim()) error(`rate.${field}`, i18n.t('methods:timeDrive.draft.requiredResultText'));
     }
     const text = (field: RateTextField, enabled: boolean) =>
       enabled || fields[field] !== rateDefaults[field] ? fields[field] : base.rate?.[field];
@@ -225,22 +227,22 @@ export function readTimeDriveDraft(fields: TimeDriveFields, base: TimeDriveConfi
 
     function window(start: TimeField, end: TimeField, minimum: number) {
       const { status } = readRateWindow(fields.values[start], fields.values[end], schedule, minimum, durationBound);
-      if (status === 'start-outside') error(start, '起点必须位于本次采集时长内。');
+      if (status === 'start-outside') error(start, i18n.t('methods:timeDrive.draft.startOutside'));
       else if (status === 'invalid-end') {
         const startBoundary = scaled(start), endBoundary = scaled(end);
         const reversed = startBoundary !== null && endBoundary !== null && durationBound !== undefined &&
           endBoundary >= 0n && endBoundary <= startBoundary && startBoundary <= durationBound;
-        error(reversed ? start : end, reversed ? '起点必须早于终点。' : '终点必须大于起点且不超过采集时长。');
+        error(reversed ? start : end, i18n.t(reversed ? 'methods:timeDrive.draft.startBeforeEnd' : 'methods:timeDrive.draft.endAfterStart'));
       }
       else if (status === 'too-few')
-        error(end, minimum === 2 ? '斜率区间必须包含至少两个采样点。' : '基线区间内没有采样点。');
+        error(end, i18n.t(minimum === 2 ? 'methods:timeDrive.draft.slopeMinPoints' : 'methods:timeDrive.draft.baselineMinPoints'));
     }
     if (active.slope) window('rate.startSeconds', 'rate.endSeconds', 2);
     if (active.baseline) window('rate.baselineStartSeconds', 'rate.baselineEndSeconds', 1);
     const endpointSeconds = active.manual ? scaled('rate.endpointSeconds') : null;
     if (endpointSeconds !== null && durationBound !== undefined && endpointSeconds > durationBound)
-      error('rate.endpointSeconds', '手动终点必须位于本次采集时长内。');
-    if (active.substrate && rate.substrateExtinction === 0) error('rate.substrateExtinction', '消光系数必须大于 0。');
+      error('rate.endpointSeconds', i18n.t('methods:timeDrive.draft.endpointOutside'));
+    if (active.substrate && rate.substrateExtinction === 0) error('rate.substrateExtinction', i18n.t('methods:timeDrive.draft.extinctionPositive'));
   }
 
   const configuration: TimeDriveConfiguration = { ...base, wavelengthNm: wavelengthNm ?? base.wavelengthNm,

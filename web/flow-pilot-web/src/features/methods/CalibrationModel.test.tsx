@@ -11,10 +11,10 @@ function WorkingCalibration() {
 }
 
 const fields = [
-  ['强制定期重校准', '重校准周期', '7'],
-  ['检查决定系数（R²）', 'R² 阈值', '0.995'],
-  ['检查标准容差', '标准容差', '5'],
-  ['检查质控容差', '质控容差', '10'],
+  ['Require periodic recalibration', 'Recalibration interval', '7'],
+  ['Check R²', 'R² limit', '0.995'],
+  ['Check standard tolerance', 'Standard tolerance', '5'],
+  ['Check control tolerance', 'Control tolerance', '10'],
 ] as const;
 
 describe('Calibration method settings', () => {
@@ -36,13 +36,13 @@ describe('Calibration method settings', () => {
   it('keeps invalid inactive input focusable, allows a keyboard repair, and disables it only on leaving the valid input', async () => {
     const user = userEvent.setup();
     render(<WorkingCalibration />);
-    const toggle = screen.getByRole('checkbox', { name: '检查决定系数（R²）' });
-    const input = screen.getByRole('textbox', { name: 'R² 阈值' });
+    const toggle = screen.getByRole('checkbox', { name: 'Check R²' });
+    const input = screen.getByRole('textbox', { name: 'R² limit' });
     fireEvent.change(input, { target: { value: '0.' } });
     await user.click(toggle);
     expect(input).toHaveValue('0.');
     expect(input).toBeEnabled();
-    expect(input).toHaveAccessibleDescription(/关闭后仍需修正此值/);
+    expect(input).toHaveAccessibleDescription(/Still needs to be corrected even when disabled/);
     await user.click(input);
     await user.clear(input);
     await user.keyboard('0.978');
@@ -67,7 +67,7 @@ describe('Calibration method settings', () => {
       <output aria-label="Authored level">{value.standardLevel}</output></>;
     }
     render(<ActivatedSingle />);
-    const level = screen.getByRole('combobox', { name: /标准水平/ });
+    const level = screen.getByRole('combobox', { name: /Standard level/ });
     expect(level).toHaveValue('');
     expect(screen.getByRole('status', { name: 'Authored level' })).toBeEmptyDOMElement();
     await user.click(level);

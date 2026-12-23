@@ -27,7 +27,7 @@ describe('useDocumentSessions', () => {
     await act(async () => result.current.finishClose(false));
 
     expect(result.current.closeTarget).toBeNull();
-    expect(result.current.batchNotice).toBe('无法关闭正在处理中的文档：方法 A');
+    expect(result.current.batchNotice).toBe('Cannot close document currently being processed: 方法 A');
     expect(store.getState().documents).toContainEqual(savingDoc);
     expect(release).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
@@ -66,7 +66,7 @@ describe('useDocumentSessions', () => {
     await act(async () => result.current.finishClose(false));
 
     expect(result.current.closeTarget).toBeNull();
-    expect(result.current.batchNotice).toBe('无法关闭正在处理中的文档：待确认方法。已跳过正在处理中的文档：正在保存的文档');
+    expect(result.current.batchNotice).toBe('Cannot close document currently being processed: 待确认方法. Skipped documents currently being processed: 正在保存的文档');
     expect(store.getState().documents.map((doc) => doc.key)).toEqual(['keep', 'busy', 'target', 'clean']);
     expect(release).not.toHaveBeenCalled();
   });

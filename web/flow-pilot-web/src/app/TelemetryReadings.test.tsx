@@ -62,13 +62,13 @@ describe('TelemetryReadings', () => {
     render(<TelemetryReadings telemetry={makeTelemetry()} connected={false} />);
     emitWidth(900);
 
-    const status = screen.getByRole('status', { name: '仪器状态' });
+    const status = screen.getByRole('status', { name: 'Instrument status' });
     expect(within(status).getAllByText('—')).toHaveLength(2);
     expect(within(status).queryByText('260.00')).not.toBeInTheDocument();
     expect(within(status).queryByText('0.4285')).not.toBeInTheDocument();
-    expect(within(status).queryByRole('button', { name: '附件详情' })).not.toBeInTheDocument();
-    expect(within(status).queryByText('狭缝')).not.toBeInTheDocument();
-    expect(within(status).queryByRole('img', { name: /紫外灯/ })).not.toBeInTheDocument();
+    expect(within(status).queryByRole('button', { name: 'Accessory details' })).not.toBeInTheDocument();
+    expect(within(status).queryByText('Slit')).not.toBeInTheDocument();
+    expect(within(status).queryByRole('img', { name: /UV lamp/ })).not.toBeInTheDocument();
   });
 
   it('renders primary readings, slit, lamp status icons, and cell changer details when connected', async () => {
@@ -81,20 +81,20 @@ describe('TelemetryReadings', () => {
     expect(screen.getByText('0.4285')).toBeInTheDocument();
     expect(screen.getByText('1.00')).toBeInTheDocument();
 
-    const uvLamp = screen.getByRole('img', { name: '紫外灯（氘灯）：开启' });
-    const visLamp = screen.getByRole('img', { name: '可见光灯（钨灯）：关闭' });
-    expect(uvLamp).toHaveAttribute('title', '紫外灯（氘灯）：开启');
-    expect(visLamp).toHaveAttribute('title', '可见光灯（钨灯）：关闭');
+    const uvLamp = screen.getByRole('img', { name: 'UV lamp (deuterium): On' });
+    const visLamp = screen.getByRole('img', { name: 'Visible lamp (tungsten): Off' });
+    expect(uvLamp).toHaveAttribute('title', 'UV lamp (deuterium): On');
+    expect(visLamp).toHaveAttribute('title', 'Visible lamp (tungsten): Off');
 
-    const detailsButton = screen.getByRole('button', { name: '附件详情' });
-    expect(detailsButton).toHaveTextContent('池位3');
+    const detailsButton = screen.getByRole('button', { name: 'Accessory details' });
+    expect(detailsButton).toHaveTextContent('Cell3');
     await user.click(detailsButton);
 
-    const dialog = await screen.findByRole('dialog', { name: '附件详情' });
-    expect(within(dialog).getByText('池架型号')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Accessory details' });
+    expect(within(dialog).getByText('Cell changer model')).toBeInTheDocument();
     expect(within(dialog).getByText('8+1')).toBeInTheDocument();
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '附件详情' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Accessory details' })).not.toBeInTheDocument();
   });
 
   it('prioritizes warning accessories and collapses overflow into +N when space is narrow', () => {
@@ -125,10 +125,10 @@ describe('TelemetryReadings', () => {
     );
     emitWidth(260);
 
-    const detailsButton = screen.getByRole('button', { name: '附件详情' });
+    const detailsButton = screen.getByRole('button', { name: 'Accessory details' });
     expect(detailsButton).toHaveTextContent('Fault');
     expect(detailsButton).toHaveTextContent(/\+\d+/);
-    expect(screen.queryByText('狭缝')).not.toBeInTheDocument();
+    expect(screen.queryByText('Slit')).not.toBeInTheDocument();
   });
 
   it('keeps null optical readings honest as dashes instead of zero', () => {
@@ -149,9 +149,9 @@ describe('TelemetryReadings', () => {
     emitWidth(900);
 
     expect(screen.getAllByText('—')).toHaveLength(2);
-    expect(screen.queryByText('狭缝')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '附件详情' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: /灯/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Slit')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accessory details' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /lamp/i })).not.toBeInTheDocument();
 
     rerender(<TelemetryReadings telemetry={makeTelemetry({ measurementValue: 0 })} connected />);
     emitWidth(900);

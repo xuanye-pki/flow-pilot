@@ -328,12 +328,12 @@ describe('Method-based acquisition and device evidence UI', () => {
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
     // Select published method & start scan -> sends methodRevisionId
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'M-071 · 吸光度光学方法 · V1' })).toBeInTheDocument());
     await user.selectOptions(select, rev.revisionId);
 
-    const startBtn = await screen.findByRole('button', { name: '开始扫描' });
+    const startBtn = await screen.findByRole('button', { name: 'Start scan' });
     await waitFor(() => expect(startBtn).toBeEnabled());
     await user.click(startBtn);
 
@@ -344,19 +344,19 @@ describe('Method-based acquisition and device evidence UI', () => {
 
     // Detail panel displays read-only snapshot, verified device evidence, result unit A, and .sp download
     const detailSection = await screen.findByRole('region', { name: /Abs-Sample-01/i });
-    expect(within(detailSection).getByText(/已发布方法/)).toBeInTheDocument();
-    expect(within(detailSection).getByText(/实际设备核验/)).toBeInTheDocument();
+    expect(within(detailSection).getByText(/Published method/)).toBeInTheDocument();
+    expect(within(detailSection).getByText(/Device verification/)).toBeInTheDocument();
     expect(within(detailSection).getAllByText('350 nm')).toHaveLength(2);
     expect(within(detailSection).getByRole('link', { name: 'Download .sp' })).toBeInTheDocument();
 
     // History workspace displays both method-based and manual/legacy records
-    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
-    await screen.findByRole('heading', { name: '采集历史', level: 1 });
-    expect(await screen.findByText('手动输入')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
+    expect(await screen.findByText('Manual input')).toBeInTheDocument();
 
     // Open historical method acquisition tab -> click revision link -> opens method-revision:{id}
     await user.click(await screen.findByRole('button', { name: 'Abs-Sample-01' }));
-    const revLink = await screen.findByRole('button', { name: /M-071.*V1|V1.*只读修订|查看修订 V1/i });
+    const revLink = await screen.findByRole('button', { name: /View revision V1/i });
     await user.click(revLink);
     expect(await screen.findByRole('tab', { name: '吸光度光学方法 · V1' })).toHaveAttribute('aria-selected', 'true');
   }, 20_000);
@@ -416,14 +416,14 @@ describe('Method-based acquisition and device evidence UI', () => {
     render(<Workbench apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
     const detailSection = await screen.findByRole('region', { name: /Setup-Unknown-01/i });
-    expect(within(detailSection).getAllByText(/光源设置|LampSetup/).length).toBeGreaterThanOrEqual(1);
+    expect(within(detailSection).getAllByText(/Lamp setup|LampSetup/).length).toBeGreaterThanOrEqual(1);
     expect(within(detailSection).getByText(/光源控制指令回执丢失/)).toBeInTheDocument();
     expect(within(detailSection).getByText('44444444-4444-4444-4444-444444444402')).toBeInTheDocument();
-    expect(within(detailSection).getAllByText(/未核实/).length).toBeGreaterThanOrEqual(2);
+    expect(within(detailSection).getAllByText(/Unverified/).length).toBeGreaterThanOrEqual(2);
 
-    const recoveryAction = within(detailSection).getByRole('button', { name: /前往状态与恢复/ });
+    const recoveryAction = within(detailSection).getByRole('button', { name: /Open Status & Recovery/ });
     await user.click(recoveryAction);
-    expect(await screen.findByRole('heading', { name: '状态与恢复', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Status & Recovery', level: 1 })).toBeInTheDocument();
   }, 20_000);
 
   it('supports PercentTransmittance (%T) revision selection, live chunk preview unit, detail snapshot, and history traceability', async () => {
@@ -527,21 +527,21 @@ describe('Method-based acquisition and device evidence UI', () => {
 
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={realtime} />);
 
-    // Select %T published method -> fixed parameters show 透射率 (%T)
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    // Select %T published method -> fixed parameters show Transmittance (%T)
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'M-072 · 透射率扫描方法 · V1' })).toBeInTheDocument());
     await user.selectOptions(select, pctTRev.revisionId);
-    expect((await screen.findAllByText('透射率 (%T)')).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByText('Transmittance (%T)')).length).toBeGreaterThanOrEqual(1);
 
     // Detail panel & spectrum plot & meta reflect %T
     const detailSection = await screen.findByRole('region', { name: /PctT-Sample-01/i });
-    expect(within(detailSection).getByText('单位 %T')).toBeInTheDocument();
-    expect(within(detailSection).getByText('透射率 (%T)')).toBeInTheDocument();
-    const initialPlot = await screen.findByRole('img', { name: /光谱图/ });
-    expect(initialPlot).toHaveAttribute('aria-description', '纵轴 透射率 (%T)');
+    expect(within(detailSection).getByText('Unit %T')).toBeInTheDocument();
+    expect(within(detailSection).getByText('Transmittance (%T)')).toBeInTheDocument();
+    const initialPlot = await screen.findByRole('img', { name: /Spectrum plot/ });
+    expect(initialPlot).toHaveAttribute('aria-description', 'Y-axis Transmittance (%T)');
     expect(initialPlot).toHaveAttribute('data-y-unit', '%T');
-    expect(screen.getAllByText(/结果单位/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/Result unit/).length).toBeGreaterThanOrEqual(2);
 
     // Live SignalR chunk with yUnit '%T' preserves %T plot unit
     for (const h of chunkHandlers) {
@@ -553,20 +553,20 @@ describe('Method-based acquisition and device evidence UI', () => {
         yUnit: '%T',
       });
     }
-    const livePlot = await screen.findByRole('img', { name: '光谱图，1 个数据点' });
-    expect(livePlot).toHaveAttribute('aria-description', '纵轴 透射率 (%T)');
+    const livePlot = await screen.findByRole('img', { name: 'Spectrum plot, 1 data points' });
+    expect(livePlot).toHaveAttribute('aria-description', 'Y-axis Transmittance (%T)');
     expect(livePlot).toHaveAttribute('data-y-unit', '%T');
 
     // History workspace displays %T unit and allows searching by %T
-    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
-    await screen.findByRole('heading', { name: '采集历史', level: 1 });
+    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
     await waitFor(() => expect(screen.getAllByText('%T').length).toBeGreaterThanOrEqual(1));
-    const searchInput = screen.getByRole('textbox', { name: '搜索采集记录' });
+    const searchInput = screen.getByRole('textbox', { name: 'Search acquisitions' });
     await user.type(searchInput, '%T');
     expect(await screen.findByRole('button', { name: 'PctT-Sample-01' })).toBeInTheDocument();
   }, 20_000);
 
-  it('preserves raw unknown measurement mode without coercing to A, displays — when absent, and uses Chinese outcome label', async () => {
+  it('preserves raw unknown measurement mode without coercing to A, displays — when absent, and uses localized outcome label', async () => {
     const user = userEvent.setup();
     const rev = makeRevision();
     const unknownModeAcq = makeMethodAcquisition(rev, {
@@ -637,15 +637,14 @@ describe('Method-based acquisition and device evidence UI', () => {
     render(<Workbench apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
     const detailSection = await screen.findByRole('region', { name: /UnknownMode-Sample-01/i });
-    expect(within(detailSection).getByText(/结果说明：/)).toBeInTheDocument();
-    expect(within(detailSection).queryByText(/Outcome Detail:/)).not.toBeInTheDocument();
+    expect(within(detailSection).getByText(/Outcome detail:/)).toBeInTheDocument();
     expect(within(detailSection).getByText('PercentReflectance')).toBeInTheDocument();
-    expect(within(detailSection).getByText('单位 PercentReflectance')).toBeInTheDocument();
-    expect(within(detailSection).queryByText('单位 A')).not.toBeInTheDocument();
+    expect(within(detailSection).getByText('Unit PercentReflectance')).toBeInTheDocument();
+    expect(within(detailSection).queryByText('Unit A')).not.toBeInTheDocument();
 
     // History table shows raw server code for unknown mode and '—' for absent mode/unit (never coerces to 'A')
-    await user.click(screen.getByRole('button', { name: '打开 采集历史' }));
-    await screen.findByRole('heading', { name: '采集历史', level: 1 });
+    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
     await waitFor(() => {
       expect(screen.getByText('PercentReflectance')).toBeInTheDocument();
       expect(screen.queryByText(/^A$/)).not.toBeInTheDocument();
@@ -671,28 +670,28 @@ describe('Method-based acquisition and device evidence UI', () => {
     };
     const workspace = () => <Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />;
     const opened = render(workspace());
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const selector = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const selector = await screen.findByRole('combobox', { name: 'Published method revision' });
     await within(selector).findByRole('option', { name: /吸光度光学方法/ });
     await user.selectOptions(selector, original.revisionId);
-    const start = screen.getByRole('button', { name: '开始扫描' });
+    const start = screen.getByRole('button', { name: 'Start scan' });
     await waitFor(() => expect(start).toBeEnabled());
 
     catalogue = [{ ...toSummary(original), isArchived: true }, active];
-    await user.click(screen.getByRole('button', { name: '刷新修订' }));
-    const retained = await within(selector).findByRole('option', { name: /吸光度光学方法.*已归档/ });
+    await user.click(screen.getByRole('button', { name: 'Refresh revisions' }));
+    const retained = await within(selector).findByRole('option', { name: /吸光度光学方法.*archived/i });
     expect(retained).toBeDisabled();
     expect(selector).toHaveValue(original.revisionId);
     expect(start).toBeDisabled();
-    expect(screen.getByText(/归档.*开始新扫描/)).toBeVisible();
+    expect(screen.getByText(/archived.*starting a new scan/i)).toBeVisible();
     expect(startAcquisition).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '查看只读修订' }));
+    await user.click(screen.getByRole('button', { name: 'View read-only revision' }));
     await waitFor(() => expect(methods.getRevision).toHaveBeenCalledWith(original.revisionId));
 
     opened.unmount();
     render(workspace());
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const reopened = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const reopened = await screen.findByRole('combobox', { name: 'Published method revision' });
     expect(await within(reopened).findByRole('option', { name: /备用方法/ })).toBeEnabled();
     expect(within(reopened).queryByRole('option', { name: /吸光度光学方法/ })).not.toBeInTheDocument();
     expect(reopened).toHaveValue('');

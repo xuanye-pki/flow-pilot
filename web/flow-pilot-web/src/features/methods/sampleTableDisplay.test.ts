@@ -111,7 +111,7 @@ describe('sample table presentation', () => {
       values: { [numericId]: '0.0012345678901234', [textId]: null },
     });
     const header = planSamplePaste(template, 'Description\tSample ID\nnew value\tSample_1', definitions, anchor);
-    expect(header.fatal).toMatch(/已隐藏/u);
+    expect(header.fatal).toMatch(/hidden/u);
     expect(header.template).toBe(template);
   });
 
@@ -124,7 +124,7 @@ describe('sample table presentation', () => {
     expect(projectSampleColumns(definitions, display).some(({ id }) => id === 'factor')).toBe(false);
     const anchor = { rowId: template.rows[0]!.id, columnId: 'sampleId' };
     const header = planSamplePaste(template, 'Factor\tSample ID\n-1.2500\tSample_1', definitions, anchor);
-    expect(header.fatal).toMatch(/已隐藏/u);
+    expect(header.fatal).toMatch(/hidden/u);
     expect(header.template).toBe(template);
   });
 

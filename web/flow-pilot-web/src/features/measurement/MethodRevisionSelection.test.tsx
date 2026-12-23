@@ -292,9 +292,9 @@ describe('Measurement method revision selection', () => {
 
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
 
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => {
       expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V1' })).toBeInTheDocument();
     });
@@ -302,7 +302,7 @@ describe('Measurement method revision selection', () => {
     await user.selectOptions(select, v1.revisionId);
 
     // Target instrument & all 9 V1 parameters + units displayed
-    const inspector = screen.getByRole('complementary', { name: '检查器' });
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     await within(inspector).findByText('600 nm');
     expect(within(inspector).getByText('Lambda 35 Peak #1')).toBeInTheDocument();
     expect(within(inspector).getByText('Lambda 35 Peak')).toBeInTheDocument();
@@ -310,36 +310,36 @@ describe('Measurement method revision selection', () => {
     expect(within(inspector).getByText('400 nm')).toBeInTheDocument();
     expect(within(inspector).getByText('1 nm')).toBeInTheDocument();
     expect(within(inspector).getByText(/480 nm\/min/)).toBeInTheDocument();
-    expect(within(inspector).getByText(/吸光度 \(A\)/)).toBeInTheDocument();
+    expect(within(inspector).getByText(/Absorbance \(A\)/)).toBeInTheDocument();
     expect(within(inspector).getByText('2 nm')).toBeInTheDocument();
     expect(within(inspector).getByText('340 nm')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
 
     // Another session publishes V2; refreshing the revision list MUST keep V1 pinned!
     revList.unshift(v2);
     revMap.set(v2.revisionId, v2);
-    await user.click(screen.getByRole('button', { name: '刷新修订' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh revisions' }));
 
     await waitFor(() => {
       expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V2' })).toBeInTheDocument();
     });
     expect(select).toHaveValue(v1.revisionId);
     expect(screen.getByText('600 nm')).toBeInTheDocument();
-    expect(screen.getByText(/已发布更新版本 V2/)).toBeInTheDocument();
+    expect(screen.getByText(/newer revision V2/i)).toBeInTheDocument();
 
     // Open read-only V1 document tab from measurement workspace
-    await user.click(screen.getByRole('button', { name: '查看只读修订' }));
+    await user.click(screen.getByRole('button', { name: 'View read-only revision' }));
     expect(await screen.findByRole('tab', { name: '标准吸光度扫描 · V1' })).toHaveAttribute('aria-selected', 'true');
     const revisionPanel = screen.getByRole('tabpanel');
-    expect(await within(revisionPanel).findByText('只读修订')).toBeInTheDocument();
+    expect(await within(revisionPanel).findByText('Read-only revision')).toBeInTheDocument();
 
     // Return to measurement tab and explicitly switch to V2 -> single-lamp inactive notice shown
-    await user.click(screen.getByRole('tab', { name: '独立测量' }));
+    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
     const measurementPanel = screen.getByRole('tabpanel');
-    await user.selectOptions(within(measurementPanel).getByRole('combobox', { name: '已发布方法修订' }), v2.revisionId);
+    await user.selectOptions(within(measurementPanel).getByRole('combobox', { name: 'Published method revision' }), v2.revisionId);
     expect(await within(measurementPanel).findByText('750 nm')).toBeInTheDocument();
     expect(within(measurementPanel).getByText(/300 nm\/min/)).toBeInTheDocument();
-    expect(within(measurementPanel).getByText(/单灯模式下当前不生效/)).toBeInTheDocument();
+    expect(within(measurementPanel).getByText(/Inactive in single-lamp mode/)).toBeInTheDocument();
   }, 20_000);
 
   it('surfaces incompatibility and blocking reasons near start action and keeps manual input working', async () => {
@@ -372,8 +372,8 @@ describe('Measurement method revision selection', () => {
 
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V1' })).toBeInTheDocument());
 
     await user.selectOptions(select, v1.revisionId);
@@ -381,13 +381,13 @@ describe('Measurement method revision selection', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/目标仪器型号（OtherSpectro）与方法目标机型（Lambda 35 Peak）不兼容/).length).toBeGreaterThan(0);
     });
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
 
     // Switching back to manual parameter entry preserves manual fields and start action
-    await user.click(screen.getByRole('button', { name: '手动输入参数' }));
-    expect(screen.getByRole('spinbutton', { name: '起始波长 (nm)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    await user.click(screen.getByRole('button', { name: 'Manual parameters' }));
+    expect(screen.getByRole('spinbutton', { name: 'Start wavelength (nm)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Start scan' }));
     await waitFor(() => expect(startAcquisition).toHaveBeenCalledTimes(1));
   }, 20_000);
 
@@ -432,15 +432,15 @@ describe('Measurement method revision selection', () => {
 
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={makeRealtime()} />);
 
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V1' })).toBeInTheDocument());
     await user.selectOptions(select, v1.revisionId);
 
     await waitFor(() => {
-      expect(screen.getByText(/开始受阻：DeviceHost 通信未连接/)).toBeInTheDocument();
+      expect(screen.getByText(/Start blocked: DeviceHost 通信未连接/)).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
   }, 20_000);
 
   it('re-fetches method-check automatically and unblocks start when systemStatus transitions from blocked to ready', async () => {
@@ -492,15 +492,15 @@ describe('Measurement method revision selection', () => {
 
     render(<Workbench methods={methods} apiClient={apiClient} realtimeClient={realtime} />);
 
-    await user.click(await screen.findByRole('button', { name: '使用已发布方法' }));
-    const select = await screen.findByRole('combobox', { name: '已发布方法修订' });
+    await user.click(await screen.findByRole('button', { name: 'Published method' }));
+    const select = await screen.findByRole('combobox', { name: 'Published method revision' });
     await waitFor(() => expect(within(select).getByRole('option', { name: 'M-001 · 标准吸光度扫描 · V1' })).toBeInTheDocument());
     await user.selectOptions(select, v1.revisionId);
 
     await waitFor(() => {
-      expect(screen.getByText(/开始受阻：DeviceHost 通信未连接/)).toBeInTheDocument();
+      expect(screen.getByText(/Start blocked: DeviceHost 通信未连接/)).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: '开始扫描' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     const initialCalls = checkMethodRevision.mock.calls.length;
 
     // Transition live systemStatus to ready and push SystemStatusChanged realtime notification
@@ -516,7 +516,7 @@ describe('Measurement method revision selection', () => {
 
     await waitFor(() => {
       expect(checkMethodRevision.mock.calls.length).toBeGreaterThan(initialCalls);
-      expect(screen.getByRole('button', { name: '开始扫描' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
     });
   }, 20_000);
 });

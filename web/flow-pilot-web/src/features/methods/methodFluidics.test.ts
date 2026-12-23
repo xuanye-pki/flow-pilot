@@ -64,9 +64,9 @@ describe('Sipper and magnetic stirrer reference editor choices', () => {
   it('preserves exact Sipper override lexemes and blocks inactive headers and invalid rows before editing names', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const anchor = { rowId: row.id, columnId: 'sampleId' };
-    for (const header of ['sipperFill', 'sipper.fillSecondsOverride', '  SIPPER 延迟时间 (s) *']) {
+    for (const header of ['sipperFill', 'sipper.fillSecondsOverride', '  SIPPER DELAY TIME (s) *']) {
       const hidden = planSamplePaste(template, header + '\n30', samplePasteColumns(template, false, true), anchor);
-      expect(hidden.fatal).toContain('表头未知');
+      expect(hidden.fatal).toContain('unknown, hidden, duplicate, or ambiguous');
       expect(hidden.template).toBe(template);
     }
     const visible = samplePasteColumns(template, false, true, undefined, undefined, undefined, true);

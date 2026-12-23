@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import type { CreateMethodPayload, MethodValidationIssue } from './methodApi';
 import { defaultWavelengthProgramRows, normalizeWavelengthDecimal, type WavelengthDraftRow } from './wavelengthProgram';
@@ -44,25 +45,25 @@ export function parseWavelengthQuant(fields: WavelengthQuantFields, rows: readon
     if (id == null && !required) return;
     const exact = id ? lookup.get(id) : undefined;
     check(exact !== undefined, field, field === analyticalIdPath && id == null
-      ? '请选择已有的离散波长作为定量波长。'
-      : `${label}必须引用当前方法中已有的离散波长点，请重新选择。`);
+      ? i18n.t('methods:wavelengthQuant.draft.selectAnalytical')
+      : i18n.t('methods:wavelengthQuant.draft.mustReference', { label }));
     return exact;
   };
-  const start = bind(fields.analyticalWavelengthId, analyticalIdPath, '定量波长', true);
+  const start = bind(fields.analyticalWavelengthId, analyticalIdPath, i18n.t('methods:wavelengthQuant.draft.analyticalLabel'), true);
   if (fields.quant) {
     const q = fields.quant;
     const name = q.componentName.trim();
     check(!name.includes('\0') && name.length > 0 && name.length <= 200, operandPath('componentName'),
-      name.includes('\0') ? '分析物名称不能包含空字符。' : '请输入 1–200 字的分析物名称。');
-    check(quantUnits.some(unit => unit === q.concentrationUnit), operandPath('concentrationUnit'), '请选择浓度单位。');
-    check(['Wavelength', 'PeakHeight', 'PeakArea'].includes(q.ordinateMode), operandPath('ordinateMode'), '请选择有效信号类型。');
-    check(['None', 'OnePoint', 'TwoPoint'].includes(q.baselineMode), operandPath('baselineMode'), '请选择有效基线模式。');
+      i18n.t(name.includes('\0') ? 'methods:wavelengthQuant.draft.componentNullChar' : 'methods:wavelengthQuant.draft.componentLength'));
+    check(quantUnits.some(unit => unit === q.concentrationUnit), operandPath('concentrationUnit'), i18n.t('methods:wavelengthQuant.draft.selectUnit'));
+    check(['Wavelength', 'PeakHeight', 'PeakArea'].includes(q.ordinateMode), operandPath('ordinateMode'), i18n.t('methods:wavelengthQuant.draft.selectOrdinate'));
+    check(['None', 'OnePoint', 'TwoPoint'].includes(q.baselineMode), operandPath('baselineMode'), i18n.t('methods:wavelengthQuant.draft.selectBaseline'));
     const peak = peakOrdinate(q.ordinateMode);
-    const end = bind(q.signalEndWavelengthId, operandPath('signalEndWavelengthId'), '信号结束波长', peak);
+    const end = bind(q.signalEndWavelengthId, operandPath('signalEndWavelengthId'), i18n.t('methods:wavelengthQuant.draft.signalEndLabel'), peak);
     if (peak && start && end) check((compareNumberDrafts(start, end) ?? 0) < 0,
-      operandPath('signalEndWavelengthId'), '峰信号的结束波长必须大于起始波长。');
-    bind(q.basePoint1WavelengthId, operandPath('basePoint1WavelengthId'), '基线点 1', firstBaseline(q.baselineMode));
-    bind(q.basePoint2WavelengthId, operandPath('basePoint2WavelengthId'), '基线点 2', q.baselineMode === 'TwoPoint');
+      operandPath('signalEndWavelengthId'), i18n.t('methods:wavelengthQuant.draft.peakEndOrder'));
+    bind(q.basePoint1WavelengthId, operandPath('basePoint1WavelengthId'), i18n.t('methods:wavelengthQuant.draft.basePoint1Label'), firstBaseline(q.baselineMode));
+    bind(q.basePoint2WavelengthId, operandPath('basePoint2WavelengthId'), i18n.t('methods:wavelengthQuant.draft.basePoint2Label'), q.baselineMode === 'TwoPoint');
   }
   return { issues, analyticalWavelengthId: fields.analyticalWavelengthId,
     quant: fields.quant && { ...fields.quant, componentName: fields.quant.componentName.trim() } };

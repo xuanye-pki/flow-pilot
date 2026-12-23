@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { consistentTimeDriveProjection, defaultTimeDrive, readTimeDriveDraft, timeDriveFieldsFromConfiguration, type TimeDriveConfiguration, type TimeDriveDecimalText, type TimeDriveFields } from './timeDriveDraft';
 import { defaultWavelengthQuant, fieldsFromWavelengthQuant, parseWavelengthQuant, type WavelengthQuantConfiguration, type WavelengthQuantFields } from './wavelengthQuantDraft';
 import { calibrationFields, copyEditedCalibrationStandards, copyPreparedCalibrationModel, defaultCalibration, exactCalibrationNumber, parseCalibration, preparedInactiveResponsePaths, preserveInactiveCalibration, type CalibrationFields } from './calibrationDraft';
@@ -50,20 +51,20 @@ export function scanConfiguration(acquisition: MpWavelengthScanParameters): Scan
   return { methodType: 'Scan', schemaVersion: 1, instrumentModel: nativeScanModel, acquisition };
 }
 
-const peltierPrecisionUnavailable = '服务器未提供可靠的温控数值精度。请更新服务器后重新打开，避免改写原有数值。';
-const samplerPrecisionUnavailable = '服务器未提供可靠的自动进样器数值精度。请更新服务器后重新打开，避免改写原有数值。';
-const sipperPrecisionUnavailable = '服务器未提供可靠的 Sipper 数值精度。请更新服务器后重新打开，避免改写原有数值。';
+const getPeltierPrecisionUnavailable = () => i18n.t('methods:store.peltierPrecisionUnavailable');
+const getSamplerPrecisionUnavailable = () => i18n.t('methods:store.samplerPrecisionUnavailable');
+const getSipperPrecisionUnavailable = () => i18n.t('methods:store.sipperPrecisionUnavailable');
 
 function hasSipperPrecision(detail: WavelengthScanMethodDetail) {
   return consistentSipperProjection(detail.configuration.accessories?.sipper, detail.sipperDecimalText);
 }
 
 function accessoryPrecisionIssue(detail: WavelengthScanMethodDetail) {
-  if (!hasSipperPrecision(detail)) return sipperPrecisionUnavailable;
+  if (!hasSipperPrecision(detail)) return getSipperPrecisionUnavailable();
   if (!consistentAutoSamplerProjection(detail.configuration.accessories?.legacyAutoSampler, detail.autoSamplerDecimalText))
-    return samplerPrecisionUnavailable;
+    return getSamplerPrecisionUnavailable();
   if (!consistentPeltierProjection(detail.configuration.accessories?.peltier, detail.peltierDecimalText))
-    return peltierPrecisionUnavailable;
+    return getPeltierPrecisionUnavailable();
 }
 
 function readEditableDetail(detail: WavelengthScanMethodDetail, requirePrecision = Boolean(detail.methodId)): EditableMethodDetail {
@@ -72,12 +73,12 @@ function readEditableDetail(detail: WavelengthScanMethodDetail, requirePrecision
   if (precisionIssue) throw new UnsupportedMethodEditorError(precisionIssue);
   if (config.methodType === 'ScanningQuant' && config.acquisition && scanModels.some(model => model === config.instrumentModel)) {
     if (requirePrecision && !hasConsistentQuantProjection(config, detail.scanningQuantDecimalText))
-      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的扫描定量精度信息。为避免改写已有数据，本方法暂不能编辑。');
+      throw new UnsupportedMethodEditorError(i18n.t('methods:store.quantPrecisionUnavailable'));
     return { ...detail, configuration: config };
   }
   if (config.methodType === 'ThermalDenaturation' && supportsOfflineThermal(config.instrumentModel) && Array.isArray(config.ramp)) {
     if (requirePrecision && !consistentThermalProjection(config, detail.thermalDecimalText))
-      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的热变性精度信息。请更新服务器后重新打开，避免改写原有数值。');
+      throw new UnsupportedMethodEditorError(i18n.t('methods:store.thermalPrecisionUnavailable'));
     return { ...detail, configuration: config };
   }
   if ((config.methodType === 'WavelengthProgram' || config.methodType === 'WavelengthQuant') && scanModels.some(model => model === config.instrumentModel) && Array.isArray(config.wavelengths)) {
@@ -88,12 +89,12 @@ function readEditableDetail(detail: WavelengthScanMethodDetail, requirePrecision
           const text = exact.get(row.id);
           return typeof text !== 'string' || normalizeWavelengthDecimal(text) !== text || Number(text) !== row.wavelengthNm;
         })))
-      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的离散波长精度信息。为避免改写已有数据，本方法暂不能编辑。');
+      throw new UnsupportedMethodEditorError(i18n.t('methods:store.wavelengthPrecisionUnavailable'));
     return { ...detail, configuration: config };
   }
   if (config.methodType === 'TimeDrive' && scanModels.some(model => model === config.instrumentModel)) {
     if (requirePrecision && !consistentTimeDriveProjection(config, detail.timeDriveDecimalText))
-      throw new UnsupportedMethodEditorError('服务器未提供完整且一致的时间序列精度信息。为避免改写已有数据，本方法暂不能编辑。');
+      throw new UnsupportedMethodEditorError(i18n.t('methods:store.timeDrivePrecisionUnavailable'));
     return { ...detail, configuration: config };
   }
   if (config.methodType === 'Scan' && scanModels.some((model) => model === config.instrumentModel)
@@ -105,7 +106,7 @@ function readEditableDetail(detail: WavelengthScanMethodDetail, requirePrecision
 }
 
 class UnsupportedMethodEditorError extends Error {
-  constructor(message = '此型号或方法类型的编辑器尚不可用。') { super(message); }
+  constructor(message = i18n.t('methods:store.editorUnavailable')) { super(message); }
 }
 
 const isDirectCommandIdentityError = (error: MethodCommandError | ApiError) =>
@@ -286,10 +287,9 @@ function canClonePreparedQuant(configuration: EditableMethodConfiguration, capab
     capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedSolidCloneVersion === 1;
 }
 
-export const preparedSampleSaveAsRetryNotice =
-  '上次另存结果尚未确认。若尚未保存，重试会按原请求保存，不会带入后续编辑。';
+export const preparedSampleSaveAsRetryNotice = i18n.t('methods:store.preparedSaveAsRetryNotice');
 
-const preparedSampleSaveAsScope = '当前仅支持另存普通样品的制备输入。其他未保存的配置更改不能带入副本。';
+const getPreparedSampleSaveAsScope = () => i18n.t('methods:store.preparedSaveAsScope');
 
 type PreparedSampleSaveAs = Pick<CreateMethodPayload, 'configuration' | 'scanningQuantDecimalText' | 'wavelengthDecimalText' |
   'preparedCalibrationEdits' | 'preparedQuantEdits' | 'preparedCalibrationModelEdits' | 'preparedWorkingCopySettingsEdits' | 'preparedCalibrationAppends' | 'preparedSampleTextEditsVersion' | 'preparedSampleDisplayEditsVersion' | 'preparedWaveDormantBaselineEditsVersion' | 'preparedWaveDormantAnalyticalEditsVersion'>
@@ -307,10 +307,10 @@ function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantCo
   canCopyWaveTransitions: boolean): PreparedQuantPatch | { reason: string } {
   if (base.methodType === 'ScanningQuant') {
     const input = fields.scanningQuant, exact = detail.scanningQuantDecimalText;
-    if (!input || !exact || !base.quant) return { reason: preparedSampleSaveAsScope };
+    if (!input || !exact || !base.quant) return { reason: getPreparedSampleSaveAsScope() };
     const parsed = parseScanningQuant(base, fields, input);
     const { configuration, decimalText } = parsed;
-    if (!configuration?.quant || !decimalText) return { reason: parsed.issues[0]?.message ?? preparedSampleSaveAsScope };
+    if (!configuration?.quant || !decimalText) return { reason: parsed.issues[0]?.message ?? getPreparedSampleSaveAsScope() };
     const editComponentName = input.componentName !== saved.scanningQuant?.componentName &&
       configuration.quant.componentName !== base.quant.componentName;
     const editScanStart = decimalText.startWavelengthNm !== exact.startWavelengthNm;
@@ -337,11 +337,11 @@ function preparedQuantPatch(base: ScanningQuantConfiguration | WavelengthQuantCo
   const projected = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
   if (!rows || !quant || !base.quant || rows.length !== base.wavelengths.length ||
       rows.some((row, index) => row.id !== base.wavelengths[index]?.id || !projected.has(row.id)))
-    return { reason: '另存只能更改已有波长数值，不能增删或重排波长。' };
+    return { reason: i18n.t('methods:store.preparedWaveEditScope') };
   const wavelengths = readWavelengthDraft(rows);
   const bound = parseWavelengthQuant(quant, rows);
   if (wavelengths.issues.length || bound.issues.length || !bound.quant)
-    return { reason: wavelengths.issues[0]?.message ?? bound.issues[0]?.message ?? preparedSampleSaveAsScope };
+    return { reason: wavelengths.issues[0]?.message ?? bound.issues[0]?.message ?? getPreparedSampleSaveAsScope() };
   const editComponentName = quant.quant?.componentName !== saved.wavelengthQuant?.quant?.componentName &&
     bound.quant.componentName !== base.quant.componentName;
   const wavelengthIds: string[] = [];
@@ -377,11 +377,11 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
         detail.revisions.length || state.conflict ||
         !canCopyManualDormantConcentration(base, capabilities))
-      return { reason: '仅可使用兼容服务器另存当前未发布、未归档且无冲突的手工浓度草稿。' };
+      return { reason: i18n.t('methods:store.manualDormantOnlyDraft') };
     if (base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') return { reason: samplePreparationCopyUnavailable };
     if (base.methodType === 'ScanningQuant' ? !detail.scanningQuantDecimalText
       : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
-      return { reason: '另存需要完整的精确波长和采集数值。请重新打开来源。' };
+      return { reason: i18n.t('methods:store.preparedNeedExactOptics') };
 
     const savedFields = fieldsFromDetail(detail);
     const { name: _, description: __, calibration: oldCalibration, ...saved } = savedFields;
@@ -403,19 +403,19 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const changedAnalytical = base.methodType === 'WavelengthQuant' &&
       saved.wavelengthQuant?.analyticalWavelengthId !== current.wavelengthQuant?.analyticalWavelengthId;
     if (changedAnalytical && capabilities?.waveDormantAnalyticalEditsVersion !== 1)
-      return { reason: '当前服务器不支持另存已修改的分析波长绑定。' };
+      return { reason: i18n.t('methods:store.waveDormantAnalyticalUnsupported') };
     if (changedBaseline && capabilities?.waveDormantBaselineEditsVersion !== 1)
-      return { reason: '当前服务器不支持另存已修改的波长基线绑定。' };
+      return { reason: i18n.t('methods:store.waveDormantBaselineUnsupported') };
     const changedDisplay = !unchanged(template?.display ?? null, working?.display ?? null);
     if (changedDisplay && capabilities?.quantPreparedSampleDisplayEditsVersion !== 1)
-      return { reason: '当前服务器不支持另存已应用的样品表显示设置。' };
+      return { reason: i18n.t('methods:store.preparedSampleDisplayUnsupported') };
     const copyScope = canEditSampleOptics
-      ? '另存可修改普通样品手工浓度、已有波长数值、分析物名称或启用的校准系数；停用制备和其他配置不变。'
+      ? i18n.t('methods:store.dormantScopeOptics')
       : canEditAnalyte
-      ? '另存会原样保留停用制备和其他配置，仅可修改分析物名称及当前校准类型启用的系数。'
+      ? i18n.t('methods:store.dormantScopeAnalyte')
       : canEditScanSample
-      ? '另存可修改普通样品手工浓度及启用的校准系数；停用制备和其他配置不变。'
-      : '另存会原样保留已保存的停用制备和其他配置，仅可修改当前校准类型启用的因子或斜率和截距。';
+      ? i18n.t('methods:store.dormantScopeScan')
+      : i18n.t('methods:store.dormantScopeDefault');
     function maskTemplate(raw: SampleTemplate | null | undefined) {
       if (!raw) return raw;
       const { display: _display, ...withoutDisplay } = raw;
@@ -509,22 +509,22 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if (detail?.methodId && base && detail.draftVersion >= 1 && !detail.archivedAtUtc && !state.conflict &&
         canCopyManualConcentration(base, capabilities) && canCopyManualConcentration({ ...base, sampleTemplate: working,
           accessories: fields.accessories, processing: fields.processing }, capabilities)) return;
-    return { reason: '仅支持复制未归档的 Lambda 365+ 手工浓度定量草稿，且不得更改制备模式或携带制备数据、附件和处理链。' };
+    return { reason: i18n.t('methods:store.manualCopyScope') };
   }
   if (!detail?.methodId || !base || detail.draftVersion < 1 || detail.archivedAtUtc || detail.latestPublishedRevision ||
       detail.revisions.length || state.conflict)
-    return { reason: '仅可另存当前未发布、未归档且无版本冲突的样品制备草稿。' };
+    return { reason: i18n.t('methods:store.preparedOnlyDraft') };
   if (capabilities?.quantPreparedSampleSaveAsVersion !== 1)
-    return { reason: '当前服务器不支持另存普通样品的制备输入。' };
+    return { reason: i18n.t('methods:store.preparedSaveAsServerUnsupported') };
   const canCopyWorking = capabilities.quantPreparedWorkingCopySaveAsVersion === 6;
   const canCopySettings = canCopyWorking && capabilities.quantPreparedWorkingCopySettingsVersion === 1;
   const canCopyWaveAnalysis = canCopySettings && capabilities.quantPreparedWaveAnalysisVersion === 1;
   const canCopyWaveTransitions = canCopyWaveAnalysis && capabilities.quantPreparedWaveAnalysisTransitionsVersion === 1;
   const canAppendResponses = canCopyWorking && capabilities.quantPreparedCalibrationAppendVersion === 1;
-  const scope = canCopyWorking ? '另存只带入已支持的制备、标准响应、校准模型及指定定量字段。'
+  const scope = canCopyWorking ? i18n.t('methods:store.preparedWorkingScope')
     : capabilities.quantPreparedCalibrationSaveAsVersion === 2
-    ? '当前仅支持另存普通样品制备输入和已有标准响应或排除状态。其他未保存的配置更改不能带入副本。'
-    : preparedSampleSaveAsScope;
+    ? i18n.t('methods:store.preparedCalibrationScope')
+    : getPreparedSampleSaveAsScope();
   if ((base.methodType !== 'ScanningQuant' && base.methodType !== 'WavelengthQuant') ||
       base.instrumentModel !== 'Lambda 365+' || base.quant?.concentrationUnit !== dissolvedSolidUnit ||
       !template || !working || base.accessories != null ||
@@ -533,10 +533,10 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
       capabilities.quantDissolvedSolidPreparationVersion !== 1 ||
       (template.preparationMode === 'DissolvedAndDilution' ? !supportsDilutionPreparation(capabilities) : requiresDilutionPreparation(template)) ||
       template.rows.some(row => row.cell != null || row.targetTemperatureCOverride != null || row.autoSampler != null || row.sipper != null))
-    return { reason: '仅支持另存 Lambda 365+ 已启用制备的 mg/mL 定量草稿，不支持附件、处理链或更改制备模式。' };
+    return { reason: i18n.t('methods:store.preparedModelUnsupported') };
   if (base.methodType === 'ScanningQuant' ? !detail.scanningQuantDecimalText
     : detail.wavelengthDecimalText?.length !== base.wavelengths.length)
-    return { reason: '另存样品制备草稿需要完整的精确波长和采集数值。请重新打开来源后重试。' };
+    return { reason: i18n.t('methods:store.preparedNeedExactOpticsRetry') };
 
   const rawConfigFields = ({ sampleTemplate: _, name: __, description: ___, calibration: ____, ...raw }: MethodFormFields) => raw;
   const unchanged = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -544,7 +544,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
   const { rows: workingRows, display: workingDisplay, ...workingTable } = working;
   const changedDisplay = !unchanged(savedDisplay ?? null, workingDisplay ?? null);
   if (changedDisplay && (!canCopyWorking || capabilities.quantPreparedSampleDisplayEditsVersion !== 1))
-    return { reason: '当前服务器不支持另存已应用的样品表显示设置。' };
+    return { reason: i18n.t('methods:store.preparedSampleDisplayUnsupported') };
   const savedFields = fieldsFromDetail(detail);
   if (!unchanged(savedTable, workingTable) || savedRows.length !== workingRows.length)
     return { reason: scope };
@@ -568,12 +568,11 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     };
     if (!unchanged(otherFields(rawConfigFields(fields)), otherFields(rawConfigFields(savedFields))))
       return { reason: canCopySettings ? (base.methodType === 'WavelengthQuant'
-        ? (canCopyWaveTransitions ? '另存可修改分析物名称及已支持的定量、基线和信号设置；其他配置更改不能带入副本。'
-          : canCopyWaveAnalysis ? '另存可修改分析物名称及已支持的定量、基线和峰高设置；其他配置更改不能带入副本。'
-          : '另存可重新选择已有波长点作为定量波长，也可修改分析物名称和已有波长数值；不支持更改基线、信号类型或其他定量设置。')
-        : '另存支持分析物名称、扫描端点、间隔、速度及已启用的信号和基线设置；其他配置更改不能带入副本。')
-        : canCopyWorking ? '定量字段仅支持另存分析物名称、扫描端点或已有离散波长数值的修改。'
-        : '另存只能单独带入分析物名称、扫描端点或已有离散波长数值的修改。' };
+        ? i18n.t(canCopyWaveTransitions ? 'methods:store.preparedWaveTransitionsScope'
+          : canCopyWaveAnalysis ? 'methods:store.preparedWaveAnalysisScope'
+          : 'methods:store.preparedWaveOpticsScope')
+        : i18n.t('methods:store.preparedScanSettingsScope'))
+        : i18n.t(canCopyWorking ? 'methods:store.preparedQuantWorkingScope' : 'methods:store.preparedQuantSeparateScope') };
     const patch = preparedQuantPatch(base, detail, fields, savedFields, canCopySettings, canCopyWaveAnalysis, canCopyWaveTransitions);
     if ('reason' in patch) return patch;
     quantPatch = patch;
@@ -593,9 +592,7 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     preparationCalibrationSettings = extra?.intent;
     const model = canCopyWorking ? copyPreparedCalibrationModel(extra?.settings ?? baseCalibration, fields.calibration) : undefined;
     if (model === null)
-      return { reason: canCopySettings
-        ? '请检查所选校准类型的参数（拟合、标准水平、因子或斜率与截距）；另存不能带入重校准、校准开关或未启用参数的改动。'
-        : '请修正当前校准模型的修改；另存不接受更改校准类型、重校准或接受条件。' };
+      return { reason: i18n.t(canCopySettings ? 'methods:store.preparedCalibrationSettingsInvalid' : 'methods:store.preparedCalibrationModelInvalid') };
     // Existing IDs retain their saved order even when the editor moves one to
     // the end on edit. Only newly authored records produce the append intent.
     const responseFields = model ? { ...calibrationFields(baseCalibration), standards: fields.calibration.standards } : fields.calibration;
@@ -603,25 +600,22 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     const additions = responseFields.standards.filter(entry => !savedResponseIds.has(entry.rowId));
     if (additions.length) {
       if (!canAppendResponses)
-        return { reason: '当前服务器不支持另存新录入的标准响应。' };
+        return { reason: i18n.t('methods:store.preparedAppendUnsupported') };
       const available = new Set(savedRows.filter(row => row.type === 'Standard').map(row => row.id));
       calibrationAppends = [];
       for (const { rowId, response: raw, excluded } of additions) {
         const response = raw === '' ? null : raw;
         if (!available.delete(rowId) || typeof excluded !== 'boolean' || (response === null ? !excluded :
           typeof response !== 'string' || exactCalibrationNumber(response) === null))
-          return { reason: '每项新增响应须引用不同的现有标准样品，并填写有效响应或明确排除此行。' };
+          return { reason: i18n.t('methods:store.preparedAppendInvalid') };
         calibrationAppends.push({ rowId, response, excluded });
       }
     }
     const edited = copyEditedCalibrationStandards(baseCalibration, additions.length
       ? { ...responseFields, standards: responseFields.standards.filter(entry => savedResponseIds.has(entry.rowId)) }
       : responseFields);
-    if (!edited) return { reason: canAppendResponses
-      ? '请检查已有标准的响应值和排除状态；另存不能移除已有响应条目。'
-      : canCopySettings
-      ? '请检查已有标准的响应值和排除状态；另存不能增删标准响应条目。'
-      : '另存仅支持完整修改已有标准响应或排除状态，不能添加或移除标准条目或更改校准设置。' };
+    if (!edited) return { reason: i18n.t(canAppendResponses ? 'methods:store.preparedStandardsInvalidAppend'
+      : canCopySettings ? 'methods:store.preparedStandardsInvalidSettings' : 'methods:store.preparedStandardsInvalidBasic') };
     if (edited !== baseCalibration) {
       calibrationEdits = edited.standards.filter((entry, index) => entry !== baseCalibration.standards[index])
         .map(({ rowId, response, excluded }) => ({ rowId, response, excluded }));
@@ -652,21 +646,20 @@ function preparedSampleSaveAs(state: MethodEditorState): PreparedSampleSaveAs | 
     if ((!standardControl && saved.type !== 'Sample') || (template.preparationMode === 'DissolvedSolid' && newPrep?.dilution != null))
       return { reason: scope };
     if (standardControl && !canCopyWorking && capabilities.quantPreparedStandardControlSaveAsVersion !== 5)
-      return { reason: '当前服务器不支持另存标准或质控样品的制备修改。' };
+      return { reason: i18n.t('methods:store.preparedStdCtrlUnsupported') };
     if (!newPrep?.weightMg?.trim() || !newPrep.preparationVolumeMl?.trim() ||
         (template.preparationMode === 'DissolvedAndDilution' &&
          (!newPrep.dilution?.aliquotVolumeMl?.trim() || !newPrep.dilution.finalVolumeMl?.trim())))
-      return { reason: standardControl ? '请补全已编辑标准或质控样品的制备输入后再另存。'
-        : '请补全已编辑的普通样品制备输入后再另存。' };
+      return { reason: i18n.t(standardControl ? 'methods:store.preparedStdCtrlIncomplete' : 'methods:store.preparedSampleIncomplete') };
     rows[index] = { ...rows[index]!, dissolvedSolid: newPrep };
     if (standardControl) changedStandardControl = true;
     else changedSample = true;
   }
   if (!canCopyWorking && changedStandardControl && (quantPatch?.preparedQuantEdits || calibrationEdits !== undefined))
-    return { reason: '标准或质控样品的制备修改可与普通样品一起另存，但不能同时更改校准或定量字段。' };
+    return { reason: i18n.t('methods:store.preparedStdCtrlConflict') };
   const composition = !!quantPatch?.preparedQuantEdits && (changedSample || calibrationEdits !== undefined);
   if (!canCopyWorking && composition && capabilities.quantPreparedCompositionSaveAsVersion !== 4)
-    return { reason: '当前服务器不支持同时另存定量修改与普通样品制备或标准响应修改。' };
+    return { reason: i18n.t('methods:store.preparedCompositionUnsupported') };
   const settingsEdits = preparationCalibrationSettings
     ? { ...quantPatch?.preparedWorkingCopySettingsEdits, calibration: preparationCalibrationSettings }
     : quantPatch?.preparedWorkingCopySettingsEdits;
@@ -700,14 +693,14 @@ export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null)
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
   if (detail && isManualDormantConcentration(detail.configuration.sampleTemplate) &&
       (detail.latestPublishedRevision || detail.revisions.length))
-    return '只能克隆当前未发布的手工浓度草稿。';
+    return i18n.t('methods:store.cloneManualOnlyDraft');
   if (detail && hasSamplePreparation(detail.configuration.sampleTemplate) &&
       !canCopyManualConcentration(detail.configuration, capabilities) &&
       !canCloneStagedQuant(detail.configuration, capabilities)) return samplePreparationCopyUnavailable;
   if (type === 'Scan') return undefined;
   if (type !== 'ScanningQuant' && type !== 'WavelengthProgram' && type !== 'WavelengthQuant' &&
       type !== 'TimeDrive' && type !== 'ThermalDenaturation')
-    return '该方法类型暂不支持克隆';
+    return i18n.t('methods:store.cloneTypeUnsupported');
 
   const configuration = detail?.configuration;
   const accessories = configuration?.accessories;
@@ -768,7 +761,7 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane ||
       [...ptckBaseDefaults, ...ptckPreciseDefaults].some(value => value != null)))
     || (!exactSipperClone && (activeProgramSipper || sipper?.pumpSpeedRpm != null || sipperTimings.some(value => value != null))))
-    return '来源草稿包含尚未开放克隆或无法确认精度的附件数值，暂不能克隆。';
+    return i18n.t('methods:store.cloneAccessoryUnsupported');
   return undefined;
 }
 
@@ -812,10 +805,10 @@ function unsavedDetail(draft: NewMethodDraft, capabilities: Lambda35PeakCapabili
   const thermal = draft.methodType === 'ThermalDenaturation';
   const thermalModel = draft.configuration?.instrumentModel ?? draft.instrumentModel;
   if (thermal && (!thermalModel || !supportsOfflineThermal(thermalModel)))
-    throw new UnsupportedMethodEditorError('此型号不支持热变性。');
+    throw new UnsupportedMethodEditorError(i18n.t('methods:store.thermalModelUnsupported'));
   if (draft.configuration?.methodType === 'ThermalDenaturation' &&
       !consistentThermalProjection(draft.configuration, draft.thermalDecimalText))
-    throw new UnsupportedMethodEditorError('来源草稿缺少完整的热变性精度信息，请重新选择。');
+    throw new UnsupportedMethodEditorError(i18n.t('methods:store.thermalSourcePrecisionMissing'));
   const discreteQuant = draft.methodType === 'WavelengthQuant';
   return {
     methodId: '',
@@ -989,7 +982,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       ...samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs));
   }
   if (!previewOnly && !trimmedName) {
-    issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' });
+    issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: i18n.t('methods:store.nameRequired') });
   }
 
   if (base.methodType === 'ScanningQuant') {
@@ -1063,17 +1056,17 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
 
   const start = parseStrictFiniteNumber(fields.startWavelengthInput);
   if (start === null) {
-    issues.push({ severity: 'error', field: 'startWavelengthNm', code: 'InvalidNumber', message: '起始波长必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'startWavelengthNm', code: 'InvalidNumber', message: i18n.t('methods:store.startWavelengthInvalid') });
   }
 
   const end = parseStrictFiniteNumber(fields.endWavelengthInput);
   if (end === null) {
-    issues.push({ severity: 'error', field: 'endWavelengthNm', code: 'InvalidNumber', message: '结束波长必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'endWavelengthNm', code: 'InvalidNumber', message: i18n.t('methods:store.endWavelengthInvalid') });
   }
 
   const interval = parseStrictFiniteNumber(fields.intervalInput);
   if (interval === null) {
-    issues.push({ severity: 'error', field: 'intervalNm', code: 'InvalidNumber', message: '采点间隔必须为有效数值。' });
+    issues.push({ severity: 'error', field: 'intervalNm', code: 'InvalidNumber', message: i18n.t('methods:store.intervalInvalid') });
   }
 
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
@@ -1084,7 +1077,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       : parseStrictInteger(fields.lampSwitchWavelengthInput);
     if (parsedSwitch === null) {
       if (dualLamp && !previewOnly) {
-        issues.push({ severity: 'error', field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: base.referenceAcquisition ? '灯切换波长必须为有效数值。' : '灯切换波长必须为整数。' });
+        issues.push({ severity: 'error', field: 'lampSwitchWavelengthNm', code: 'InvalidLampSwitchWavelength', message: i18n.t(base.referenceAcquisition ? 'methods:store.lampSwitchNumberInvalid' : 'methods:store.lampSwitchIntInvalid') });
       }
     } else {
       lampSwitch = parsedSwitch;
@@ -1216,8 +1209,8 @@ export function getMethodDraftIssues(
 const historyLimit = 30;
 
 function buildCopyDraftName(baseName: string): string {
-  const trimmed = baseName.trim() || '新建波长扫描方法';
-  const suffix = '（副本）';
+  const trimmed = baseName.trim() || i18n.t('methods:store.copyNameFallback');
+  const suffix = i18n.t('methods:store.copyNameSuffix');
   if (trimmed.endsWith(suffix)) {
     return trimmed.slice(0, 200);
   }
@@ -1305,9 +1298,9 @@ export function createMethodEditorController(
         readEditableDetail(detail, true);
       }
       if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
-        throw new UnsupportedMethodEditorError('服务器暂不支持此方法的样品制备。请更新服务器后重新打开。');
+        throw new UnsupportedMethodEditorError(i18n.t('methods:store.serverPreparationUnsupported'));
       if (requiresDilutionPreparation(detail.configuration.sampleTemplate) && !supportsDilutionPreparation(capabilities))
-        throw new UnsupportedMethodEditorError('服务器暂不支持此方法的溶解固体加稀释配置。请更新服务器后重新打开。');
+        throw new UnsupportedMethodEditorError(i18n.t('methods:store.serverDilutionUnsupported'));
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
         loadState: 'ready',
@@ -1328,7 +1321,7 @@ export function createMethodEditorController(
       }));
       notifyMeta();
     } catch (error) {
-      const message = error instanceof ApiError || error instanceof UnsupportedMethodEditorError ? error.message : '无法加载方法详情，请确认 Server 可达后重试。';
+      const message = error instanceof ApiError || error instanceof UnsupportedMethodEditorError ? error.message : i18n.t('methods:store.loadFailed');
       store.setState({ loadState: 'error', loadError: message });
     }
   }
@@ -1413,7 +1406,7 @@ export function createMethodEditorController(
       if (speed && interval !== null &&
           !(speed.intervalsNm?.includes(interval) ?? (interval >= speed.minIntervalNm && interval <= speed.maxIntervalNm))) {
         nextFields.intervalInput = String(speed.minIntervalNm);
-        intervalAdjustment = `采点间隔已由 ${interval} 调整为 ${speed.minIntervalNm} nm，与新扫描速度匹配。`;
+        intervalAdjustment = i18n.t('methods:store.intervalAdjusted', { from: interval, to: speed.minIntervalNm });
       }
     }
     applyFields(nextFields, intervalAdjustment);
@@ -1559,7 +1552,7 @@ export function createMethodEditorController(
 
     const { formatTable } = store.getState();
     if (!formatTable) return true;
-    store.setState({ formatTable: { ...formatTable, notice: '请先应用或取消表格格式，再执行方法命令。' } });
+    store.setState({ formatTable: { ...formatTable, notice: i18n.t('methods:store.guardFormatTable') } });
     return false;
   }
 
@@ -1588,7 +1581,7 @@ export function createMethodEditorController(
       return readEditableDetail(currentDraft);
     } catch (readError) {
       if (!(readError instanceof UnsupportedMethodEditorError)) throw readError;
-      store.setState({ actionError: readError.message + ' 当前编辑已保留。' });
+      store.setState({ actionError: i18n.t('methods:store.editsPreserved', { message: readError.message }) });
       notifyMeta();
       return null;
     }
@@ -1628,15 +1621,15 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null || state.firstSaveRecovery) return false;
     if (state.detail.archivedAtUtc) {
-      store.setState({ actionError: '方法已归档（只读），无法保存草稿。' });
+      store.setState({ actionError: i18n.t('methods:store.saveArchived') });
       return false;
     }
     if (hasSamplePreparation(state.fields.sampleTemplate) && state.capabilities?.quantDissolvedSolidPreparationVersion !== 1) {
-      store.setState({ actionError: '服务器暂不支持样品制备，工作副本已保留，未提交草稿。' });
+      store.setState({ actionError: i18n.t('methods:store.savePreparationUnsupported') });
       return false;
     }
     if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) {
-      store.setState({ actionError: '服务器暂不支持溶解固体加稀释，工作副本已保留，未提交草稿。' });
+      store.setState({ actionError: i18n.t('methods:store.saveDilutionUnsupported') });
       return false;
     }
     const preparedClone = isStagedPreparedClone(state.detail);
@@ -1650,7 +1643,7 @@ export function createMethodEditorController(
         (base.sampleTemplate?.preparationMode === 'Concentration' || state.fields.sampleTemplate?.preparationMode === 'Concentration') &&
         (!canCopyManualConcentration(base, state.capabilities) || !canCopyManualConcentration({ ...base,
           sampleTemplate: state.fields.sampleTemplate, accessories: state.fields.accessories, processing: state.fields.processing }, state.capabilities))) {
-      store.setState({ actionError: '克隆须保留手工浓度模式，且不能添加制备数据、附件或处理链。' });
+      store.setState({ actionError: i18n.t('methods:store.cloneManualConstraint') });
       return false;
     }
     const calibrationSnapshot = currentCalibrationSnapshot(state);
@@ -1663,7 +1656,7 @@ export function createMethodEditorController(
       configuration: name ? state.detail.configuration : null,
       scanningQuantDecimalText: state.detail.scanningQuantDecimalText ?? undefined,
       wavelengthDecimalText: state.detail.wavelengthDecimalText ?? undefined,
-      issues: name ? [] : [{ severity: 'error', field: 'name', code: 'InvalidMethodName', message: '方法名称不能为空。' }],
+      issues: name ? [] : [{ severity: 'error', field: 'name', code: 'InvalidMethodName', message: i18n.t('methods:store.nameRequired') }],
     } : parseDraftInputs(state.fields, state.detail.configuration, false, effective,
       { preserveSavedNullResponses: !isUnsavedMethod(state.detail) });
     if (!parsed.configuration && !pendingFirstSave) {
@@ -1672,7 +1665,7 @@ export function createMethodEditorController(
       store.setState({
         currentValidation: localValidation,
         fieldErrors: toFieldErrorMap(parsed.issues),
-        actionError: parsed.issues[0]?.message ?? '请修正草稿输入后再保存。',
+        actionError: parsed.issues[0]?.message ?? i18n.t('methods:store.fixDraftBeforeSave'),
       });
       return false;
     }
@@ -1790,10 +1783,8 @@ export function createMethodEditorController(
         currentValidation: hasNewerEdits || prev.currentValidation?.isValid ? prev.currentValidation : null,
         fieldErrors: hasNewerEdits ? prev.fieldErrors : {},
         actionNotice: hasUnsavedChanges
-          ? ordinarySettlement
-            ? `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本与已保存版本不同。`
-            : `已保存提交时的草稿（草稿版本 ${saved.draftVersion}），当前工作副本仍包含后续未保存修改。`
-          : `草稿已保存（草稿版本 ${saved.draftVersion}）。`,
+          ? i18n.t(ordinarySettlement ? 'methods:store.savedWithDiff' : 'methods:store.savedWithLaterEdits', { version: saved.draftVersion })
+          : i18n.t('methods:store.saved', { version: saved.draftVersion }),
       }));
       notifyMeta();
       onSaved?.();
@@ -1811,9 +1802,7 @@ export function createMethodEditorController(
         if (recovery) {
           store.setState({ firstSaveRecovery: {
             kind: recovery,
-            message: recovery === 'clone-source'
-              ? `${error.message} 当前标签会保留，可回方法库选择最新来源后重新克隆。`
-              : `${error.message} 更改保存位置后即可重试，编辑内容会保留。`,
+            message: i18n.t(recovery === 'clone-source' ? 'methods:store.cloneSourceRecovery' : 'methods:store.destinationRecovery', { message: error.message }),
           } });
           return false;
         }
@@ -1823,14 +1812,14 @@ export function createMethodEditorController(
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
         const precisionIssue = accessoryPrecisionIssue(error.currentDraft);
         if (precisionIssue) {
-          store.setState({ actionError: precisionIssue + ' 当前编辑已保留。' });
+          store.setState({ actionError: i18n.t('methods:store.editsPreserved', { message: precisionIssue }) });
           notifyMeta();
           return false;
         }
         if (submittedDetail.configuration.methodType === 'ThermalDenaturation' &&
             error.currentDraft.configuration.methodType === 'ThermalDenaturation' &&
             !consistentThermalProjection(error.currentDraft.configuration, error.currentDraft.thermalDecimalText)) {
-          store.setState({ actionError: '服务器冲突草稿缺少可靠的热变性精度信息。当前编辑已保留，请更新服务器后重试。' });
+          store.setState({ actionError: i18n.t('methods:store.conflictThermalPrecision') });
           notifyMeta();
           return false;
         }
@@ -1850,15 +1839,15 @@ export function createMethodEditorController(
         });
       } else if (error instanceof MethodCommandError) {
         store.setState((prev) => ({
-          actionError: hasNewerEdits ? '提交时的草稿未保存，后续编辑已保留。' : error.message,
+          actionError: hasNewerEdits ? i18n.t('methods:store.saveFailedWithLaterEdits') : error.message,
           currentValidation: !hasNewerEdits && error.issues.length > 0 ? diagnostics(error.issues) : prev.currentValidation,
           fieldErrors: hasNewerEdits ? prev.fieldErrors : toFieldErrorMap(error.issues),
         }));
       } else {
         store.setState({
-          actionError: error instanceof ApiError ? error.message : pendingFirstSave
-            ? '未确认首存结果。再次保存将核对本次提交，后续编辑会保留。'
-            : '保存草稿失败，当前工作副本已保留。',
+          actionError: error instanceof ApiError ? error.message : i18n.t(pendingFirstSave
+            ? 'methods:store.firstSaveUncertain'
+            : 'methods:store.saveFailed'),
         });
       }
       notifyMeta();
@@ -1876,7 +1865,7 @@ export function createMethodEditorController(
     if (!parsed.configuration) return; // Incomplete optical text must not reach the chart.
     try {
       const result = await api.previewScan({
-        name: '扫描预估', description: null,
+        name: i18n.t('methods:store.scanPreviewName'), description: null,
         ...accessoryCommandText(state.fields),
         configuration: { ...parsed.configuration, sampleTemplate: undefined, processing: undefined },
       }, signal);
@@ -1925,7 +1914,7 @@ export function createMethodEditorController(
     if (parsed.configuration?.methodType !== 'ScanningQuant' && parsed.configuration?.methodType !== 'WavelengthQuant') return setProjection(null);
     try {
       const result = await api.previewCalibration({
-        name: '校准预览', description: null, scanningQuantDecimalText: parsed.scanningQuantDecimalText,
+        name: i18n.t('methods:store.calibrationPreviewName'), description: null, scanningQuantDecimalText: parsed.scanningQuantDecimalText,
         wavelengthDecimalText: parsed.wavelengthDecimalText,
         configuration: { ...parsed.configuration, calibration: parsed.configuration.calibration ?? defaultCalibration,
           accessories: undefined, processing: undefined },
@@ -1980,7 +1969,7 @@ export function createMethodEditorController(
     } catch (error) {
       if (store.getState().editSeq === submittedEditSeq) {
         store.setState({
-          actionError: error instanceof ApiError ? error.message : '无法执行参数校验，请检查 Server 连接。',
+          actionError: error instanceof ApiError ? error.message : i18n.t('methods:store.validateFailed'),
         });
       }
       return null;
@@ -1994,17 +1983,17 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
     if (state.detail.archivedAtUtc) {
-      store.setState({ actionError: '方法已归档（只读），无法发布。' });
+      store.setState({ actionError: i18n.t('methods:store.publishArchived') });
       return null;
     }
     if (isMethodDirty(state.detail, state.fields, currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined)) {
-      store.setState({ actionError: '存在未保存的草稿更改，请先保存草稿后再执行显式发布。' });
+      store.setState({ actionError: i18n.t('methods:store.publishDirty') });
       return null;
     }
 
     const submittedDetail = state.detail;
     if (!submittedDetail.acquisitionType) {
-      store.setState({ actionError: '当前配置仅用于离线编辑，不可发布执行。' });
+      store.setState({ actionError: i18n.t('methods:store.publishOffline') });
       return null;
     }
     const submittedDraftVersion = submittedDetail.draftVersion;
@@ -2049,9 +2038,7 @@ export function createMethodEditorController(
         conflict: null,
         conflictDialogOpen: false,
         conflictActionError: '',
-        actionNotice: hasNewerEdits
-          ? `已发布版本 V${revision.revisionNumber}，当前工作副本仍包含后续未保存修改。`
-          : `已发布版本 V${revision.revisionNumber}。`,
+        actionNotice: i18n.t(hasNewerEdits ? 'methods:store.publishedWithLaterEdits' : 'methods:store.published', { revision: revision.revisionNumber }),
       }));
       notifyMeta();
       return revision;
@@ -2064,7 +2051,7 @@ export function createMethodEditorController(
       if (error instanceof MethodCommandError && error.status === 409 && error.currentDraft) {
         const precisionIssue = accessoryPrecisionIssue(error.currentDraft);
         if (precisionIssue) {
-          store.setState({ actionError: precisionIssue + ' 当前编辑已保留。' });
+          store.setState({ actionError: i18n.t('methods:store.editsPreserved', { message: precisionIssue }) });
           notifyMeta();
           return null;
         }
@@ -2097,7 +2084,7 @@ export function createMethodEditorController(
         }));
       } else {
         store.setState({
-          actionError: error instanceof ApiError ? error.message : '未确认发布结果。可再次确认发布以核对原请求，或查看修订历史。',
+          actionError: error instanceof ApiError ? error.message : i18n.t('methods:store.publishUncertain'),
         });
       }
       notifyMeta();
@@ -2142,23 +2129,23 @@ export function createMethodEditorController(
           latest.configuration.methodType !== reviewed.configuration.methodType ||
           latest.configuration.instrumentModel !== reviewed.configuration.instrumentModel ||
           !Number.isSafeInteger(latest.draftVersion)) {
-        store.setState({ conflictActionError: '未能确认同一方法的可用服务端草稿。当前工作副本已保留，请重试。' });
+        store.setState({ conflictActionError: i18n.t('methods:store.reloadUnconfirmed') });
         return false;
       }
       if (latest.draftVersion < reviewedVersion) {
-        store.setState({ conflictActionError: `收到的服务端草稿版本早于已核对的 v${reviewedVersion}。当前工作副本已保留，请重试。` });
+        store.setState({ conflictActionError: i18n.t('methods:store.reloadOlder', { version: reviewedVersion }) });
         return false;
       }
       if (latest.draftVersion > reviewedVersion) {
         // A newer draft is only evidence to review, not consent to discard the working copy.
         store.setState({
           conflict: { ...conflict, serverDraft: latest },
-          conflictActionError: `服务端又更新至 v${latest.draftVersion}。当前工作副本已保留，请核对后重新确认。`,
+          conflictActionError: i18n.t('methods:store.reloadNewer', { version: latest.draftVersion }),
         });
         return false;
       }
       if (store.getState().editSeq !== state.editSeq) {
-        store.setState({ conflictActionError: '确认后工作副本发生了变化。当前编辑已保留，请重新确认。' });
+        store.setState({ conflictActionError: i18n.t('methods:store.reloadWorkingChanged') });
         return false;
       }
       store.setState((prev) => ({
@@ -2174,15 +2161,15 @@ export function createMethodEditorController(
         conflictDialogOpen: false,
         conflictActionError: '',
         actionError: '',
-        actionNotice: `已重载服务端草稿版本 ${latest.draftVersion}。`,
+        actionNotice: i18n.t('methods:store.reloaded', { version: latest.draftVersion }),
       }));
       notifyMeta();
       return true;
     } catch (error) {
       if (ownsReload()) {
         const message = error instanceof ApiError || error instanceof UnsupportedMethodEditorError
-          ? error.message : '无法重载服务端版本，请确认 Server 可达后重试。';
-        store.setState({ conflictActionError: message + ' 当前工作副本已保留。' });
+          ? error.message : i18n.t('methods:store.reloadFailed');
+        store.setState({ conflictActionError: i18n.t('methods:store.editsPreserved', { message }) });
       }
       return false;
     } finally {
@@ -2196,7 +2183,7 @@ export function createMethodEditorController(
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
     if (state.detail.archivedAtUtc) {
-      store.setState({ actionError: '方法已归档（只读），无法另存为。' });
+      store.setState({ actionError: i18n.t('methods:store.saveCopyArchived') });
       return null;
     }
     const retryingPreparedCopy = hasSamplePreparation(pendingOrdinaryCopy?.payload.configuration.sampleTemplate);
@@ -2210,7 +2197,7 @@ export function createMethodEditorController(
       const parsed = prepared ? { ...prepared, name: input.name.trim(), description: input.description.trim() || null, issues: [] }
         : parseDraftInputs({ ...state.fields, name: input.name, description: input.description }, base);
       if (!parsed.name || !parsed.configuration) {
-        store.setState({ actionError: parsed.issues[0]?.message ?? (!parsed.name ? '方法名称不能为空。' : '修正工作副本的无效输入后才能另存。'),
+        store.setState({ actionError: parsed.issues[0]?.message ?? i18n.t(!parsed.name ? 'methods:store.nameRequired' : 'methods:store.fixDraftBeforeCopy'),
           currentValidation: diagnostics(parsed.issues), fieldErrors: toFieldErrorMap(parsed.issues) });
         return null;
       }
@@ -2220,7 +2207,7 @@ export function createMethodEditorController(
       if (input.omitCalibrationResponses) {
         if (prepared || hasSamplePreparation(base.sampleTemplate) || hasSamplePreparation(configuration.sampleTemplate) ||
           (configuration.methodType !== 'ScanningQuant' && configuration.methodType !== 'WavelengthQuant') || !configuration.calibration) {
-          store.setState({ actionError: '此方法不能在另存时清除标准响应。请保留标准响应后重试。' });
+          store.setState({ actionError: i18n.t('methods:store.omitResponsesUnsupported') });
           return null;
         }
         configuration = { ...configuration, calibration: { ...configuration.calibration,
@@ -2228,7 +2215,7 @@ export function createMethodEditorController(
       }
       if (input.omitScanBaselines) {
         if (configuration.methodType !== 'Scan') {
-          store.setState({ actionError: '仅普通扫描方法可在另存时关闭基线设置。' });
+          store.setState({ actionError: i18n.t('methods:store.omitBaselinesUnsupported') });
           return null;
         }
         configuration = { ...configuration, use100Baseline: false, use0Baseline: false };
@@ -2264,7 +2251,7 @@ export function createMethodEditorController(
       const created = await (preparedCopyVersion ? api.create(submitted, undefined, preparedCopyVersion) : api.create(submitted));
       pendingOrdinaryCopy = undefined;
       rememberFolder(created.folderId ?? null);
-      store.setState({ actionNotice: `已另存为「${created.name}」。原方法与未保存的工作副本未改变。` });
+      store.setState({ actionNotice: i18n.t('methods:store.savedCopy', { name: created.name }) });
       onSaved?.();
       return created;
     } catch (error) {
@@ -2275,10 +2262,10 @@ export function createMethodEditorController(
       store.setState({
         actionError: pendingOrdinaryCopy
           ? hasSamplePreparation(pendingOrdinaryCopy.payload.configuration.sampleTemplate) ? preparedSampleSaveAsRetryNotice
-            : '尚未确认另存结果。再次确认只会核对原提交，不会使用后来修改的内容。'
+            : i18n.t('methods:store.saveCopyUncertain')
           : hasSamplePreparation(submitted.configuration.sampleTemplate) && (retryingPreparedCopy || store.getState().editSeq !== state.editSeq)
-            ? '原样品制备另存请求未成功。当前工作副本未改动，请核对后重新发起另存。'
-            : error instanceof MethodCommandError || error instanceof ApiError ? error.message : '另存失败，原工作副本已保留。',
+            ? i18n.t('methods:store.saveCopyPreparedFailed')
+            : error instanceof MethodCommandError || error instanceof ApiError ? error.message : i18n.t('methods:store.saveCopyFailed'),
       });
       return null;
     } finally {
@@ -2293,8 +2280,8 @@ export function createMethodEditorController(
     if (state.loadState !== 'ready' || !state.detail || isUnsavedMethod(state.detail) || state.busy !== null) return null;
     if (state.detail.archivedAtUtc) {
       store.setState({
-        actionError: '方法已归档（只读），无法另存为新草稿。',
-        conflictActionError: '方法已归档（只读），无法另存为新草稿。',
+        actionError: i18n.t('methods:store.saveNewDraftArchived'),
+        conflictActionError: i18n.t('methods:store.saveNewDraftArchived'),
       });
       return null;
     }
@@ -2309,7 +2296,7 @@ export function createMethodEditorController(
       store.setState({
         currentValidation: diagnostics(parsed.issues),
         fieldErrors: toFieldErrorMap(parsed.issues),
-        conflictActionError: parsed.issues[0]?.message ?? '当前工作副本存在无效输入，请先修正后再另存为新草稿。',
+        conflictActionError: parsed.issues[0]?.message ?? i18n.t('methods:store.fixDraftBeforeNewDraft'),
       });
       return null;
     }
@@ -2352,7 +2339,7 @@ export function createMethodEditorController(
         conflictDialogOpen: false,
         conflictActionError: '',
         actionError: '',
-        actionNotice: `已将冲突的工作副本另存为独立草稿「${created.name}」（${created.methodCode}）。`,
+        actionNotice: i18n.t('methods:store.savedNewDraft', { name: created.name, code: created.methodCode }),
       }));
       notifyMeta();
       return created;
@@ -2364,9 +2351,7 @@ export function createMethodEditorController(
       store.setState({
         conflictActionError: error instanceof MethodCommandError || error instanceof ApiError
           ? error.message
-          : pendingSaveAs
-            ? '未确认另存结果。再次另存将核对本次提交，后续编辑会保留。'
-            : '另存为新草稿失败，当前工作副本已保留。',
+          : i18n.t(pendingSaveAs ? 'methods:store.saveNewDraftUncertain' : 'methods:store.saveNewDraftFailed'),
       });
       return null;
     } finally {

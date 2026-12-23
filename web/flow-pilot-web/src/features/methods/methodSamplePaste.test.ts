@@ -31,7 +31,7 @@ describe('explicit sample identity paste recovery', () => {
     const { template, columns, makeId } = setup();
     template.rows[0]!.factor = '-1.2500';
     const rejected = planSamplePaste(template, raw, columns, anchor, makeId);
-    expect(rejected).toMatchObject({ fatal: expect.stringContaining('表头未知'), canRetrySampleIdentityAsData: true,
+    expect(rejected).toMatchObject({ fatal: expect.stringContaining('unknown, hidden, duplicate, or ambiguous'), canRetrySampleIdentityAsData: true,
       template, editedCells: 0, addedRows: 0 });
     expect(rejected.template).toBe(template);
     const applied = planSamplePaste(template, raw, columns, anchor, makeId, confirmed);
@@ -67,7 +67,7 @@ describe('explicit sample identity paste recovery', () => {
     const ambiguous = { ...template, columns: [...template.columns, custom, { ...custom, id: 'custom-b', name: 'Sample *' }] };
     const columns = samplePasteColumns(ambiguous, false, true);
     const rejected = planSamplePaste(ambiguous, raw, columns, anchor, makeId);
-    expect(rejected.fatal).toContain('表头未知');
+    expect(rejected.fatal).toContain('unknown, hidden, duplicate, or ambiguous');
     expect(rejected.canRetrySampleIdentityAsData).toBeFalsy();
     expect(planSamplePaste(ambiguous, raw, columns, anchor, makeId, confirmed).template).toBe(ambiguous);
   });
@@ -96,14 +96,14 @@ describe('sample paste', () => {
     const plan = planSamplePaste(template, 'Sample ID,Cell\nPrimary,8\nSecondary,2\nOmitted\nExplicit blank,',
       columns, {}, makeId);
     expect(plan.issues).toEqual([
-      expect.objectContaining({ sourceRow: 3, sourceColumn: 2, columnId: 'cell', reason: expect.stringContaining('未粘贴此行') }),
+      expect.objectContaining({ sourceRow: 3, sourceColumn: 2, columnId: 'cell', reason: expect.stringContaining('row was not pasted') }),
       expect.objectContaining({ sourceRow: 5, sourceColumn: 2, columnId: 'cell' }),
     ]);
     expect(plan.template.rows.map(({ sampleId, cell }) => [sampleId, cell])).toEqual([
       ['Base', undefined], ['Primary', 8], ['Omitted', undefined],
     ]);
     const inactive = samplePasteColumns(template, false, true);
-    expect(planSamplePaste(template, 'Cell\n8', inactive).fatal).toContain('表头未知');
+    expect(planSamplePaste(template, 'Cell\n8', inactive).fatal).toContain('unknown, hidden, duplicate, or ambiguous');
   });
 
   it('does not change any fields of an existing row when its explicitly pasted physical slot is rejected', () => {
@@ -155,7 +155,7 @@ describe('sample paste', () => {
     const anchor = { rowId: 'existing', columnId: 'sampleId' };
     for (const header of ['targetTemperatureCOverride', '  TARGETTEMPERATURECOVERRIDE (°C) * ', 'Target Temperature (°C)']) {
       const plan = planSamplePaste(template, `${header}\n37`, columns, anchor);
-      expect(plan.fatal).toContain('表头未知');
+      expect(plan.fatal).toContain('unknown, hidden, duplicate, or ambiguous');
       expect(plan.template).toBe(template);
       expect(plan.editedCells).toBe(0);
     }
@@ -169,8 +169,8 @@ describe('sample paste', () => {
       rows: [['Sample ID', 'Comments', 'Factor'], ['A', 'one\ntwo "Q"', '']],
     });
     expect(parseSampleClipboard('A,"x,y",1.0500\n')).toEqual({ rows: [['A', 'x,y', '1.0500']] });
-    expect(parseSampleClipboard('A,"broken').error).toContain('引号未闭合');
-    expect(parseSampleClipboard('A,"closed"junk').error).toContain('引号格式无效');
+    expect(parseSampleClipboard('A,"broken').error).toContain('Unclosed quote');
+    expect(parseSampleClipboard('A,"closed"junk').error).toContain('Invalid quote format');
   });
 
   it('maps headers by unique names, preserves exact numbers, skips bad cells and extends rows once', () => {
@@ -224,7 +224,7 @@ describe('sample paste', () => {
     const cols = samplePasteColumns(withoutBatch, false, true);
     const stale = { rowId: 'existing', columnId: 'batch' };
     const rejected = planSamplePaste(withoutBatch, 'Overwritten', cols, stale);
-    expect(rejected.fatal).toContain('原目标列已移除或隐藏');
+    expect(rejected.fatal).toContain('Original target column was removed or hidden');
     expect(rejected.template).toBe(withoutBatch);
     expect(rejected.editedCells).toBe(0);
     const mapped = planSamplePaste(withoutBatch, 'Factor\n1.0500', cols, stale);

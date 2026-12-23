@@ -49,11 +49,11 @@ describe('WorkbenchTabStrip', () => {
     const user = userEvent.setup();
     const { container } = render(<Harness initialPinned={['doc-3']} />);
 
-    expect(screen.queryByRole('button', { name: '向左滚动页签' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '向右滚动页签' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Scroll tabs left' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Scroll tabs right' })).not.toBeInTheDocument();
     expect(container.querySelector('.wb-tabs-pinned')).toHaveAttribute('data-sole', 'false');
 
-    const tabs = within(screen.getByRole('tablist', { name: '工作台文档' })).getAllByRole('tab');
+    const tabs = within(screen.getByRole('tablist', { name: 'Workbench documents' })).getAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual(['仪器管理', '独立测量', '采集历史', '工作流设计器']);
 
     const first = screen.getByRole('tab', { name: '仪器管理' });
@@ -68,8 +68,8 @@ describe('WorkbenchTabStrip', () => {
     fireEvent.keyDown(screen.getByRole('tab', { name: '工作流设计器' }), { key: 'Home' });
     expect(screen.getByRole('tab', { name: '仪器管理' })).toHaveAttribute('aria-selected', 'true');
 
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    const popover = screen.getByRole('dialog', { name: '所有已打开页签' });
+    await user.click(screen.getByRole('button', { name: 'All open tabs' }));
+    const popover = screen.getByRole('dialog', { name: 'All open tabs' });
     const popoverStyles = getComputedStyle(popover);
     expect(popoverStyles.getPropertyValue('--wb-tab-action')).toBe(`${spacing.documentTab.iconButtonSize}px`);
     expect(popoverStyles.getPropertyValue('--wb-space-xs')).toBe(`${spacing.xs}px`);
@@ -77,7 +77,7 @@ describe('WorkbenchTabStrip', () => {
 
     for (const key of ['doc-1', 'doc-2', 'doc-4']) {
       const title = sampleDocs.find((d) => d.key === key)!.title;
-      await user.click(within(popover).getByRole('button', { name: `固定 ${title}` }));
+      await user.click(within(popover).getByRole('button', { name: `Pin ${title}` }));
     }
     expect(container.querySelector('.wb-tabs-pinned')).toHaveAttribute('data-sole', 'true');
   });
@@ -86,7 +86,7 @@ describe('WorkbenchTabStrip', () => {
     const user = userEvent.setup();
     render(<Harness initialPinned={['doc-3']} />);
 
-    const unpinBtn = screen.getByRole('button', { name: '取消固定 仪器管理' });
+    const unpinBtn = screen.getByRole('button', { name: 'Unpin 仪器管理' });
     unpinBtn.focus();
     await user.keyboard(' ');
 
@@ -147,8 +147,8 @@ describe('WorkbenchTabStrip', () => {
         window.dispatchEvent(new Event('resize'));
       });
 
-      const leftBtn = screen.getByRole('button', { name: '向左滚动页签' });
-      const rightBtn = screen.getByRole('button', { name: '向右滚动页签' });
+      const leftBtn = screen.getByRole('button', { name: 'Scroll tabs left' });
+      const rightBtn = screen.getByRole('button', { name: 'Scroll tabs right' });
       expect(leftBtn).toBeDisabled();
       expect(rightBtn).toBeEnabled();
 
@@ -174,8 +174,8 @@ describe('WorkbenchTabStrip', () => {
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
-      expect(screen.queryByRole('button', { name: '向左滚动页签' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: '向右滚动页签' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Scroll tabs left' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Scroll tabs right' })).not.toBeInTheDocument();
       expect(scrollLeftValue).toBe(0);
     } finally {
       window.matchMedia = originalMatchMedia;
@@ -186,12 +186,12 @@ describe('WorkbenchTabStrip', () => {
     const user = userEvent.setup();
     render(<Harness />);
 
-    const menuTrigger = screen.getByRole('button', { name: '所有已打开页签' });
+    const menuTrigger = screen.getByRole('button', { name: 'All open tabs' });
     menuTrigger.focus();
     await user.keyboard('{Enter}');
 
-    const popover = screen.getByRole('dialog', { name: '所有已打开页签' });
-    const pinHistoryBtn = within(popover).getByRole('button', { name: '固定 采集历史' });
+    const popover = screen.getByRole('dialog', { name: 'All open tabs' });
+    const pinHistoryBtn = within(popover).getByRole('button', { name: 'Pin 采集历史' });
     for (let step = 0; step < 10 && document.activeElement !== pinHistoryBtn; step += 1) {
       await user.tab();
       expect(popover).toBeInTheDocument();
@@ -200,9 +200,9 @@ describe('WorkbenchTabStrip', () => {
 
     await user.keyboard('{Enter}');
     expect(screen.getByRole('tab', { name: '采集历史', hidden: true }).closest('.wb-tab')).toHaveAttribute('data-pinned', 'true');
-    expect(screen.queryByRole('button', { name: '关闭 采集历史', hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Close 采集历史', hidden: true })).not.toBeInTheDocument();
 
-    const closeWorkflowBtn = within(popover).getByRole('button', { name: '从列表关闭 工作流设计器' });
+    const closeWorkflowBtn = within(popover).getByRole('button', { name: 'Close 工作流设计器 from list' });
     for (let step = 0; step < 15 && document.activeElement !== closeWorkflowBtn; step += 1) {
       await user.tab();
       expect(popover).toBeInTheDocument();
@@ -213,14 +213,14 @@ describe('WorkbenchTabStrip', () => {
     expect(screen.queryByRole('tab', { name: '工作流设计器', hidden: true })).not.toBeInTheDocument();
 
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '所有已打开页签' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'All open tabs' })).not.toBeInTheDocument());
 
     fireEvent.contextMenu(screen.getByRole('tab', { name: '采集历史' }), { clientX: 50, clientY: 20 });
-    const unpinMenuItem = await screen.findByRole('menuitem', { name: '取消固定页签' });
+    const unpinMenuItem = await screen.findByRole('menuitem', { name: 'Unpin tab' });
     unpinMenuItem.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '关闭 采集历史' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close 采集历史' })).toBeInTheDocument();
     const unpinnedTab = screen.getByRole('tab', { name: '采集历史' });
     expect(unpinnedTab).toHaveFocus();
     fireEvent.keyDown(unpinnedTab, { key: 'ArrowRight' });
@@ -235,8 +235,8 @@ describe('WorkbenchTabStrip', () => {
     const scrollIntoViewMock = vi.fn();
     activeWrapper.scrollIntoView = scrollIntoViewMock;
 
-    await user.click(screen.getByRole('button', { name: '所有已打开页签' }));
-    const popover = screen.getByRole('dialog', { name: '所有已打开页签' });
+    await user.click(screen.getByRole('button', { name: 'All open tabs' }));
+    const popover = screen.getByRole('dialog', { name: 'All open tabs' });
     await user.click(within(popover).getByRole('button', { name: '独立测量' }));
 
     expect(scrollIntoViewMock).toHaveBeenCalledWith({
@@ -301,7 +301,7 @@ describe('WorkbenchTabStrip', () => {
     expect(releaseClean).toHaveBeenCalledTimes(1);
     expect(store.getState().documents.map((doc) => doc.key)).toEqual(['keep', 'busy']);
     expect(store.getState().active.key).toBe('keep');
-    expect(result.current.batchNotice).toBe('已跳过正在处理中的文档：正在保存的工作流');
+    expect(result.current.batchNotice).toBe('Skipped documents currently being processed: 正在保存的工作流');
 
     act(() => {
       result.current.clearBatchNotice();
@@ -383,7 +383,7 @@ describe('WorkbenchTabStrip', () => {
       await result.current.requestClose(busyDoc);
     });
     expect(store.getState().documents.map((doc) => doc.key)).toContain('busy');
-    expect(result.current.batchNotice).toBe('无法关闭正在处理中的文档：正在保存的工作流');
+    expect(result.current.batchNotice).toBe('Cannot close document currently being processed: 正在保存的工作流');
 
     await act(async () => {
       await result.current.requestCloseOthers('keep');
@@ -393,7 +393,7 @@ describe('WorkbenchTabStrip', () => {
     act(() => {
       result.current.cancelClose();
     });
-    expect(result.current.batchNotice).toBe('已跳过正在处理中的文档：正在保存的工作流');
+    expect(result.current.batchNotice).toBe('Skipped documents currently being processed: 正在保存的工作流');
 
     await act(async () => {
       await result.current.requestCloseOthers('keep');
@@ -403,7 +403,7 @@ describe('WorkbenchTabStrip', () => {
       await result.current.finishClose(true);
     });
     expect(store.getState().documents.map((doc) => doc.key)).toEqual(['keep', 'busy', 'dirty']);
-    expect(result.current.batchNotice).toBe('已跳过正在处理中的文档：正在保存的工作流');
+    expect(result.current.batchNotice).toBe('Skipped documents currently being processed: 正在保存的工作流');
   });
 
   it('settles only the current inline edit before choosing a tab or checking whether a close is clean', async () => {
@@ -498,7 +498,7 @@ describe('WorkbenchTabStrip', () => {
     await act(async () => result.current.requestClose(pending));
     expect(store.getState().active.key).toBe('format');
     expect(result.current.closeTarget).toBeNull();
-    expect(result.current.batchNotice).toContain('请先应用或取消');
+    expect(result.current.batchNotice).toContain('Apply or cancel edits in');
     expect(store.getState().documents).toContainEqual(pending);
     expect(release).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
@@ -525,7 +525,7 @@ describe('WorkbenchTabStrip', () => {
     closeState = 'resolve-edit';
     await act(async () => result.current.finishClose(false));
     expect(result.current.closeTarget).toBeNull();
-    expect(result.current.batchNotice).toContain('请先应用或取消');
+    expect(result.current.batchNotice).toContain('Apply or cancel edits in');
     expect(store.getState().documents).toContainEqual(pending);
     expect(release).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();

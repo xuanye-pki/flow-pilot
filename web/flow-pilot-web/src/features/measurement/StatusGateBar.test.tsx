@@ -54,7 +54,7 @@ function makeStatus(overrides?: Partial<SystemStatusResponse>): SystemStatusResp
 }
 
 describe('StatusGateBar', () => {
-  it('renders side-by-side Server 业务许可 and DeviceHost 执行就绪 zones when open', () => {
+  it('renders side-by-side Server permit and DeviceHost readiness zones when open', () => {
     render(
       <StatusGateBar
         serverReachable={true}
@@ -67,8 +67,8 @@ describe('StatusGateBar', () => {
       />,
     );
 
-    expect(screen.getByText('Server 业务许可')).toBeInTheDocument();
-    expect(screen.getByText('DeviceHost 执行就绪')).toBeInTheDocument();
+    expect(screen.getByText('Server permit')).toBeInTheDocument();
+    expect(screen.getByText('DeviceHost readiness')).toBeInTheDocument();
     expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
     expect(screen.getByText('CONNECTED')).toBeInTheDocument();
   });
@@ -174,8 +174,8 @@ describe('StatusGateBar', () => {
     expect(form).toHaveTextContent('Unknown');
     expect(form).toHaveTextContent('Partial (12/51 pts)');
     expect(form).toHaveTextContent('Socket write interrupted during scan');
-    expect(form).toHaveTextContent(/历史 Unknown.*不.*改写|unchanged/i);
-    expect(form).toHaveTextContent(/不.*自动续扫|no auto-resume/i);
+    expect(form).toHaveTextContent(/Historical Unknown.*unchanged/i);
+    expect(form).toHaveTextContent(/does not auto-resume or rescan/i);
 
     await user.type(screen.getByLabelText(/Operator Name/i), 'Dr. Chen');
     await user.type(screen.getByLabelText(/Confirmation Reason/i), 'Verified partial .sp and empty cell holder');
@@ -273,7 +273,7 @@ describe('StatusGateBar', () => {
     );
 
     expect(
-      screen.getByText(/Server 确认已记录，无需重复提交；请按 DeviceHost 下一步处理/),
+      screen.getByText(/Server confirmation is recorded; no need to submit again\. Follow the DeviceHost next step below\./),
     ).toBeInTheDocument();
     expect(screen.getByText('RECONNECTING_FAST')).toBeInTheDocument();
     expect(screen.getByText('INSTRUMENT_RECONNECTING')).toBeInTheDocument();
@@ -301,7 +301,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rebuild instrument session' })).not.toBeInTheDocument();
 
     // 2. Hidden when RECONNECTING_FAST or HARDWARE_IDENTITY_MISMATCH
     rerender(
@@ -324,7 +324,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rebuild instrument session' })).not.toBeInTheDocument();
 
     rerender(
       <StatusGateBar
@@ -346,7 +346,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rebuild instrument session' })).not.toBeInTheDocument();
 
     // 3. Hidden when active scan is in progress even if POLLING_TIMEOUT_HOLD
     rerender(
@@ -370,7 +370,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.queryByRole('button', { name: '重建仪器会话' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rebuild instrument session' })).not.toBeInTheDocument();
 
     // 4. Shown for INSTRUMENT_NOT_IDLE (when no active scan)
     rerender(
@@ -401,7 +401,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.getByRole('button', { name: '重建仪器会话' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebuild instrument session' })).toBeInTheDocument();
 
     // 5. Shown for OFFLINE_RETRYING
     rerender(
@@ -424,7 +424,7 @@ describe('StatusGateBar', () => {
         onRebuildInstrumentSession={onRebuild}
       />,
     );
-    expect(screen.getByRole('button', { name: '重建仪器会话' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebuild instrument session' })).toBeInTheDocument();
 
     // 6. Shown for POLLING_TIMEOUT_HOLD and opens lightweight confirmation dialog before calling handler
     rerender(
@@ -448,16 +448,16 @@ describe('StatusGateBar', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
+    await user.click(screen.getByRole('button', { name: 'Rebuild instrument session' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onRebuild).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(onRebuild).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: '重建仪器会话' }));
-    await user.click(screen.getByRole('button', { name: '确认重建' }));
+    await user.click(screen.getByRole('button', { name: 'Rebuild instrument session' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm rebuild' }));
     expect(onRebuild).toHaveBeenCalledTimes(1);
   });
 });

@@ -10,10 +10,10 @@ import {
 
 describe('SpectrumPlot unit formatting and Y-axis display', () => {
   it('formats Y-axis titles dynamically for Absorbance, PercentTransmittance, and custom units', () => {
-    expect(formatSpectrumYAxisLabel('A')).toBe('吸光度 (A)');
-    expect(formatSpectrumYAxisLabel('%T')).toBe('透射率 (%T)');
-    expect(formatSpectrumYAxisLabel('counts')).toBe('信号 (counts)');
-    expect(formatSpectrumYAxisLabel('')).toBe('信号');
+    expect(formatSpectrumYAxisLabel('A')).toBe('Absorbance (A)');
+    expect(formatSpectrumYAxisLabel('%T')).toBe('Transmittance (%T)');
+    expect(formatSpectrumYAxisLabel('counts')).toBe('Signal (counts)');
+    expect(formatSpectrumYAxisLabel('')).toBe('Signal');
   });
 
   it('builds ECharts option with dynamic Y-axis name and unit-aware tooltip formatter', () => {
@@ -26,12 +26,12 @@ describe('SpectrumPlot unit formatting and Y-axis display', () => {
       zoomStart: 0,
       zoomEnd: 100,
     });
-    expect(transOption.yAxis.name).toBe('透射率 (%T)');
-    expect(transOption.xAxis.name).toBe('波长 (nm)');
+    expect(transOption.yAxis.name).toBe('Transmittance (%T)');
+    expect(transOption.xAxis.name).toBe('Wavelength (nm)');
 
     const tooltipHtml = formatSpectrumTooltip([{ value: [500, 56.234] }], 'nm', '%T');
     expect(tooltipHtml).toContain('500 nm');
-    expect(tooltipHtml).toContain('透射率');
+    expect(tooltipHtml).toContain('Transmittance');
     expect(tooltipHtml).toContain('56.234 %T');
 
     const absOption = buildSpectrumPlotOption({
@@ -43,7 +43,7 @@ describe('SpectrumPlot unit formatting and Y-axis display', () => {
       zoomStart: 0,
       zoomEnd: 100,
     });
-    expect(absOption.yAxis.name).toBe('吸光度 (A)');
+    expect(absOption.yAxis.name).toBe('Absorbance (A)');
     expect(formatSpectrumTooltip([{ value: [500, 0.25] }], 'nm', 'A')).toContain('0.25 A');
   });
 
@@ -55,8 +55,8 @@ describe('SpectrumPlot unit formatting and Y-axis display', () => {
         yUnit="%T"
       />,
     );
-    const pctTPlot = screen.getByRole('img', { name: '光谱图，1 个数据点' });
-    expect(pctTPlot).toHaveAttribute('aria-description', '纵轴 透射率 (%T)');
+    const pctTPlot = screen.getByRole('img', { name: 'Spectrum plot, 1 data points' });
+    expect(pctTPlot).toHaveAttribute('aria-description', 'Y-axis Transmittance (%T)');
     expect(pctTPlot).toHaveAttribute('data-y-unit', '%T');
 
     rerender(
@@ -66,8 +66,8 @@ describe('SpectrumPlot unit formatting and Y-axis display', () => {
         yUnit="A"
       />,
     );
-    const absPlot = screen.getByRole('img', { name: '光谱图，1 个数据点' });
-    expect(absPlot).toHaveAttribute('aria-description', '纵轴 吸光度 (A)');
+    const absPlot = screen.getByRole('img', { name: 'Spectrum plot, 1 data points' });
+    expect(absPlot).toHaveAttribute('aria-description', 'Y-axis Absorbance (A)');
     expect(absPlot).toHaveAttribute('data-y-unit', 'A');
   });
 });

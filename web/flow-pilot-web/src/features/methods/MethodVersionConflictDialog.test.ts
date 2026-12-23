@@ -36,9 +36,9 @@ describe('method conflict field comparison', () => {
       { ...template, display: { columns: defaults.map(item => item.columnId === 'factor'
         ? { ...item, precisionMode: 'DecimalPlaces', digits: 2 } : item) } },
     )).toMatchObject([
-      { key: 'sampleDisplay.factor.配置', baseValue: '显示 · 自动（原样）', serverValue: '显示 · 自动（原样）',
-        workingValue: '显示 · 2 位小数', serverChanged: false, workingChanged: true },
-      { key: 'sampleDisplay.comments.配置', baseValue: '显示', serverValue: '隐藏', workingValue: '显示',
+      { key: 'sampleDisplay.factor.Format', baseValue: 'Visible · Automatic (raw)', serverValue: 'Visible · Automatic (raw)',
+        workingValue: 'Visible · 2 decimal places', serverChanged: false, workingChanged: true },
+      { key: 'sampleDisplay.comments.Format', baseValue: 'Visible', serverValue: 'Hidden', workingValue: 'Visible',
         serverChanged: true, workingChanged: false },
     ]);
     expect(compare({ ...template, display: { columns: defaults.map(item => ({
@@ -54,14 +54,14 @@ describe('method conflict field comparison', () => {
       { columnId: custom.id, hidden: true, precisionMode: 'SignificantFigures', digits: 4 }, ...defaults,
     ] } }, template)).toMatchObject([
       { key: 'sampleColumns.' + custom.id, serverChanged: true, workingChanged: false },
-      { key: 'sampleDisplay.' + custom.id + '.配置', baseValue: '—', serverValue: '隐藏 · 4 位有效数字',
+      { key: 'sampleDisplay.' + custom.id + '.Format', baseValue: '—', serverValue: 'Hidden · 4 sig figs',
         workingValue: '—', serverChanged: true, workingChanged: false },
     ]);
     expect(compare({ ...template, columns: [custom], display: { columns: [...defaults,
       { columnId: custom.id, precisionMode: 'SignificantFigures', digits: 4 }] } },
       template, { ...template, columns: [custom] })).toMatchObject([
       { key: 'sampleColumns.' + custom.id, serverChanged: false, workingChanged: true },
-      { key: 'sampleDisplay.' + custom.id + '.配置', serverValue: '显示 · 4 位有效数字', workingValue: '—',
+      { key: 'sampleDisplay.' + custom.id + '.Format', serverValue: 'Visible · 4 sig figs', workingValue: '—',
         serverChanged: true, workingChanged: false },
     ]);
   });
@@ -102,7 +102,7 @@ describe('method conflict field comparison', () => {
     const changed = buildConflictComparisonRows(base, server, working, capabilities).filter((row) => row.hasDiff);
     expect(changed.map(({ key, baseValue, serverValue, workingValue }) => [key, baseValue, serverValue, workingValue])).toEqual([
       ['scanSpeedCode', '480 nm/min', '600 nm/min', '480 nm/min'],
-      ['use100Baseline', '停用', '启用', '停用'],
+      ['use100Baseline', 'Disabled', 'Enabled', 'Disabled'],
       ['sampleRows.s1.factor', '1.00', '1.01', '1.02500'],
       ['preProcessChain.processing-1.parameters.value', '1.10', '1.10', '1.25'],
     ]);
@@ -155,20 +155,20 @@ describe('method conflict field comparison', () => {
     const immediate = withCycles({ count: 2, mode: 'Immediate' });
     const timed = withCycles({ count: 2, mode: 'Timed', interval: 10, unit: 's' });
     expect(changed(immediate, withCycles({ count: 3, mode: 'Immediate' }))).toEqual([expect.objectContaining({
-      key: 'cycles', label: '扫描周期', baseValue: '2 次 · 连续扫描', serverValue: '3 次 · 连续扫描', workingChanged: false,
+      key: 'cycles', label: 'Scan cycles', baseValue: '2 · Immediate', serverValue: '3 · Immediate', workingChanged: false,
     })]);
     expect(changed(timed, withCycles({ count: 3, mode: 'Timed', interval: 10, unit: 's' }), {
       cycleCountInput: '04', cycleIntervalInput: '10.00',
-    })).toEqual([expect.objectContaining({ key: 'cycles', baseValue: '2 次 · 定时间隔 · 10 s',
-      serverValue: '3 次 · 定时间隔 · 10 s', workingValue: '4 次 · 定时间隔 · 10 s',
+    })).toEqual([expect.objectContaining({ key: 'cycles', baseValue: '2 · Timed · 10 s',
+      serverValue: '3 · Timed · 10 s', workingValue: '4 · Timed · 10 s',
     })]);
     expect(changed(timed, timed, { cycleCountInput: '02', cycleIntervalInput: '10.00' })).toEqual([]);
     expect(changed(timed, timed, { cycleIntervalInput: '10.000000000000000001' })).toEqual([]);
     expect(changed(base, withCycles({ count: 1, mode: 'Immediate', interval: 31, unit: 'min' }))).toEqual([]);
     expect(changed(immediate, immediate, { cycleIntervalInput: '10.', cycleUnit: 'min' })).toEqual([]);
-    expect(changed(timed, timed, { cycleIntervalInput: '10.' })[0]).toMatchObject({ workingValue: '2 次 · 定时间隔 · 10. s（无效）' });
-    expect(changed(timed, timed, { cycleCountInput: '' })[0]).toMatchObject({ workingValue: '扫描次数：未填写（无效）' });
-    expect(changed(timed, timed, { cycleUnit: 'min' })[0]).toMatchObject({ workingValue: '2 次 · 定时间隔 · 10 min' });
+    expect(changed(timed, timed, { cycleIntervalInput: '10.' })[0]).toMatchObject({ workingValue: '2 · Timed · 10. s (invalid)' });
+    expect(changed(timed, timed, { cycleCountInput: '' })[0]).toMatchObject({ workingValue: 'Cycles: Not set (invalid)' });
+    expect(changed(timed, timed, { cycleUnit: 'min' })[0]).toMatchObject({ workingValue: '2 · Timed · 10 min' });
   });
 
   it('compares the Sipper pump setting without replacing raw or missing input', () => {
@@ -202,14 +202,14 @@ describe('method conflict field comparison', () => {
 
     const both = compare(base, withSpeed(30.25), '35.750').filter(row => row.hasDiff);
     expect(both).toEqual([{
-      key, label: 'Sipper 泵速 (rpm)', numeric: true,
+      key, label: 'Sipper pump speed (rpm)', numeric: true,
       baseValue: '25', serverValue: '30.25', workingValue: '35.750',
       serverChanged: true, workingChanged: true, hasDiff: true,
     }]);
     const missing = withSpeed();
     expect(find(missing, missing)).toBeUndefined();
     expect(find(missing, withSpeed(30.25), '')).toMatchObject({
-      baseValue: '—', serverValue: '30.25', workingValue: '（空文本）', hasDiff: true, workingChanged: true,
+      baseValue: '—', serverValue: '30.25', workingValue: '(Empty)', hasDiff: true, workingChanged: true,
     });
     expect(find(base, withSpeed(25), '2.500e1')).toMatchObject({
       baseValue: '25', serverValue: '25', workingValue: '2.500e1', hasDiff: false,
@@ -252,8 +252,8 @@ describe('Quant calibration conflict rows', () => {
       const local = fieldsFromDetail(base);
       const changed = buildConflictComparisonRows(base, remote, local, capabilities).filter(row => row.hasDiff);
       expect(changed).toEqual([expect.objectContaining({
-        key: 'preparationMode', label: '样品制备方式', baseValue: '手工浓度', serverValue: '手工浓度（保留制备配置）',
-        workingValue: '手工浓度', serverChanged: true, workingChanged: false,
+        key: 'preparationMode', label: 'Preparation mode', baseValue: 'Manual concentration', serverValue: 'Manual concentration (preparation preserved)',
+        workingValue: 'Manual concentration', serverChanged: true, workingChanged: false,
       })]);
       expect(buildConflictComparisonRows(remote, remote, fieldsFromDetail(remote), capabilities).filter(row => row.hasDiff)).toEqual([]);
     },
@@ -278,10 +278,10 @@ describe('Quant calibration conflict rows', () => {
         standards: [savedCalibration.standards[0]!, { rowId: 'standard-2', response: '2e', excluded: false }] };
       const changed = buildConflictComparisonRows(base, remote, working, capabilities).filter((row) => row.hasDiff);
       expect(changed).toEqual([
-        { key: 'calibration.r2Limit', label: '校准 · R² 阈值', baseValue: '0.995',
+        { key: 'calibration.r2Limit', label: 'Calibration · R² limit', baseValue: '0.995',
           serverValue: '0.9950000000000000000000000001', workingValue: '0.9950000000000000000000000002',
           numeric: true, hasDiff: true, serverChanged: true, workingChanged: true },
-        { key: 'calibration.standards.standard-2.response', label: '校准 · STD A (2/2) · 响应', baseValue: '2',
+        { key: 'calibration.standards.standard-2.response', label: 'Calibration · STD A (2/2) · Response', baseValue: '2',
           serverValue: '2.0000000000000000000000000001', workingValue: '2e',
           numeric: true, hasDiff: true, serverChanged: true, workingChanged: true },
       ]);
@@ -312,10 +312,10 @@ describe('Quant calibration conflict rows', () => {
     working.calibration = { ...working.calibration!, checkR2: false, intercept: '1e' };
     const changed = buildConflictComparisonRows(base, remote, working, capabilities).filter((row) => row.hasDiff);
     expect(changed.map(({ key, baseValue, serverValue, workingValue }) => [key, baseValue, serverValue, workingValue])).toEqual([
-      ['calibration.checkR2', '启用', '启用', '停用'],
+      ['calibration.checkR2', 'Enabled', 'Enabled', 'Disabled'],
       ['calibration.intercept', '0', '0', '1e'],
       ['calibration.standards.standard-2.response', '—', '0', '—'],
-      ['calibration.standards.standard-2.excluded', '停用', '启用', '停用'],
+      ['calibration.standards.standard-2.excluded', 'Disabled', 'Enabled', 'Disabled'],
     ]);
   });
 
@@ -326,7 +326,7 @@ describe('Quant calibration conflict rows', () => {
       standards: many.map((item) => ({ rowId: item.id, response: '0', excluded: false })) }, many);
     const changed = buildConflictComparisonRows(base, server, fieldsFromDetail(base), capabilities).filter((row) => row.hasDiff);
     expect(changed).toHaveLength(13);
-    expect(changed.at(-1)).toMatchObject({ key: 'calibration.standards.more', serverValue: '1 项变更', workingValue: '0 项变更' });
+    expect(changed.at(-1)).toMatchObject({ key: 'calibration.standards.more', serverValue: '1 changes', workingValue: '0 changes' });
   });
 });
 
@@ -356,7 +356,7 @@ describe('Slice 20b conflict diff completeness', () => {
     const working = { ...fieldsFromDetail(base), sampleTemplate: { columns: [], rows: [], replicatesPerSample: 2 } };
     const changed = buildConflictComparisonRows(base, server, working, capabilities).filter(row => row.hasDiff);
     expect(changed).toEqual([{
-      key: 'replicatesPerSample', label: '每样品重复次数', numeric: true,
+      key: 'replicatesPerSample', label: 'Replicates per sample', numeric: true,
       baseValue: '—', serverValue: '3', workingValue: '2',
       serverChanged: true, workingChanged: true, hasDiff: true,
     }]);
@@ -412,13 +412,13 @@ describe('Slice 20b conflict diff completeness', () => {
     };
     const changed = buildConflictComparisonRows(base, server, working, capabilities).filter(row => row.hasDiff);
     expect(changed).toEqual([
-      { key: 'componentName', label: '分析物名称', baseValue: 'dsDNA', serverValue: 'RNA', workingValue: 'Protein',
+      { key: 'componentName', label: 'Analyte name', baseValue: 'dsDNA', serverValue: 'RNA', workingValue: 'Protein',
         serverChanged: true, workingChanged: true, hasDiff: true },
-      { key: 'concentrationUnit', label: '浓度单位', baseValue: 'ng/µL', serverValue: 'µg/mL', workingValue: 'mg/L',
+      { key: 'concentrationUnit', label: 'Concentration unit', baseValue: 'ng/µL', serverValue: 'µg/mL', workingValue: 'mg/L',
         serverChanged: true, workingChanged: true, hasDiff: true },
-      { key: 'ordinateMode', label: '信号类型', baseValue: 'Wavelength', serverValue: 'PeakHeight', workingValue: 'PeakArea',
+      { key: 'ordinateMode', label: 'Signal type', baseValue: 'Wavelength', serverValue: 'PeakHeight', workingValue: 'PeakArea',
         serverChanged: true, workingChanged: true, hasDiff: true },
-      { key: 'baselineMode', label: '基线模式', baseValue: 'None', serverValue: 'OnePoint', workingValue: 'TwoPoint',
+      { key: 'baselineMode', label: 'Baseline mode', baseValue: 'None', serverValue: 'OnePoint', workingValue: 'TwoPoint',
         serverChanged: true, workingChanged: true, hasDiff: true },
     ]);
 
@@ -477,9 +477,9 @@ describe('Slice 20b conflict diff completeness', () => {
           key: 'analyticalWavelengthId', baseValue: '260 nm (w-1)', serverValue: '260 nm (w-1)', workingValue: '265 nm (w-1)',
           serverChanged: false, workingChanged: true,
         }] : []),
-        { key: 'wavelengthRows.order', baseValue: '原顺序', serverValue: '已重新排序', workingValue: '原顺序',
+        { key: 'wavelengthRows.order', baseValue: 'Original order', serverValue: 'Reordered', workingValue: 'Original order',
           serverChanged: true, workingChanged: false },
-        { key: 'wavelengthRows.w-1.波长', baseValue: '260 nm', serverValue: '260 nm', workingValue: '265 nm',
+        { key: 'wavelengthRows.w-1.Wavelength', baseValue: '260 nm', serverValue: '260 nm', workingValue: '265 nm',
           serverChanged: false, workingChanged: true },
       ]);
     },
@@ -584,7 +584,7 @@ describe('Slice 20b conflict diff completeness', () => {
 
     expect(byKey.get('accessories.linearCellChanger.slotCount')).toMatchObject({ baseValue: '8', serverValue: '6', serverChanged: true });
     expect(byKey.get('accessories.linearCellChanger.enabledSlots')).toMatchObject({ baseValue: '[1,2,3]', serverValue: '[1,2]', serverChanged: true });
-    expect(byKey.get('accessories.linearCellChanger.autozeroEveryCell')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
+    expect(byKey.get('accessories.linearCellChanger.autozeroEveryCell')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
     expect(byKey.get('accessories.linearCellChanger.autozeroCell')).toMatchObject({ baseValue: '1', serverValue: '2', serverChanged: true });
     expect(byKey.get('accessories.linearCellChanger.description')).toMatchObject({ baseValue: 'LCC', serverValue: 'LCC2', serverChanged: true });
 
@@ -592,7 +592,7 @@ describe('Slice 20b conflict diff completeness', () => {
     expect(byKey.get('accessories.legacyAutoSampler.trayPositions')).toMatchObject({ baseValue: '60', serverValue: '120', serverChanged: true });
     expect(byKey.get('accessories.legacyAutoSampler.autozeroPosition')).toMatchObject({ baseValue: '1', serverValue: '2', serverChanged: true });
     expect(byKey.get('accessories.legacyAutoSampler.probeDepthMm')).toMatchObject({ baseValue: '130', serverValue: '130', workingValue: '131.25', workingChanged: true, numeric: true });
-    expect(byKey.get('accessories.legacyAutoSampler.flush')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
+    expect(byKey.get('accessories.legacyAutoSampler.flush')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
     expect(byKey.get('accessories.legacyAutoSampler.purgeSeconds')).toMatchObject({ baseValue: '3', serverValue: '5', serverChanged: true });
     expect(byKey.get('accessories.legacyAutoSampler.delaySeconds')).toMatchObject({ baseValue: '4', serverValue: '6', serverChanged: true });
     expect(byKey.get('accessories.legacyAutoSampler.description')).toMatchObject({ baseValue: 'AS', serverValue: 'AS2', serverChanged: true });
@@ -600,33 +600,33 @@ describe('Slice 20b conflict diff completeness', () => {
     expect(byKey.get('accessories.peltier.kind')).toMatchObject({ baseValue: 'PTCK', serverValue: 'Routine', serverChanged: true });
     expect(byKey.get('accessories.peltier.targetTemperatureC')).toMatchObject({ baseValue: '25', workingValue: '37.50', workingChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.description')).toMatchObject({ baseValue: 'Peltier', serverValue: 'P2', serverChanged: true });
-    expect(byKey.get('accessories.peltier.routine.temperatureControl')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
-    expect(byKey.get('accessories.peltier.routine.externalProbe')).toMatchObject({ baseValue: '停用', serverValue: '启用', serverChanged: true });
+    expect(byKey.get('accessories.peltier.routine.temperatureControl')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
+    expect(byKey.get('accessories.peltier.routine.externalProbe')).toMatchObject({ baseValue: 'Disabled', serverValue: 'Enabled', serverChanged: true });
     expect(byKey.get('accessories.peltier.ptck.errorRangeC')).toMatchObject({ baseValue: '0.2', serverValue: '0.3', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.monitor')).toMatchObject({ baseValue: 'Block', serverValue: 'Probe1', serverChanged: true });
-    expect(byKey.get('accessories.peltier.ptck.displayBlock')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
-    expect(byKey.get('accessories.peltier.ptck.displayProbe1')).toMatchObject({ baseValue: '停用', serverValue: '启用', serverChanged: true });
-    expect(byKey.get('accessories.peltier.ptck.displayProbe2')).toMatchObject({ baseValue: '停用', serverValue: '启用', serverChanged: true });
-    expect(byKey.get('accessories.peltier.ptck.predicted')).toMatchObject({ baseValue: '停用', serverValue: '启用', serverChanged: true });
+    expect(byKey.get('accessories.peltier.ptck.displayBlock')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
+    expect(byKey.get('accessories.peltier.ptck.displayProbe1')).toMatchObject({ baseValue: 'Disabled', serverValue: 'Enabled', serverChanged: true });
+    expect(byKey.get('accessories.peltier.ptck.displayProbe2')).toMatchObject({ baseValue: 'Disabled', serverValue: 'Enabled', serverChanged: true });
+    expect(byKey.get('accessories.peltier.ptck.predicted')).toMatchObject({ baseValue: 'Disabled', serverValue: 'Enabled', serverChanged: true });
     expect(byKey.get('accessories.peltier.ptck.correction.startC')).toMatchObject({ baseValue: '20', serverValue: '25', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.endC')).toMatchObject({ baseValue: '80', serverValue: '85', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.intervalC')).toMatchObject({ baseValue: '10', serverValue: '5', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.errorRangeC')).toMatchObject({ baseValue: '0.5', serverValue: '0.4', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.probe')).toMatchObject({ baseValue: 'Probe1', serverValue: 'Probe2', serverChanged: true });
-    expect(byKey.get('accessories.peltier.ptck.correction.precise')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
+    expect(byKey.get('accessories.peltier.ptck.correction.precise')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
     expect(byKey.get('accessories.peltier.ptck.correction.rateCPerMin')).toMatchObject({ baseValue: '1', workingValue: '2.5', workingChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.holdMinutes')).toMatchObject({ baseValue: '2', serverValue: '4', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.peltier.ptck.correction.waitMinutes')).toMatchObject({ baseValue: '3', serverValue: '5', serverChanged: true, numeric: true });
 
-    expect(byKey.get('accessories.sipper.enabled')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
-    expect(byKey.get('accessories.sipper.flush')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
-    expect(byKey.get('accessories.sipper.promptBeforeFlushing')).toMatchObject({ baseValue: '停用', serverValue: '启用', serverChanged: true });
+    expect(byKey.get('accessories.sipper.enabled')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
+    expect(byKey.get('accessories.sipper.flush')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
+    expect(byKey.get('accessories.sipper.promptBeforeFlushing')).toMatchObject({ baseValue: 'Disabled', serverValue: 'Enabled', serverChanged: true });
     expect(byKey.get('accessories.sipper.fillSeconds')).toMatchObject({ baseValue: '2', workingValue: '2.500', workingChanged: true, numeric: true });
     expect(byKey.get('accessories.sipper.purgeSeconds')).toMatchObject({ baseValue: '3', serverValue: '7', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.sipper.delaySeconds')).toMatchObject({ baseValue: '4', serverValue: '8', serverChanged: true, numeric: true });
     expect(byKey.get('accessories.sipper.description')).toMatchObject({ baseValue: 'Sipper', serverValue: 'S2', serverChanged: true });
 
-    expect(byKey.get('accessories.stirrer.enabled')).toMatchObject({ baseValue: '启用', serverValue: '停用', serverChanged: true });
+    expect(byKey.get('accessories.stirrer.enabled')).toMatchObject({ baseValue: 'Enabled', serverValue: 'Disabled', serverChanged: true });
     expect(byKey.get('accessories.stirrer.speed')).toMatchObject({ baseValue: 'High', serverValue: 'Low', serverChanged: true });
     expect(byKey.get('accessories.stirrer.description')).toMatchObject({ baseValue: 'Mix', serverValue: 'M2', serverChanged: true });
 

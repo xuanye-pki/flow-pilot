@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { getActiveLocale } from '../../shared/i18n';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -94,7 +96,8 @@ interface PendingSamplerChange {
   autozeroChange?: [number, number];
 }
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const formatEditorDate = (value: string) =>
+  new Intl.DateTimeFormat(getActiveLocale(), { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value));
 
 const acquisitionFields = new Set([
   ...timeFields.map(timePath), timePath('durationDisplayUnit'),
@@ -150,6 +153,7 @@ export function MethodEditorWorkspace({
   methodFolderApi,
   onRestartClone,
 }: MethodEditorWorkspaceProps) {
+  const { t } = useTranslation('methods');
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
@@ -270,7 +274,7 @@ export function MethodEditorWorkspace({
     return (
       <Box sx={{ p: 'var(--wb-workspace-inset)' }}>
         <Typography role="status" color="text.secondary">
-          正在读取方法草稿…
+          {t('editor.loading')}
         </Typography>
       </Box>
     );
@@ -279,9 +283,9 @@ export function MethodEditorWorkspace({
   if (state.loadState === 'error' || !state.detail || !state.capabilities) {
     return (
       <Stack spacing={1.5} sx={{ p: 'var(--wb-workspace-inset)', alignItems: 'flex-start' }}>
-        <Alert severity="error">{state.loadError || '无法加载方法详情。'}</Alert>
+        <Alert severity="error">{state.loadError || t('editor.loadErrorFallback')}</Alert>
         <Button variant="outlined" onClick={() => void controller.load(true)}>
-          重新读取
+          {t('editor.reload')}
         </Button>
       </Stack>
     );
@@ -325,12 +329,12 @@ export function MethodEditorWorkspace({
     ? `${fields.startWavelengthInput}–${fields.endWavelengthInput}` : `${fields.endWavelengthInput}–${fields.startWavelengthInput}`) : undefined;
   const analysisSections = calibration ? [
     ...chains.filter(({ key }) => key === 'preProcessChain'),
-    { key: 'quant' as const, label: '比尔定律定量' },
-    { key: 'calibration' as const, label: '校准' },
+    { key: 'quant' as const, label: t('editor.quant') },
+    { key: 'calibration' as const, label: t('editor.calibration') },
     ...chains.filter(({ key }) => key === 'postProcessChain'),
   ] : detail.configuration.methodType === 'TimeDrive' ? [
     ...chains.filter(({ key }) => key === 'preProcessChain'),
-    { key: 'rate' as const, label: '速率分析' },
+    { key: 'rate' as const, label: t('editor.rate') },
     ...chains.filter(({ key }) => key === 'postProcessChain'),
   ] : chains;
   const currentChain = chains.find(({ key }) => section === key);
@@ -361,7 +365,7 @@ export function MethodEditorWorkspace({
   }
   function issueDescription(section: EditorSection) {
     const count = sectionIssueCount(section);
-    return count ? `${count} 项问题` : undefined;
+    return count ? t('editor.issueCountAria', { count }) : undefined;
   }
   const errorCount = issues.filter(({ severity }) => severity === 'error').length;
   const locateIssue = entityLocate?.editSeq === state.editSeq ? entityLocate.issue : undefined;
@@ -370,7 +374,7 @@ export function MethodEditorWorkspace({
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
   const useEnergy = isEnergyMode(fields.measurementMode);
-  const energyBaselineNotice = `当前测量模式为能量（${fields.measurementMode}），不使用基线校正。`;
+  const energyBaselineNotice = t('editor.energyBaselineNotice', { mode: fields.measurementMode });
   const scanOrdinate = fields.measurementMode === 'Absorbance' ? 'A'
     : fields.measurementMode === 'PercentTransmittance' ? '%T' : undefined;
   const model = detail.configuration.instrumentModel;
@@ -393,7 +397,7 @@ export function MethodEditorWorkspace({
     : capabilities.slits;
   const options = [
     ...capabilities.measurementModes,
-    { value: 'PercentReflectance', label: '反射率 (%R)', enabled: true },
+    { value: 'PercentReflectance', label: t('editor.reflectanceMode'), enabled: true },
     { value: 'E1', label: 'E1', enabled: true },
     { value: 'E2', label: 'E2', enabled: true },
   ];
@@ -419,13 +423,13 @@ export function MethodEditorWorkspace({
     ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
   const accessoryOptions: { key: AccessoryPane; label: string; enabled: boolean }[] = [];
   if (baseCellCounts.length || cellChanger)
-    accessoryOptions.push({ key: 'holder', label: '线性池架', enabled: cellChanger?.enabled === true });
+    accessoryOptions.push({ key: 'holder', label: t('editor.holderTab'), enabled: cellChanger?.enabled === true });
   if (samplerCapability || legacyAutoSampler)
-    accessoryOptions.push({ key: 'sampler', label: 'AutoSampler', enabled: legacyAutoSampler?.enabled === true });
+    accessoryOptions.push({ key: 'sampler', label: t('editor.samplerTab'), enabled: legacyAutoSampler?.enabled === true });
   if (temperature)
     accessoryOptions.push({ key: 'temperature', label: `${temperature.controllerKind} Peltier`, enabled: peltier?.enabled === true });
   if (fluidicCapability?.sipperAvailable || fluidicCapability?.stirrerSpeeds?.length || sipper || stirrer)
-    accessoryOptions.push({ key: 'fluidics', label: '吸样与搅拌', enabled: sipper?.enabled === true || stirrer?.enabled === true });
+    accessoryOptions.push({ key: 'fluidics', label: t('editor.fluidicsTab'), enabled: sipper?.enabled === true || stirrer?.enabled === true });
   const selectedAccessory = accessoryOptions.find((option) => option.key === accessoryPane)?.key ??
     accessoryOptions.find((option) => option.key === 'temperature' && option.enabled)?.key ??
     accessoryOptions.find((option) => option.enabled)?.key ?? accessoryOptions[0]?.key;
@@ -452,12 +456,12 @@ export function MethodEditorWorkspace({
   const manualResizeAllowed = canResizeCleanManualSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
     && Object.values(fields.accessories ?? {}).every(value => value == null);
   const sampleResizeBlock = preparationPresent && !manualResizeAllowed
-    ? fields.sampleTemplate?.preparationMode === 'Concentration' ? manualSampleResizeUnavailable : '样品制备模板暂不支持批量调整样品组。'
-    : busy !== null ? '请等待当前操作完成。'
-    : invalidResizeHolder || invalidResizeSampler ? '请先修正当前样品附件或位置配置。' : undefined;
-  const sampleAppendBlock = preparationPresent ? '样品制备模板暂不支持新增组内样品行。'
-    : cellChanger?.enabled || legacyAutoSampler?.enabled ? '启用池架或 AutoSampler 时不能新增组内样品行。'
-      : busy !== null ? '请等待当前操作完成。' : undefined;
+    ? fields.sampleTemplate?.preparationMode === 'Concentration' ? manualSampleResizeUnavailable : t('editor.sampleResizeBlocked.preparation')
+    : busy !== null ? t('editor.sampleResizeBlocked.busy')
+    : invalidResizeHolder || invalidResizeSampler ? t('editor.sampleResizeBlocked.invalidAccessory') : undefined;
+  const sampleAppendBlock = preparationPresent ? t('editor.sampleAppendBlocked.preparation')
+    : cellChanger?.enabled || legacyAutoSampler?.enabled ? t('editor.sampleAppendBlocked.accessory')
+      : busy !== null ? t('editor.sampleAppendBlocked.busy') : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
@@ -515,21 +519,21 @@ export function MethodEditorWorkspace({
     controller.applyFields(pendingSampler.patch);
     setPendingSampler(undefined);
   }
-  const offlineExecutionMessage = '当前 Flow Pilot 暂不能发布或运行此组合';
+  const offlineExecutionMessage = t('editor.offlineExecutionMessage');
   const publishDisabledReason = archived
-    ? '已归档（只读）'
+    ? t('editor.publishDisabled.archived')
     : sipper?.enabled || stirrer?.enabled
-    ? 'Sipper 和磁力搅拌器仅支持离线配置，暂不可发布执行'
+    ? t('editor.publishDisabled.fluidics')
     : accessoryExecutionUnavailable
-    ? '启用采样或温控附件时仅支持配置，暂不可发布执行'
+    ? t('editor.publishDisabled.accessories')
     : dirty
-    ? '请先保存草稿'
-    : multipleCycles ? '多周期扫描不可发布执行'
+    ? t('editor.publishDisabled.dirty')
+    : multipleCycles ? t('editor.publishDisabled.multipleCycles')
     : !detail.acquisitionType
       ? offlineExecutionMessage
-      : alreadyPublishedUnchanged ? `当前草稿已发布为 V${latestPublishedRevNumber}`
-        : processingHasPeakThresholdPair(fields.processing) ? '独立的吸光度和透射率峰阈值只支持草稿和预览，不能发布。'
-        : processingExecutionUnavailable ? '已启用的处理步骤仅支持编辑，暂不能发布。' : '';
+      : alreadyPublishedUnchanged ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
+        : processingHasPeakThresholdPair(fields.processing) ? t('editor.publishDisabled.peakThresholdPair')
+        : processingExecutionUnavailable ? t('editor.publishDisabled.processingActive') : '';
 
   function renderScanningQuantPreview() {
     return quant && <ScanningQuantAcquisitionPreview plan={quantPlan}
@@ -549,14 +553,14 @@ export function MethodEditorWorkspace({
       min: capabilities.minWavelengthNm, max: capabilities.maxWavelengthNm, allowScientificNotation: true,
     });
     if (!order || (offline && order > 0)) return (
-      <Typography variant="body2" color="text.secondary">请输入有效的起始和结束波长后预览。</Typography>
+      <Typography variant="body2" color="text.secondary">{t('editor.samplePreviewNeedRange')}</Typography>
     );
-    return <Stack component="section" aria-label="扫描范围预览" spacing={0.75}>
-      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>扫描范围</Typography>
+    return <Stack component="section" aria-label={t('editor.samplePreviewRangeAria')} spacing={0.75}>
+      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>{t('editor.samplePreviewRangeTitle')}</Typography>
       <Typography variant="body2">
         {fields.startWavelengthInput.trim()} nm → {fields.endWavelengthInput.trim()} nm
       </Typography>
-      <Typography variant="caption" color="text.secondary">仅显示草稿设置，不是测量数据。</Typography>
+      <Typography variant="caption" color="text.secondary">{t('editor.samplePreviewDisclaimer')}</Typography>
     </Stack>;
   }
 
@@ -696,12 +700,12 @@ export function MethodEditorWorkspace({
   }
 
   const instrumentSummary = !instrumentReadiness.serverReachable
-    ? 'Server 待连接'
+    ? t('editor.serverDisconnected')
     : !instrumentReadiness.linkState
-      ? '未获取'
+      ? t('editor.readinessUnknown')
       : instrumentReadiness.canExecuteNewScan && instrumentReadiness.canAcceptNewWork
-        ? `就绪（${instrumentReadiness.linkState}）`
-        : `不可执行新扫描（${instrumentReadiness.linkState}）`;
+        ? t('editor.readinessReady', { state: instrumentReadiness.linkState })
+        : t('editor.readinessBlocked', { state: instrumentReadiness.linkState });
 
   return (
     <Box className="wb-workspace" onFocusCapture={(event) => {
@@ -714,30 +718,30 @@ export function MethodEditorWorkspace({
             {detail.name}
             {!unsaved && <Chip size="small" label={detail.methodCode} sx={{ ...typography.code }} />}
             <Chip size="small" icon={<LockOutlinedIcon />} label={methodType} variant="outlined" />
-            {dirty && <Chip size="small" color="warning" variant="outlined" label="未保存更改" />}
+            {dirty && <Chip size="small" color="warning" variant="outlined" label={t('editor.unsavedBadge')} />}
           </Box>
           <p>
             {model}
             <span>·</span>
             {!unsaved && (
               <>
-                草稿版本 {detail.draftVersion}
+                {t('editor.draftVersion', { version: detail.draftVersion })}
                 <span>·</span>
               </>
             )}
             {detail.latestPublishedRevision
-              ? `最新已发布 V${detail.latestPublishedRevision.revisionNumber}`
-              : '尚未发布正式版本'}
+              ? t('editor.latestPublished', { version: detail.latestPublishedRevision.revisionNumber })
+              : t('editor.unpublished')}
           </p>
           {methodFolderApi && !unsaved && preparedCopyUnavailable && <Typography id={preparedCopyReasonId} variant="caption"
             color="text.secondary">{preparedCopyUnavailable}</Typography>}
         </div>
         <div className="wb-command-bar">
-          <Button color="inherit" title="撤销 (Ctrl+Z)" disabled={archived || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
-            撤销
+          <Button color="inherit" title={t('editor.undoTitle')} disabled={archived || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
+            {t('editor.undo')}
           </Button>
-          <Button color="inherit" title="重做 (Ctrl+Y)" disabled={archived || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
-            重做
+          <Button color="inherit" title={t('editor.redoTitle')} disabled={archived || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
+            {t('editor.redo')}
           </Button>
           <Button
             ref={saveButtonRef}
@@ -745,16 +749,16 @@ export function MethodEditorWorkspace({
             disabled={archived || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
             onClick={() => void handleSave()}
           >
-            {busy === 'save' ? '保存中…' : '保存草稿'}
+            {busy === 'save' ? t('common.saving') : t('editor.saveDraft')}
           </Button>
           {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={archived || busy !== null || Boolean(preparedCopyUnavailable)}
             aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
             onClick={requestSaveAs}>
-            另存为
+            {t('editor.saveAs')}
           </Button>}
           {!stagedPreparedClone && <>
           <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>
-            {busy === 'validate' ? '校验中…' : '校验'}
+            {busy === 'validate' ? t('common.validating') : t('editor.validate')}
           </Button>
           <Tooltip title={publishDisabledReason}>
             <span>
@@ -764,7 +768,7 @@ export function MethodEditorWorkspace({
                 disabled={busy !== null || Boolean(publishDisabledReason)}
                 onClick={() => setConfirmPublishOpen(true)}
               >
-                {busy === 'publish' ? '发布中…' : '发布'}
+                {busy === 'publish' ? t('common.publishing') : t('editor.publish')}
               </Button>
             </span>
           </Tooltip>
@@ -772,7 +776,7 @@ export function MethodEditorWorkspace({
             variant="outlined"
             onClick={() => setSection('history')}
           >
-            版本历史
+            {t('editor.versionHistory')}
           </Button>
           </>}
         </div>
@@ -781,7 +785,7 @@ export function MethodEditorWorkspace({
       <Box sx={{ flex: 1, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0 }}>
         {!stagedPreparedClone && <Box
           component="nav"
-          aria-label="方法配置分区"
+          aria-label={t('editor.navAria')}
           sx={{
             width: { xs: 'auto', sm: 184 },
             flex: 'none',
@@ -796,7 +800,7 @@ export function MethodEditorWorkspace({
           }}
         >
           <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
-            方法配置
+            {t('editor.configGroup')}
           </Typography>
           <Button
             variant={section === 'general' ? 'outlined' : 'text'}
@@ -806,7 +810,7 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('general')}
           >
-            常规{issueBadge('general')}
+            {t('editor.general')}{issueBadge('general')}
           </Button>
           <Button
             variant={section === 'acquisition' ? 'outlined' : 'text'}
@@ -816,14 +820,14 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('acquisition')}
           >
-            采集{issueBadge('acquisition')}
+            {t('editor.acquisition')}{issueBadge('acquisition')}
           </Button>
           {thermal && <Button variant={section === 'ramp' ? 'outlined' : 'text'}
             aria-current={section === 'ramp' ? 'true' : undefined}
             aria-description={issueDescription('ramp')}
             color={section === 'ramp' ? 'primary' : 'inherit'} sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('ramp')}>
-            Ramp{issueBadge('ramp')}
+            {t('editor.ramp')}{issueBadge('ramp')}
           </Button>}
           <Button
             variant={section === 'samples' ? 'outlined' : 'text'}
@@ -837,7 +841,7 @@ export function MethodEditorWorkspace({
               setSection('samples');
             }}
           >
-            样品信息{issueBadge('samples')}
+            {t('editor.samples')}{issueBadge('samples')}
           </Button>
           <Button
             variant={section === 'accessories' ? 'outlined' : 'text'}
@@ -850,7 +854,7 @@ export function MethodEditorWorkspace({
               setSection('accessories');
             }}
           >
-            附件{issueBadge('accessories')}
+            {t('editor.accessories')}{issueBadge('accessories')}
           </Button>
           <Button
             variant={section === 'corrections' ? 'outlined' : 'text'}
@@ -860,7 +864,7 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('corrections')}
           >
-            基线校正{issueBadge('corrections')}
+            {t('editor.corrections')}{issueBadge('corrections')}
           </Button>
           {analysisSections.map(({ key, label }) => <Button
             key={key}
@@ -880,11 +884,11 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => { setEntityLocate(undefined); setSection('output'); }}
           >
-            输出与选项
+            {t('editor.output')}
           </Button>
           <Divider sx={{ my: 0.75, display: { xs: 'none', sm: 'block' } }} />
           <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
-            修订管理
+            {t('editor.revisionsGroup')}
           </Typography>
           <Button
             variant={section === 'history' ? 'outlined' : 'text'}
@@ -893,7 +897,7 @@ export function MethodEditorWorkspace({
             sx={{ justifyContent: 'flex-start' }}
             onClick={() => setSection('history')}
           >
-            版本历史 ({detail.revisions.length})
+            {t('editor.historyCount', { count: detail.revisions.length })}
           </Button>
         </Box>}
 
@@ -901,7 +905,7 @@ export function MethodEditorWorkspace({
           <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
             {archived && (
               <Alert severity="warning" role="status">
-                已归档（只读）
+                {t('editor.archivedBanner')}
               </Alert>
             )}
             {conflict && !conflictDialogOpen && (
@@ -909,38 +913,38 @@ export function MethodEditorWorkspace({
                 severity="warning"
                 action={
                   <Button color="inherit" size="small" onClick={() => controller.reopenConflictDialog()}>
-                    查看冲突详情
+                    {t('editor.viewConflict')}
                   </Button>
                 }
               >
-                服务端已存在更新草稿版本（v{conflict.serverDraft.draftVersion}），您的工作副本已保留。
+                {t('editor.conflictBanner', { version: conflict.serverDraft.draftVersion })}
               </Alert>
             )}
             {firstSaveRecovery && <Alert severity="error"
               action={firstSaveRecovery.kind === 'destination' && methodFolderApi
-                ? <Button onClick={() => setCopyOpen(true)}>更改保存位置</Button>
+                ? <Button onClick={() => setCopyOpen(true)}>{t('editor.changeLocation')}</Button>
                 : firstSaveRecovery.kind === 'clone-source' && onRestartClone
-                  ? <Button onClick={onRestartClone}>返回方法库重新克隆</Button>
+                  ? <Button onClick={onRestartClone}>{t('editor.returnToLibraryClone')}</Button>
                   : undefined}>{firstSaveRecovery.message}</Alert>}
             {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
             {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
             {stagedPreparedClone && <Alert severity="info">
-              将按来源草稿 r{detail.origin?.sourceDraftVersion} 原样复制样品制备和校准输入。请先保存草稿，再编辑参数。
+              {t('editor.stagedCloneBanner', { version: detail.origin?.sourceDraftVersion })}
             </Alert>}
 
             {/* Draft validation status (independent of instrument readiness) */}
             {!stagedPreparedClone && (currentValidation === null && issues.length === 0 ? (!currentChain && (
-              <Alert severity="info">参数校验：待校验</Alert>
+              <Alert severity="info">{t('editor.validationPending')}</Alert>
             )) : currentValidation?.isValid ? (
               <Alert severity="success">
-                参数校验通过 · 预计采点数：{currentValidation.expectedPointCount ?? '—'} 点
+                {t('editor.validationPassed', { points: currentValidation.expectedPointCount ?? '—' })}
                 {currentValidation.effectiveLampSwitchWavelengthNm !== null && currentValidation.effectiveLampSwitchWavelengthNm !== undefined
-                  ? ` · 有效灯切换波长：${currentValidation.effectiveLampSwitchWavelengthNm} nm`
-                  : ' · 单灯模式下切换点未生效'}
+                  ? t('editor.validationLampActive', { wavelength: currentValidation.effectiveLampSwitchWavelengthNm })
+                  : t('editor.validationLampInactive')}
               </Alert>
             ) : (
               <Typography variant="body2" color="error">
-                参数校验未通过（{errorCount} 项需修正）
+                {t('editor.validationFailed', { count: errorCount })}
               </Typography>
             ))}
 
@@ -956,16 +960,16 @@ export function MethodEditorWorkspace({
               }}
             >
               <Typography variant="body2" color="text.secondary">
-                {detail.acquisitionType ? `实际设备准备：${instrumentSummary}`
-                  : `方法能力：可编辑草稿，校验通过后可保存；${offlineExecutionMessage}`}
+                {detail.acquisitionType ? t('editor.instrumentReadiness', { summary: instrumentSummary })
+                  : t('editor.methodCapability', { offline: offlineExecutionMessage })}
               </Typography>
             </Box>}
 
             {editableSectionActive && <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
             {section === 'general' && (
-              <FormSection title="常规信息">
+              <FormSection title={t('editor.generalSection')}>
                 <FormGrid columns={1}>
-                  <FormField label="方法名称" required {...fieldFeedback('name')}>
+                  <FormField label={t('editor.nameLabel')} required {...fieldFeedback('name')}>
                     {({ id, ...attributes }) => (
                       <TextField id={id} required fullWidth value={fields.name} error={Boolean(fieldErrors.name)}
                         inputRef={setFieldRef('name')} slotProps={{ htmlInput: attributes }} sx={formControlSx}
@@ -973,10 +977,10 @@ export function MethodEditorWorkspace({
                     )}
                   </FormField>
                   <FormGrid>
-                    <ReadOnlyField label="仪器型号" value={model} />
-                    <ReadOnlyField label="方法类型" value={methodType} />
+                    <ReadOnlyField label={t('editor.modelLabel')} value={model} />
+                    <ReadOnlyField label={t('editor.typeLabel')} value={methodType} />
                   </FormGrid>
-                  <FormField label="方法说明（可选）" {...fieldFeedback('description')}>
+                  <FormField label={t('editor.descriptionLabel')} {...fieldFeedback('description')}>
                     {({ id, ...attributes }) => (
                       <TextField id={id} multiline minRows={3} fullWidth value={fields.description} error={Boolean(fieldErrors.description)}
                         inputRef={setFieldRef('description')} slotProps={{ htmlInput: attributes }}
@@ -1021,9 +1025,9 @@ export function MethodEditorWorkspace({
               effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds}
               explicitPreparedLevel={explicitPreparedLevel} />}
             {thermal && section === 'acquisition' && (
-              <FormSection title="热变性 · 采集参数">
+              <FormSection title={t('editor.thermalAcquisitionTitle')}>
                 <FormGrid>
-                  <NumberInput label="波长 (nm)" required value={fields.thermalWavelengthInput ?? ''}
+                  <NumberInput label={t('editor.wavelengthLabel')} required value={fields.thermalWavelengthInput ?? ''}
                     inputRef={setFieldRef(thermalWavelengthPath)} {...fieldFeedback(thermalWavelengthPath)}
                     onChange={value => controller.setField('thermalWavelengthInput', value)} />
                 </FormGrid>
@@ -1040,53 +1044,53 @@ export function MethodEditorWorkspace({
             {section === 'acquisition' && scan && (
               <Stack spacing={1.5}>
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-                  <Typography component="h2" variant="h2">{methodType} · 采集参数</Typography>
+                  <Typography component="h2" variant="h2">{t('editor.scanAcquisitionTitle', { type: methodType })}</Typography>
                   <ScanEstimateStrip preview={scanPreview} multiple={multipleCycles} />
                 </Box>
 
-                <ScanCollectionCard title="1. 测量" meta={waveRange}>
+                <ScanCollectionCard title={t('editor.measurementCard')} meta={waveRange}>
                   <FormGrid>
-                    <NumberInput label="起始波长 (nm)" required allowScientificNotation value={fields.startWavelengthInput}
+                    <NumberInput label={t('editor.startWavelength')} required allowScientificNotation value={fields.startWavelengthInput}
                       inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
                       helperText={fieldErrors.startWavelengthNm ?? waveRange}
                       onChange={(value) => controller.setField('startWavelengthInput', value)} />
-                    <NumberInput label="结束波长 (nm)" required allowScientificNotation value={fields.endWavelengthInput}
+                    <NumberInput label={t('editor.endWavelength')} required allowScientificNotation value={fields.endWavelengthInput}
                       inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
-                      helperText={fieldErrors.endWavelengthNm ?? (offline ? `${waveRange}，大于起始波长` : waveRange)}
+                      helperText={fieldErrors.endWavelengthNm ?? (offline ? t('editor.greaterThanStart', { range: waveRange }) : waveRange)}
                       onChange={(value) => controller.setField('endWavelengthInput', value)} />
                   </FormGrid>
-                  <SearchSelect label="测量模式" required clearable={false} value={fields.measurementMode}
+                  <SearchSelect label={t('editor.measurementMode')} required clearable={false} value={fields.measurementMode}
                     inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
                     options={options.map(({ value, label, enabled }) => ({
-                      value, label, disabled: !enabled, disabledReason: enabled ? undefined : '暂不可用',
+                      value, label, disabled: !enabled, disabledReason: enabled ? undefined : t('common.unavailable'),
                     }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
                   {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
                   {!offline && (fields.use100Baseline || fields.use0Baseline
                     || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
-                    <Typography variant="caption" color="text.secondary">当前光学配置可保存为草稿，但不支持发布执行。</Typography>
+                    <Typography variant="caption" color="text.secondary">{t('editor.draftOnlyOpticsNote')}</Typography>
                   )}
                 </ScanCollectionCard>
 
-                <ScanCollectionCard title="2. 采集">
+                <ScanCollectionCard title={t('editor.acquisitionCard')}>
                   <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5,
                     gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' }}>
-                    <SearchSelect label="扫描速度 (nm/min)" required clearable={false} value={String(fields.scanSpeedCode)}
+                    <SearchSelect label={t('editor.scanSpeed')} required clearable={false} value={String(fields.scanSpeedCode)}
                       inputRef={setFieldRef(speedField)} {...fieldFeedback(speedField)}
                       options={speeds.map(({ code, label }) => ({ value: String(code), label }))}
                       onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
                     {intervals ? (
-                      <SearchSelect label="采点间隔 (nm)" required clearable={false} value={fields.intervalInput}
+                      <SearchSelect label={t('editor.interval')} required clearable={false} value={fields.intervalInput}
                         inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
                         options={intervals.map((interval) => ({ value: String(interval), label: `${interval} nm` }))}
                         onChange={(value) => { if (value !== null) controller.setField('intervalInput', value); }} />
                     ) : (
-                      <NumberInput label="采点间隔 (nm)" required allowScientificNotation value={fields.intervalInput}
+                      <NumberInput label={t('editor.interval')} required allowScientificNotation value={fields.intervalInput}
                         inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
                         helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
                         onChange={(value) => controller.setField('intervalInput', value)} />
                     )}
-                    {slits.length === 1 ? <ReadOnlyField label="狭缝带宽 (nm)" value={slits[0].label} /> : (
-                      <SearchSelect label="狭缝带宽 (nm)" required clearable={false} value={String(fields.slitBandwidthNm)}
+                    {slits.length === 1 ? <ReadOnlyField label={t('editor.slitBandwidth')} value={slits[0].label} /> : (
+                      <SearchSelect label={t('editor.slitBandwidth')} required clearable={false} value={String(fields.slitBandwidthNm)}
                         inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
                         options={slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
                         onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
@@ -1094,17 +1098,17 @@ export function MethodEditorWorkspace({
                   </Box>
                 </ScanCollectionCard>
 
-                <ScanCollectionCard title="3. 光源与灯切换" meta={dualLamp ? 'UV + 可见光' : fields.uvLampEnabled ? '仅 UV 灯' : lampIsActive ? '仅可见光灯' : '光源关闭'}>
+                <ScanCollectionCard title={t('editor.lampCard')} meta={t(dualLamp ? 'editor.lampMetaDual' : fields.uvLampEnabled ? 'editor.lampMetaUv' : lampIsActive ? 'editor.lampMetaVisible' : 'editor.lampMetaOff')}>
                   <Box sx={{ px: 1, bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}>
                     <FormGrid>
                       <FormField {...fieldFeedback('uvLampEnabled')}>
-                        {(attributes) => <FormControlLabel label="UV 灯（氘灯）" control={
+                        {(attributes) => <FormControlLabel label={t('editor.uvLamp')} control={
                           <Checkbox checked={fields.uvLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('uvLampEnabled') } }}
                             onChange={(_, checked) => controller.setField('uvLampEnabled', checked)} />
                         } />}
                       </FormField>
                       <FormField {...fieldFeedback('visibleLampEnabled')}>
-                        {(attributes) => <FormControlLabel label="可见光灯（钨灯）" control={
+                        {(attributes) => <FormControlLabel label={t('editor.visibleLamp')} control={
                           <Checkbox checked={fields.visibleLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('visibleLampEnabled') } }}
                             onChange={(_, checked) => controller.setField('visibleLampEnabled', checked)} />
                         } />}
@@ -1112,16 +1116,16 @@ export function MethodEditorWorkspace({
                     </FormGrid>
                   </Box>
                   <Box sx={{ maxWidth: 272 }}>
-                    <LampSwitchInput label="灯切换波长 (nm)" value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
+                    <LampSwitchInput label={t('editor.lampSwitch')} value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
                       inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
                       helperText={dualLamp
                         ? fieldErrors.lampSwitchWavelengthNm ?? `${lampMin}–${lampMax} nm`
-                        : lampIsActive ? '单灯模式下当前不生效' : '未启用光源，切换波长不生效'}
+                        : t(lampIsActive ? 'editor.lampSwitchSingle' : 'editor.lampSwitchOff')}
                       onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
                   </Box>
                 </ScanCollectionCard>
 
-                <ScanCollectionCard title="4. 扫描周期">
+                <ScanCollectionCard title={t('editor.cyclesCard')}>
                   <ScanCycleSection fields={fields} preview={scanPreview} setField={controller.setField}
                     inputRef={setFieldRef} feedback={fieldFeedback} />
                 </ScanCollectionCard>
@@ -1129,13 +1133,13 @@ export function MethodEditorWorkspace({
             )}
 
             {section === 'corrections' && (
-              <Stack component="section" aria-label="基线校正设置" tabIndex={-1} ref={setFieldRef('corrections')} spacing={1.5}>
-                <FormSection title="基线校正">
+              <Stack component="section" aria-label={t('editor.correctionsAria')} tabIndex={-1} ref={setFieldRef('corrections')} spacing={1.5}>
+                <FormSection title={t('editor.correctionsTitle')}>
                   {scan ? <>
                     {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
                     <FormGrid columns={1}>
-                      {([{ field: 'use100Baseline', label: '100%T / 0A 基线' },
-                        { field: 'use0Baseline', label: '0%T 暗基线' }] as const).map(({ field, label }) => (
+                      {([{ field: 'use100Baseline', label: t('editor.baseline100') },
+                        { field: 'use0Baseline', label: t('editor.baseline0') }] as const).map(({ field, label }) => (
                         <FormField key={field} {...fieldFeedback(field)}>
                           {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
                             <Checkbox checked={fields[field] && !useEnergy}
@@ -1146,10 +1150,10 @@ export function MethodEditorWorkspace({
                       ))}
                     </FormGrid>
                     {!offline && !useEnergy && (fields.use100Baseline || fields.use0Baseline) && (
-                      <Typography variant="caption" color="text.secondary">可保存这两个草稿设置，但启用时不能发布执行。</Typography>
+                      <Typography variant="caption" color="text.secondary">{t('editor.baselineDraftOnly')}</Typography>
                     )}
-                  </> : <Typography variant="body2" color="text.secondary">当前方法类型不支持编辑基线开关。</Typography>}
-                  <Alert severity="info">校正资源尚未接入。暂不能选择基线来源、导入已有基线或设置有效期。</Alert>
+                  </> : <Typography variant="body2" color="text.secondary">{t('editor.baselineUnsupported')}</Typography>}
+                  <Alert severity="info">{t('editor.correctionsUnconnected')}</Alert>
                 </FormSection>
               </Stack>
             )}
@@ -1181,19 +1185,19 @@ export function MethodEditorWorkspace({
 
             {section === 'accessories' && (
               <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
-                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label="附件配置"
+                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label={t('editor.accessoriesAria')}
                   value={selectedAccessory} onChange={(_, next: AccessoryPane | null) => { if (next) setAccessoryPane(next); }}
                   sx={{ flexWrap: 'wrap', alignSelf: 'start' }}>
                   {accessoryOptions.map(({ key, label, enabled }) =>
-                    <ToggleButton key={key} value={key} aria-label={label} aria-description={enabled ? '已启用' : '未启用'}
+                    <ToggleButton key={key} value={key} aria-label={label} aria-description={t(enabled ? 'common.enabled' : 'common.disabled')}
                       sx={{ gap: 0.75 }}>
                       {label}
                       <Typography component="span" variant="caption" color={enabled ? 'primary.main' : 'text.secondary'}
-                        aria-hidden="true">{enabled ? '已启用' : '未启用'}</Typography>
+                        aria-hidden="true">{t(enabled ? 'common.enabled' : 'common.disabled')}</Typography>
                     </ToggleButton>)}
                 </ToggleButtonGroup>}
                 <Box component="fieldset" disabled={archived} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
-                  {!selectedAccessory && <Typography variant="body2" color="text.secondary">当前型号没有可配置的附件。</Typography>}
+                  {!selectedAccessory && <Typography variant="body2" color="text.secondary">{t('editor.noAccessories')}</Typography>}
                   {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
                     fieldErrors={fieldErrors} focusRef={setFieldRef}
                     onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />}
@@ -1214,12 +1218,12 @@ export function MethodEditorWorkspace({
             )}
 
             {section === 'output' && (
-              <FormSection title="报告与归档">
+              <FormSection title={t('editor.outputTitle')}>
                 <Stack spacing={1}>
                   <Alert severity="info" role="status">
-                    报告模板目录和交付服务尚未接入。报告模板版本、打印或导出频率、打印到数据库暂不可配置。
+                    {t('editor.outputUnconnected')}
                   </Alert>
-                  <Typography variant="body2" color="text.secondary">保存方法草稿不会生成或交付报告。</Typography>
+                  <Typography variant="body2" color="text.secondary">{t('editor.outputNoReportHint')}</Typography>
                 </Stack>
               </FormSection>
             )}
@@ -1264,24 +1268,24 @@ export function MethodEditorWorkspace({
 
             {section === 'history' && (
               <Stack spacing={1.5}>
-                <Typography variant="h2">版本历史</Typography>
+                <Typography variant="h2">{t('editor.versionHistory')}</Typography>
 
                 {detail.revisions.length === 0 ? (
                   <Alert severity="info">
-                    暂无已发布修订。
+                    {t('editor.noRevisions')}
                   </Alert>
                 ) : (
                   <Table
                     size="small"
-                    aria-label="已发布版本列表"
+                    aria-label={t('editor.revisionsTableLabel')}
                     sx={{ border: '1px solid var(--wb-rule)' }}
                   >
                     <TableHead>
                       <TableRow>
-                        <TableCell>修订版本</TableCell>
-                        <TableCell>来源草稿版本</TableCell>
-                        <TableCell>发布时间</TableCell>
-                        <TableCell align="right">操作</TableCell>
+                        <TableCell>{t('editor.colRevision')}</TableCell>
+                        <TableCell>{t('editor.colSourceDraft')}</TableCell>
+                        <TableCell>{t('editor.colPublishedAt')}</TableCell>
+                        <TableCell align="right">{t('editor.colActions')}</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -1291,19 +1295,19 @@ export function MethodEditorWorkspace({
                             V{rev.revisionNumber}
                           </TableCell>
                           <TableCell sx={{ ...typography.code }}>
-                            草稿 {rev.draftVersion}
+                            {t('editor.sourceDraftValue', { version: rev.draftVersion })}
                           </TableCell>
                           <TableCell>
-                            {dateFormat.format(new Date(rev.publishedAtUtc))}
+                            {formatEditorDate(rev.publishedAtUtc)}
                           </TableCell>
                           <TableCell align="right">
                             <Button
                               size="small"
                               variant="outlined"
-                              aria-label={`查看 V${rev.revisionNumber} 只读修订`}
+                              aria-label={t('editor.viewRevisionAria', { revision: rev.revisionNumber })}
                               onClick={() => onOpenRevision(rev)}
                             >
-                              查看只读版本
+                              {t('editor.viewRevision')}
                             </Button>
                           </TableCell>
                         </TableRow>
@@ -1334,7 +1338,7 @@ export function MethodEditorWorkspace({
         fullWidth
         maxWidth="sm"
       >
-        <DialogTitle>确认发布方法修订</DialogTitle>
+        <DialogTitle>{t('editor.confirmPublish.title')}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5}>
             <Box
@@ -1347,66 +1351,77 @@ export function MethodEditorWorkspace({
             >
               <Stack spacing={0.5}>
                 <Typography variant="body2">
-                  目标方法：{detail.name}（{detail.methodCode}）
+                  {t('editor.confirmPublish.target', { name: detail.name, code: detail.methodCode })}
                 </Typography>
                 <Typography variant="body2">
-                  拟发布版本：V{nextRevisionNumber}（来源草稿版本 {detail.draftVersion}）
+                  {t('editor.confirmPublish.version', { next: nextRevisionNumber, draft: detail.draftVersion })}
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  波长：{native?.startWavelengthNm} → {native?.endWavelengthNm} nm · 间隔 {native?.intervalNm} nm
+                  {t('editor.confirmPublish.wavelengths', { start: native?.startWavelengthNm, end: native?.endWavelengthNm, interval: native?.intervalNm })}
                 </Typography>
                 <Typography variant="body2" sx={{ ...typography.code }}>
-                  速度：{selectedSpeed?.label ?? native?.scanSpeedCode} · 狭缝：{native?.slitBandwidthNm} nm · 模式：{capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode}
+                  {t('editor.confirmPublish.optics', {
+                    speed: selectedSpeed?.label ?? native?.scanSpeedCode,
+                    slit: native?.slitBandwidthNm,
+                    mode: capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode,
+                  })}
                 </Typography>
                 <Typography variant="body2">
-                  光源：{native?.uvLampEnabled ? 'UV 开' : 'UV 关'} / {native?.visibleLampEnabled ? '可见光 开' : '可见光 关'}
-                  {native?.uvLampEnabled && native?.visibleLampEnabled
-                    ? ` · 切换波长 ${native?.lampSwitchWavelengthNm} nm`
-                    : ' · 单灯模式下切换点不生效'}
+                  {t('editor.confirmPublish.lamps', {
+                    uv: t(native?.uvLampEnabled ? 'editor.confirmPublish.uvOn' : 'editor.confirmPublish.uvOff'),
+                    vis: t(native?.visibleLampEnabled ? 'editor.confirmPublish.visOn' : 'editor.confirmPublish.visOff'),
+                    switch: native?.uvLampEnabled && native?.visibleLampEnabled
+                      ? t('editor.confirmPublish.switchAt', { wavelength: native?.lampSwitchWavelengthNm })
+                      : t('editor.confirmPublish.switchInactive'),
+                  })}
                 </Typography>
               </Stack>
             </Box>
             <Typography variant="body2" color="text.secondary">
-              已发布修订不可修改。
+              {t('editor.confirmPublish.immutable')}
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button disabled={busy === 'publish'} onClick={() => setConfirmPublishOpen(false)}>
-            取消
+            {t('common.cancel')}
           </Button>
           <Button variant="contained" disabled={busy === 'publish'} onClick={() => void handleConfirmPublish()}>
-            {busy === 'publish' ? '发布中…' : '确认发布'}
+            {busy === 'publish' ? t('common.publishing') : t('editor.confirmPublish.confirm')}
           </Button>
         </DialogActions>
       </Dialog>
 
       <Dialog open={visible && Boolean(pendingSampler)} onClose={() => setPendingSampler(undefined)}
         fullWidth maxWidth="sm" aria-labelledby="method-autosampler-adjustment-title">
-        <DialogTitle id="method-autosampler-adjustment-title">确认重新分配进样位置</DialogTitle>
+        <DialogTitle id="method-autosampler-adjustment-title">{t('editor.confirmSampler.title')}</DialogTitle>
         <DialogContent dividers>
           {pendingSampler && <Stack spacing={1}>
-            {pendingSampler.editSeq !== state.editSeq && <Alert severity="warning">草稿已变化。取消后请重新选择配置并核对位置。</Alert>}
+            {pendingSampler.editSeq !== state.editSeq && <Alert severity="warning">{t('editor.confirmSampler.stale')}</Alert>}
             <Typography variant="body2">
-              {pendingSampler.next.model} · {pendingSampler.next.trayPositions} 位 · Autozero {pendingSampler.next.autozeroPosition}
-              {' · '}{pendingSampler.next.flush ? '冲洗' : '归位'}
+              {t('editor.confirmSampler.summary', {
+                model: pendingSampler.next.model,
+                tray: pendingSampler.next.trayPositions,
+                zero: pendingSampler.next.autozeroPosition,
+                mode: t(pendingSampler.next.flush ? 'editor.confirmSampler.flush' : 'editor.confirmSampler.return'),
+              })}
             </Typography>
-            {pendingSampler.autozeroChange && <Typography variant="body2">Autozero：{pendingSampler.autozeroChange.join(' → ')}</Typography>}
+            {pendingSampler.autozeroChange && <Typography variant="body2">{t('editor.confirmSampler.autozeroChange', { from: pendingSampler.autozeroChange[0], to: pendingSampler.autozeroChange[1] })}</Typography>}
             <Typography variant="body2">{pendingSampler.replacements.length
-              ? `将调整 ${pendingSampler.replacements.length} 行已设置的位置。仍适用的值不会改变。` : '样品行位置不变。'}</Typography>
+              ? t('editor.confirmSampler.replacementsCount', { count: pendingSampler.replacements.length }) : t('editor.confirmSampler.noReplacements')}</Typography>
             <Box component="ul" sx={{ my: 0, pl: 3, overflowWrap: 'anywhere' }}>
               {pendingSampler.replacements.slice(0, 6).map(row => <li key={row.rowId}>
-                {row.name}{row.position ? '：进样 ' + row.position.join(' → ') : ''}
-                {row.returnPosition ? ' · 归位 ' + row.returnPosition.join(' → ') : ''}
+                {row.name}{row.position ? `: ${t('editor.confirmSampler.rowPosition', { from: row.position[0], to: row.position[1] })}` : ''}
+                {row.returnPosition ? ` · ${t('editor.confirmSampler.rowReturn', { from: row.returnPosition[0], to: row.returnPosition[1] })}` : ''}
               </li>)}
             </Box>
-            {pendingSampler.replacements.length > 6 && <Typography variant="caption">另有 {pendingSampler.replacements.length - 6} 行。</Typography>}
+            {pendingSampler.replacements.length > 6 && <Typography variant="caption">{t('editor.confirmSampler.moreRows', { count: pendingSampler.replacements.length - 6 })}</Typography>}
           </Stack>}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPendingSampler(undefined)}>取消</Button>
+          <Button onClick={() => setPendingSampler(undefined)}>{t('common.cancel')}</Button>
           <Button variant="contained" disabled={!pendingSampler || pendingSampler.editSeq !== state.editSeq}
-            onClick={confirmSamplerChange}>应用配置和位置</Button>
+            onClick={confirmSamplerChange}>{t('editor.confirmSampler.apply')}</Button>
         </DialogActions>
       </Dialog>
       {copyOpen && methodFolderApi && <SaveMethodCopyDialog api={methodFolderApi} detail={detail} open={visible}

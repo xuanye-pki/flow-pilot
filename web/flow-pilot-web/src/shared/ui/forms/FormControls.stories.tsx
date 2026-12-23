@@ -20,8 +20,8 @@ import { FormField, FormGrid, FormSection } from './FormLayout';
 import { ValidationSummary } from './ValidationSummary';
 import { formControlSx } from './formStyles';
 
-const modes = [{ value: 'a', label: '吸光度 (A)' }, { value: 't', label: '透射率 (%T)' },
-  { value: 'e', label: '能量 (E)', disabled: true, disabledReason: '当前配置无能量通道。' }] as const satisfies readonly SelectOption[];
+const modes = [{ value: 'a', label: 'Absorbance (A)' }, { value: 't', label: 'Transmittance (%T)' },
+  { value: 'e', label: 'Energy (E)', disabled: true, disabledReason: 'No energy channel in this configuration.' }] as const satisfies readonly SelectOption[];
 
 const wavelengthContract: QuantityContract = {
   quantityKind: 'wavelength',
@@ -48,56 +48,56 @@ function Gallery({ state }: { state: State }) {
   const [rows, setRows] = useState<WavelengthRow[]>(filled || error ? [
     { id: 'row-a', wavelength: '420' }, { id: 'row-b', wavelength: error ? '420.0' : '520' },
   ] : []);
-  const [labels, setLabels] = useState(filled ? [{ id: 'label-a', name: '空白样' }] : []);
+  const [labels, setLabels] = useState(filled ? [{ id: 'label-a', name: 'Blank' }] : []);
   const flags = { disabled, readOnly, required };
 
   return <Stack spacing={2}>
-    <FormSection title="通用字段" collapsible disabledReason={disabled ? '此表单当前不可编辑。' : undefined}>
+    <FormSection title="Common fields" collapsible disabledReason={disabled ? 'This form is currently read-only.' : undefined}>
       <FormGrid>
-        <FormField label="样品名称" id="sample-name" required={required} disabled={disabled} error={error}
-          helperText={error ? '此样品名称已存在。' : undefined}>
+        <FormField label="Sample name" id="sample-name" required={required} disabled={disabled} error={error}
+          helperText={error ? 'A sample with this name already exists.' : undefined}>
           {({ id, ...attributes }) => <OutlinedInput id={id} size="small" fullWidth inputProps={attributes} sx={formControlSx}
-            required={required} defaultValue={filled || error ? '样品 A' : ''} disabled={disabled} readOnly={readOnly} error={error} />}
+            required={required} defaultValue={filled || error ? 'Sample A' : ''} disabled={disabled} readOnly={readOnly} error={error} />}
         </FormField>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <ReadOnlyField label="参考波段" value={filled ? '400–700 nm' : '—'} disabled={disabled} layout="horizontal" />
+          <ReadOnlyField label="Reference range" value={filled ? '400–700 nm' : '—'} disabled={disabled} layout="horizontal" />
         </Box>
-        <NumberInput {...flags} id="sample-signal" label="信号" value={number} onChange={setNumber} allowScientificNotation unitLabel="A" />
-        <IntegerInput {...flags} label="重复次数" value={integer} onChange={setInteger} min={1} max={20} allowNegative={false} />
-        <SearchSelect {...flags} label="信号模式" options={modes} value={mode} onChange={setMode} />
+        <NumberInput {...flags} id="sample-signal" label="Signal" value={number} onChange={setNumber} allowScientificNotation unitLabel="A" />
+        <IntegerInput {...flags} label="Replicates" value={integer} onChange={setInteger} min={1} max={20} allowNegative={false} />
+        <SearchSelect {...flags} label="Signal mode" options={modes} value={mode} onChange={setMode} />
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <RangeInput {...flags} label="显示范围" value={range} onChange={setRange} />
+          <RangeInput {...flags} label="Display range" value={range} onChange={setRange} />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <EditableList label="样品列表" value={labels} onChange={setLabels} disabled={disabled} readOnly={readOnly}
+          <EditableList label="Sample list" value={labels} onChange={setLabels} disabled={disabled} readOnly={readOnly}
             createRow={() => ({ id: crypto.randomUUID(), name: '' })}
-            renderRow={(row, update, { index, disabled, readOnly }) => <FormField label={`样品 ${index + 1}`} disabled={disabled}>
+            renderRow={(row, update, { index, disabled, readOnly }) => <FormField label={`Sample ${index + 1}`} disabled={disabled}>
               {({ id, ...attributes }) => <OutlinedInput id={id} inputProps={attributes} value={row.name} size="small" fullWidth
                 disabled={disabled} readOnly={readOnly} onChange={(event) => update({ ...row, name: event.target.value })} />}
             </FormField>} />
         </Box>
       </FormGrid>
     </FormSection>
-    <FormSection title="科学参数">
+    <FormSection title="Scientific parameters">
       <FormGrid>
-        <QuantityInput {...flags} {...wavelengthContract} label="波长" value={quantity} onChange={setQuantity}
-          allowScientificNotation error={error} helperText={error ? '请输入完整的数值。' : undefined} />
-        <ScientificValueDisplay label="测得波长" value={filled ? { magnitude: '546.1000000003', unit: 'nm' } : null}
+        <QuantityInput {...flags} {...wavelengthContract} label="Wavelength" value={quantity} onChange={setQuantity}
+          allowScientificNotation error={error} helperText={error ? 'Enter a complete number.' : undefined} />
+        <ScientificValueDisplay label="Measured wavelength" value={filled ? { magnitude: '546.1000000003', unit: 'nm' } : null}
           formatMagnitude={(magnitude) => Number(magnitude).toFixed(3)} />
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <QuantityRangeInput {...flags} {...wavelengthContract} label="波段" value={band} onChange={setBand} unitReadOnly />
+          <QuantityRangeInput {...flags} {...wavelengthContract} label="Band" value={band} onChange={setBand} unitReadOnly />
         </Box>
         <Box sx={{ gridColumn: '1 / -1' }}>
-          <WavelengthListEditor {...flags} label="波长列表" value={rows} onChange={setRows} duplicatePolicy="reject" />
+          <WavelengthListEditor {...flags} label="Wavelength list" value={rows} onChange={setRows} duplicatePolicy="reject" />
         </Box>
       </FormGrid>
     </FormSection>
-    {error ? <ValidationSummary issues={[{ path: 'sample-signal', sectionId: 'sample', message: '信号格式无效。', severity: 'error' }]}
+    {error ? <ValidationSummary issues={[{ path: 'sample-signal', sectionId: 'sample', message: 'Signal format is invalid.', severity: 'error' }]}
       onLocate={({ path }) => document.getElementById(path)?.focus()} /> : null}
   </Stack>;
 }
 
-const meta = { title: '表单控件/Gallery', component: Gallery } satisfies Meta<typeof Gallery>;
+const meta = { title: 'Form controls/Gallery', component: Gallery } satisfies Meta<typeof Gallery>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

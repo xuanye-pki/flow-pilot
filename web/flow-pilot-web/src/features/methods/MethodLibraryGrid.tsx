@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../shared/i18n';
 import {
   CellStyleModule, ClientSideRowModelModule, RenderApiModule, RowApiModule, RowSelectionModule, ScrollApiModule, type ColDef, type GridApi, type ICellRendererParams, type IHeaderParams,
 } from 'ag-grid-community';
@@ -11,7 +13,11 @@ export type LibraryEntry =
   | { folder: MethodFolder; method?: never };
 
 export const sortLabels = {
-  name: '名称', type: '类型', status: '状态', version: '版本', modified: '最后修改',
+  get name() { return i18n.t('methods:library.sortLabels.name'); },
+  get type() { return i18n.t('methods:library.sortLabels.type'); },
+  get status() { return i18n.t('methods:library.sortLabels.status'); },
+  get version() { return i18n.t('methods:library.sortLabels.version'); },
+  get modified() { return i18n.t('methods:library.sortLabels.modified'); },
 } as const;
 export type SortKey = keyof typeof sortLabels;
 export type LibrarySort = { field: SortKey; direction: 'asc' | 'desc' };
@@ -41,6 +47,7 @@ function MethodSortHeader({ api, column, eGridHeader, field, direction, onSort, 
   onSort: Props['onSort'];
   onSortHeaderReady: Props['onSortHeaderReady'];
 }) {
+  const { t } = useTranslation('methods');
   useLayoutEffect(() => {
     if (!direction) return;
     eGridHeader.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
@@ -49,7 +56,7 @@ function MethodSortHeader({ api, column, eGridHeader, field, direction, onSort, 
   }, [api, column, direction, eGridHeader, field, onSortHeaderReady]);
 
   return <button type="button" className="wb-cell-link"
-    aria-label={`按${sortLabels[field]}排序`}
+    aria-label={t('library.sortByAria', { label: sortLabels[field] })}
     aria-pressed={Boolean(direction)} onClick={() => onSort(field)}
     style={{ color: direction ? 'var(--wb-accent)' : 'var(--wb-text)' }}>
     {sortLabels[field]}{direction === 'asc' ? ' ↑' : direction === 'desc' ? ' ↓' : ''}
@@ -57,6 +64,7 @@ function MethodSortHeader({ api, column, eGridHeader, field, direction, onSort, 
 }
 
 export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSortHeaderReady, select, open, menu }: Props) {
+  const { t } = useTranslation('methods');
   const theme = useWorkbenchGrid(dense);
   // Keep AG Grid's 16px overlay scrollbar below the clickable headers when columns overflow.
   const headerOnlyTheme = useMemo(() => theme.withParams({ autoHeightMinBodyHeight: 16 }), [theme]);
@@ -99,19 +107,19 @@ export function MethodLibraryGrid({ rows, sort, dense, rowMetadata, onSort, onSo
       { colId: 'type', ...header('type'), field: 'type', width: 137 },
       { colId: 'status', ...header('status'), width: 96, cellRenderer: cell('status') },
       { colId: 'modified', ...header('modified'), width: 139, cellRenderer: cell('modified') },
-      { colId: 'model', headerName: '仪器', field: 'model', width: 128 },
+      { colId: 'model', headerName: t('library.modelHeader'), field: 'model', width: 128 },
       { colId: 'version', ...header('version'), field: 'version', width: 90 },
       { colId: 'actions', headerName: '', width: 69, pinned: 'right', cellStyle: { paddingInline: '4px' }, cellRenderer: cell('actions') },
     ];
-  }, [sort, onSort, notifySortHeaderReady]);
+  }, [sort, onSort, notifySortHeaderReady, t]);
 
-  return <div role="region" aria-label="方法库表格区域" style={{ minWidth: 0 }}>
+  return <div role="region" aria-label={t('library.gridRegionAria')} style={{ minWidth: 0 }}>
     <AgGridReact<MethodGridRow>
       modules={modules} theme={rows.length ? theme : headerOnlyTheme} rowHeight={rowMetadata ? (dense ? 54 : 60) : (dense ? 36 : 42)}
       domLayout="autoHeight" rowData={rows} columnDefs={columns} suppressOverlays={['noRows']}
       suppressColumnVirtualisation defaultColDef={{ sortable: false, resizable: false, suppressMovable: true }}
       rowSelection={selection} preventDefaultOnContextMenu
-      getRowId={({ data }) => data.id} onGridReady={event => { event.api.setGridAriaProperty('label', '方法库列表'); setApi(event.api); }}
+      getRowId={({ data }) => data.id} onGridReady={event => { event.api.setGridAriaProperty('label', t('library.gridLabel')); setApi(event.api); }}
       onFirstDataRendered={() => {
         // The public scroll API is ready now; don't recreate the Grid's columns to signal it.
         dataRendered.current = true;

@@ -1,4 +1,5 @@
 import Alert from '@mui/material/Alert';
+import { useTranslation } from 'react-i18next';
 import { InstrumentManagementPanel } from './InstrumentManagementPanel';
 import type { InstrumentApiClient, RegisteredInstrument, WorkstationInstrumentSelection } from './instrumentApi';
 
@@ -23,9 +24,10 @@ export function InstrumentsWorkspace({
   onInstrumentsChanged,
   onSelectionChanged,
 }: InstrumentsWorkspaceProps) {
+  const { t } = useTranslation('instruments');
   return api && selection ? <InstrumentManagementPanel api={api}
     selection={selection} instruments={instruments}
     instrumentLinkState={instrumentLinkState} statusInstrumentId={statusInstrumentId} canAcceptNewWork={canAcceptNewWork}
     onInstrumentsChanged={onInstrumentsChanged} onSelectionChanged={onSelectionChanged} /> :
-    <Alert severity="info">当前仪器管理状态不可用。确认 Server 可达后重试。</Alert>;
+    <Alert severity="info">{t('workspace.unavailable')}</Alert>;
 }

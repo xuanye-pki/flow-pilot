@@ -1,4 +1,5 @@
 import { Activity, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -44,6 +45,7 @@ function hasNativeTextHistory(owner: Element | null): boolean {
 const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
+  const { t, i18n } = useTranslation('shell');
   const { query, documents: documentsStore, navigationGroups, runtime } =
     useWorkbenchComposition(offlineWorkflow, clients);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
@@ -214,7 +216,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
   return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
     <CssBaseline enableColorScheme />
     <GlobalStyles styles={{ ':root': { ...wbCssVars, colorScheme: mode } }} />
-    <Box className="wb-shell" data-density={density} data-theme={mode} lang="zh-CN" sx={{ colorScheme: mode }}>
+    <Box className="wb-shell" data-density={density} data-theme={mode} lang={i18n.language} sx={{ colorScheme: mode }}>
       <TopToolbar
         collapsed={sidebarCollapsed}
         dark={dark}
@@ -235,8 +237,8 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
           onActivate={activate}
           onToggleCollapse={toggleSidebar}
         />
-        {renderExplorer && <aside className="wb-side" aria-label="工作区导航">
-          <Suspense fallback={<p className="wb-empty" aria-busy="true">正在打开资源…</p>}>{renderExplorer()}</Suspense>
+        {renderExplorer && <aside className="wb-side" aria-label={t('nav.explorerAriaLabel')}>
+          <Suspense fallback={<p className="wb-empty" aria-busy="true">{t('loading.explorer')}</p>}>{renderExplorer()}</Suspense>
         </aside>}
         <main className="wb-sheet">
           <WorkbenchTabStrip
@@ -253,7 +255,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
             const visible = key === active.key;
             return <Activity key={key} mode={visible ? 'visible' : 'hidden'}>
               <div id={`panel-${key}`} role="tabpanel" aria-labelledby={`tab-${key}`} className="wb-document">
-                <Suspense fallback={<div className="wb-workspace" aria-busy="true">正在打开文档…</div>}>
+                <Suspense fallback={<div className="wb-workspace" aria-busy="true">{t('loading.document')}</div>}>
                   {document.render({
                     runtime, dense, visible,
                     editorFocusRequest: editorFocusRequest?.key === key ? editorFocusRequest.sequence : undefined,
@@ -278,12 +280,17 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
         slotProps={{ paper: { sx: { maxWidth: 480, border: `1px solid ${color.borderStrong}` } } }}>
         <DialogTitle id="dirty-close-dialog-title" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <WarningAmberOutlinedIcon color="warning" fontSize="small" />
-          保存 {closeTarget?.title} 的草稿？
+          {t('closeDialog.title', { title: closeTarget?.title ?? '' })}
         </DialogTitle>
         <DialogContent>
           <Stack spacing={1.5}>
             <Typography variant="body2">
-              目标文档 <strong>{closeTarget?.title}</strong> 有未保存的更改。
+              <Trans
+                t={t}
+                i18nKey="closeDialog.body"
+                values={{ title: closeTarget?.title ?? '' }}
+                components={{ 1: <strong /> }}
+              />
             </Typography>
             <Box
               sx={{
@@ -294,19 +301,19 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
               }}
             >
               <Typography variant="caption" component="div" sx={{ fontWeight: 600, mb: 0.5 }}>
-                操作后果说明
+                {t('closeDialog.consequencesHeading')}
               </Typography>
               <Box component="ul" sx={{ m: 0, pl: 2.25, color: 'text.secondary', typography: 'body2' }}>
-                <li>保存草稿仅保存当前编辑草稿，不会触发发布版本或启动仪器采集。</li>
-                <li>关闭标签页不会停止正在进行的仪器采集或工作流实例。</li>
+                <li>{t('closeDialog.consequenceSave')}</li>
+                <li>{t('closeDialog.consequenceClose')}</li>
               </Box>
             </Box>
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button sx={{ marginInlineEnd: 'auto' }} disabled={savingOnClose} onClick={cancelClose}>取消关闭</Button>
-          <Button variant="outlined" color="error" disabled={savingOnClose} onClick={() => void finishClose(false)}>放弃更改</Button>
-          <Button disabled={savingOnClose} variant="contained" onClick={() => void finishClose(true)}>保存并关闭</Button>
+          <Button sx={{ marginInlineEnd: 'auto' }} disabled={savingOnClose} onClick={cancelClose}>{t('closeDialog.cancel')}</Button>
+          <Button variant="outlined" color="error" disabled={savingOnClose} onClick={() => void finishClose(false)}>{t('closeDialog.discard')}</Button>
+          <Button disabled={savingOnClose} variant="contained" onClick={() => void finishClose(true)}>{t('closeDialog.saveAndClose')}</Button>
         </DialogActions>
       </Dialog>
       <Snackbar

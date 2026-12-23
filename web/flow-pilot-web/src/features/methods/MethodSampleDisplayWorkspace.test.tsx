@@ -15,7 +15,7 @@ function fixture() {
 }
 
 function columnList() {
-  return screen.getByRole('list', { name: '列顺序' });
+  return screen.getByRole('list', { name: 'Column order' });
 }
 
 function columnRows() {
@@ -28,7 +28,7 @@ function columnButton(name: string) {
 
 function dragColumn(from: string) {
   const row = (id: string) => columnRows().find((item) => item.dataset.formatColumn === id)!;
-  const handle = within(row(from)).getByTitle('拖动列以调整顺序');
+  const handle = within(row(from)).getByTitle('Drag to reorder column');
   const values = new Map<string, string>();
   const dataTransfer = {
     get types() { return [...values.keys()]; },
@@ -52,23 +52,23 @@ describe('Format Table workspace', () => {
     const user = userEvent.setup();
     const props = fixture();
     render(<MethodSampleDisplayWorkspace {...props} />);
-    expect(screen.getByRole('tabpanel', { name: '表格设置' })).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent('1 行');
-    const repeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    expect(screen.getByRole('tabpanel', { name: 'Table settings' })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('1 rows');
+    const repeats = screen.getByRole('textbox', { name: 'Replicates per sample' });
     fireEvent.change(repeats, { target: { value: '2' } });
-    expect(screen.getByRole('status')).toHaveTextContent('2 行');
-    await user.click(screen.getByRole('tab', { name: '列' }));
-    expect(screen.queryByRole('textbox', { name: '每个样品的重复次数' })).not.toBeInTheDocument();
-    expect(screen.getByRole('tabpanel', { name: '列' })).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent('2 行');
-    await user.click(screen.getByRole('tab', { name: '表格设置' }));
+    expect(screen.getByRole('status')).toHaveTextContent('2 rows');
+    await user.click(screen.getByRole('tab', { name: 'Columns' }));
+    expect(screen.queryByRole('textbox', { name: 'Replicates per sample' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: 'Columns' })).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('2 rows');
+    await user.click(screen.getByRole('tab', { name: 'Table settings' }));
     fireEvent.change(repeats, { target: { value: '0' } });
-    expect(screen.getByRole('status')).toHaveTextContent('1 行');
-    await user.click(screen.getByRole('tab', { name: '列' }));
-    await user.click(screen.getByRole('button', { name: '定位重复次数' }));
+    expect(screen.getByRole('status')).toHaveTextContent('1 rows');
+    await user.click(screen.getByRole('tab', { name: 'Columns' }));
+    await user.click(screen.getByRole('button', { name: 'Locate replicates' }));
     expect(repeats).toHaveFocus();
     expect(repeats).toHaveValue('0');
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     expect(props.onApply).not.toHaveBeenCalled();
   });
 
@@ -78,21 +78,21 @@ describe('Format Table workspace', () => {
     const template = planSampleReplicates(props.template, 2, 'Scan')!.apply()!;
     template.rows[1] = { ...template.rows[1]!, factor: '1.234567890123456789' };
     render(<MethodSampleDisplayWorkspace {...props} template={template} />);
-    const input = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    const input = screen.getByRole('textbox', { name: 'Replicates per sample' });
     expect(input).toHaveValue('2');
     await user.clear(input);
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     fireEvent.change(input, { target: { value: '1' } });
     expect(input).toHaveValue('1');
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).not.toHaveBeenCalled();
-    const confirm = screen.getByRole('dialog', { name: '减少样品重复行？' });
-    expect(within(confirm).getByText(/移除 1 行/)).toBeVisible();
-    await user.click(within(confirm).getByRole('button', { name: '返回' }));
+    const confirm = screen.getByRole('dialog', { name: 'Reduce sample replicate rows?' });
+    expect(within(confirm).getByText(/Removes 1 rows/)).toBeVisible();
+    await user.click(within(confirm).getByRole('button', { name: 'Back' }));
     expect(props.onApply).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: '应用格式' }));
-    await user.click(screen.getByRole('button', { name: '确认并应用' }));
+    await user.click(await screen.findByRole('button', { name: 'Apply format' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm and apply' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 1);
     expect(template.rows[1]!.factor).toBe('1.234567890123456789');
   });
@@ -130,17 +130,17 @@ describe('Format Table workspace', () => {
       { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'factor', hidden: true },
     ] } };
     render(<MethodSampleDisplayWorkspace {...props} template={template} initialColumnId={initialColumnId} />);
-    expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
-    const list = within(screen.getByRole('list', { name: '列顺序' }));
-    const factor = list.getByRole('button', { name: '因子（已隐藏）' });
+    expect(screen.getByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true');
+    const list = within(screen.getByRole('list', { name: 'Column order' }));
+    const factor = list.getByRole('button', { name: 'Factor (hidden)' });
     if (initialColumnId === 'factor') {
       expect(factor).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByRole('checkbox', { name: '显示因子' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Show Factor' })).not.toBeChecked();
     } else {
       expect(factor).toHaveAttribute('aria-pressed', 'false');
       expect(columnRows()[0]).toContainElement(list.getByRole('button', { pressed: true }));
     }
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     expect(props.onDirty).not.toHaveBeenCalled();
     expect(props.onApply).not.toHaveBeenCalled();
   });
@@ -154,16 +154,16 @@ describe('Format Table workspace', () => {
     })) };
     const original = JSON.stringify(template);
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} methodType={methodType} />);
-    const list = within(screen.getByRole('list', { name: '列顺序' }));
-    await user.click(list.getByRole('button', { name: '因子' }));
-    const shown = screen.getByRole('checkbox', { name: '显示因子' });
+    const list = within(screen.getByRole('list', { name: 'Column order' }));
+    await user.click(list.getByRole('button', { name: 'Factor' }));
+    const shown = screen.getByRole('checkbox', { name: 'Show Factor' });
     expect(shown).toBeChecked();
     expect(shown).toBeEnabled();
     await user.click(shown);
     expect(shown).not.toBeChecked();
-    expect(list.getByRole('button', { name: '因子（已隐藏）' })).toHaveAttribute('aria-pressed', 'true');
+    expect(list.getByRole('button', { name: 'Factor (hidden)' })).toHaveAttribute('aria-pressed', 'true');
     expect(props.onApply).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith({
       columns: expect.arrayContaining([{ columnId: 'factor', hidden: true }]),
     });
@@ -175,12 +175,12 @@ describe('Format Table workspace', () => {
     const props = fixture();
     const original = JSON.stringify(props.template);
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="factor" />);
-    const list = within(screen.getByRole('list', { name: '列顺序' }));
-    const factor = list.getByRole('button', { name: '因子' });
-    const comments = list.getByRole('checkbox', { name: '显示备注' });
-    expect(list.getByRole('checkbox', { name: '显示样品名称' })).toBeDisabled();
-    expect(list.getByRole('checkbox', { name: '显示样品名称' })).toHaveAccessibleDescription('必需列不能隐藏');
-    expect(list.getByRole('checkbox', { name: '显示类型' })).toBeDisabled();
+    const list = within(screen.getByRole('list', { name: 'Column order' }));
+    const factor = list.getByRole('button', { name: 'Factor' });
+    const comments = list.getByRole('checkbox', { name: 'Show Comments' });
+    expect(list.getByRole('checkbox', { name: 'Show Sample ID' })).toBeDisabled();
+    expect(list.getByRole('checkbox', { name: 'Show Sample ID' })).toHaveAccessibleDescription('Required columns cannot be hidden');
+    expect(list.getByRole('checkbox', { name: 'Show Type' })).toBeDisabled();
     expect(comments).toBeChecked();
     factor.focus();
     await user.tab();
@@ -189,12 +189,12 @@ describe('Format Table workspace', () => {
     expect(comments).not.toBeChecked();
     expect(comments).toHaveFocus();
     expect(factor).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('combobox', { name: '数字格式' })).toBeVisible();
-    expect(screen.queryByRole('columnheader', { name: '备注' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Number format' })).toBeVisible();
+    expect(screen.queryByRole('columnheader', { name: 'Comments' })).toBeNull();
     expect(props.onDirty).toHaveBeenLastCalledWith(true);
     expect(props.onApply).not.toHaveBeenCalled();
     expect(JSON.stringify(props.template)).toBe(original);
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith({
       columns: expect.arrayContaining([{ columnId: 'comments', hidden: true }]),
     });
@@ -209,11 +209,11 @@ describe('Format Table workspace', () => {
     ] } };
     const saved = JSON.stringify(template);
     const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
-    const list = within(screen.getByRole('list', { name: '列顺序' }));
-    const factor = list.getByRole('button', { name: '因子' });
-    const comments = list.getByRole('button', { name: '备注（已隐藏）' });
-    const commentsShown = list.getByRole('checkbox', { name: '显示备注' });
-    const factorShown = list.getByRole('checkbox', { name: '显示因子' });
+    const list = within(screen.getByRole('list', { name: 'Column order' }));
+    const factor = list.getByRole('button', { name: 'Factor' });
+    const comments = list.getByRole('button', { name: 'Comments (hidden)' });
+    const commentsShown = list.getByRole('checkbox', { name: 'Show Comments' });
+    const factorShown = list.getByRole('checkbox', { name: 'Show Factor' });
     const order = columnRows().map((row) => row.dataset.formatColumn);
     await user.click(comments);
     expect(comments).toHaveAttribute('aria-pressed', 'true');
@@ -237,13 +237,13 @@ describe('Format Table workspace', () => {
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     expect(factor).toHaveFocus();
     expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(order);
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} stale />);
     expect(comments).toBeDisabled();
     expect(commentsShown).toBeDisabled();
     fireEvent.click(comments);
     expect(factor).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByRole('button', { name: '取消' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(props.onDirty).not.toHaveBeenCalled();
@@ -267,7 +267,7 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     expect(order()).toEqual(originalOrder);
     for (const id of ['sampleId', 'type']) {
-      expect(within(columnRows().find((row) => row.dataset.formatColumn === id)!).queryByTitle('拖动列以调整顺序')).toBeNull();
+      expect(within(columnRows().find((row) => row.dataset.formatColumn === id)!).queryByTitle('Drag to reorder column')).toBeNull();
     }
     const rejected = dragColumn(custom.id);
     rejected.drop('sampleId');
@@ -283,7 +283,7 @@ describe('Format Table workspace', () => {
     expect(props.onApply).not.toHaveBeenCalled();
     expect(template.display.columns.map((item) => item.columnId)).toEqual(originalOrder);
     expect(template.rows[0]?.factor).toBe('0.0250050000010000');
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith({ columns: reordered });
   });
 
@@ -297,12 +297,12 @@ describe('Format Table workspace', () => {
     staleDrag.drop('description');
     expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(originalOrder);
     expect(props.onDirty).not.toHaveBeenCalled();
-    expect(screen.queryByTitle('拖动列以调整顺序')).toBeNull();
+    expect(screen.queryByTitle('Drag to reorder column')).toBeNull();
     view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     dragColumn('factor').drop('description');
     expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
-    await user.click(screen.getByRole('button', { name: '取消' }));
-    await user.click(screen.getByRole('button', { name: '放弃格式更改' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Discard format changes' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
     expect(props.template.display).toBeUndefined();
@@ -348,29 +348,29 @@ describe('Format Table workspace', () => {
     const order = columnRows().map((item) => item.dataset.formatColumn);
     fireEvent.drop(columnRows()[2]!, { dataTransfer: { getData: () => 'factor' } });
     expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(order);
-    expect(screen.queryByTitle('拖动列以调整顺序')).toBeNull();
-    expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();
+    expect(screen.queryByTitle('Drag to reorder column')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply format' })).toBeNull();
   });
   it('stages dissolved preparation separately without rewriting values or enabling it for the wrong unit', async () => {
     const user = userEvent.setup();
     const props = fixture();
     const template = { ...props.template, rows: props.template.rows.map(row => ({ ...row, concentration: '77.000' })) };
     const choose = async () => {
-      fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
-      return screen.findByRole('option', { name: '溶解固体' });
+      fireEvent.keyDown(screen.getByRole('combobox', { name: 'Preparation mode' }), { key: 'ArrowDown' });
+      return screen.findByRole('option', { name: 'Dissolved solid' });
     };
     const page = render(<MethodSampleDisplayWorkspace {...props} methodType="WavelengthQuant" template={template}
       preparation={{ concentrationUnit: 'ng/µL' }} />);
     expect(await choose()).toHaveAttribute('aria-disabled', 'true');
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     page.rerender(<MethodSampleDisplayWorkspace {...props} methodType="WavelengthQuant" template={template}
       preparation={{ concentrationUnit: 'mg/mL' }} />);
     await user.click(await choose());
     expect(props.onDirty).toHaveBeenLastCalledWith(true);
     expect(props.onApply).not.toHaveBeenCalled();
     expect(template.rows[0]?.concentration).toBe('77.000');
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedSolid');
   });
 
@@ -378,29 +378,29 @@ describe('Format Table workspace', () => {
     const user = userEvent.setup();
     const props = { ...fixture(), methodType: 'ScanningQuant' };
     render(<MethodSampleDisplayWorkspace {...props} preparation={{ concentrationUnit: 'mg/mL' }} />);
-    const settings = screen.getByRole('tab', { name: '表格设置' });
-    const columns = screen.getByRole('tab', { name: '列' });
+    const settings = screen.getByRole('tab', { name: 'Table settings' });
+    const columns = screen.getByRole('tab', { name: 'Columns' });
     expect(settings).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('list', { name: '列顺序' })).toBeNull();
-    fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '溶解固体' }));
+    expect(screen.queryByRole('list', { name: 'Column order' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Preparation mode' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Dissolved solid' }));
     await user.click(columns);
     expect(columns).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('combobox', { name: '制备方式' })).toBeNull();
-    await user.click(within(screen.getByRole('list', { name: '列顺序' })).getByRole('button', { name: '浓度' }));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: '数字格式' }), { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '小数位数' }));
-    const digits = () => screen.getByRole('textbox', { name: '小数位数' });
+    expect(screen.queryByRole('combobox', { name: 'Preparation mode' })).toBeNull();
+    await user.click(within(screen.getByRole('list', { name: 'Column order' })).getByRole('button', { name: 'Concentration' }));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Number format' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Decimal places' }));
+    const digits = () => screen.getByRole('textbox', { name: 'Decimal places' });
     fireEvent.change(digits(), { target: { value: '10' } });
     await user.click(settings);
-    expect(screen.getByRole('combobox', { name: '制备方式' })).toHaveTextContent('溶解固体');
-    expect(screen.queryByRole('textbox', { name: '小数位数' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: '定位位数' }));
+    expect(screen.getByRole('combobox', { name: 'Preparation mode' })).toHaveTextContent('Dissolved solid');
+    expect(screen.queryByRole('textbox', { name: 'Decimal places' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Locate digits' }));
     expect(columns).toHaveAttribute('aria-selected', 'true');
     expect(digits()).toHaveFocus();
     expect(digits()).toHaveValue('10');
     fireEvent.change(digits(), { target: { value: '2' } });
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(
       { columns: expect.arrayContaining([{ columnId: 'concentration', precisionMode: 'DecimalPlaces', digits: 2 }]) },
       'DissolvedSolid',
@@ -411,9 +411,9 @@ describe('Format Table workspace', () => {
     const props = { ...fixture(), methodType: 'WavelengthQuant' };
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="concentration"
       preparation={{ concentrationUnit: 'mg/mL' }} />);
-    expect(screen.getByRole('tab', { name: '列' })).toHaveAttribute('aria-selected', 'true');
-    expect(columnButton('浓度')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('combobox', { name: '制备方式' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true');
+    expect(columnButton('Concentration')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('combobox', { name: 'Preparation mode' })).toBeNull();
     expect(props.onDirty).not.toHaveBeenCalled();
   });
 
@@ -422,44 +422,44 @@ describe('Format Table workspace', () => {
     const props = { ...fixture(), methodType: 'WavelengthQuant' };
     const preparation = { concentrationUnit: 'mg/mL' };
     const page = render(<MethodSampleDisplayWorkspace {...props} preparation={preparation} />);
-    const open = () => fireEvent.keyDown(screen.getByRole('combobox', { name: '制备方式' }), { key: 'ArrowDown' });
+    const open = () => fireEvent.keyDown(screen.getByRole('combobox', { name: 'Preparation mode' }), { key: 'ArrowDown' });
     open();
-    const solid = await screen.findByRole('option', { name: /^溶解固体$/u });
+    const solid = await screen.findByRole('option', { name: /^Dissolved solid$/u });
     expect(solid).not.toHaveAttribute('aria-disabled', 'true');
-    expect(screen.queryByRole('option', { name: /^溶解固体加稀释$/u })).toBeNull();
+    expect(screen.queryByRole('option', { name: /^Dissolved solid with dilution$/u })).toBeNull();
     await user.click(solid);
-    expect(screen.getByText('使用重量 (mg) ÷ 制备体积 (mL)；手工浓度不会被改写。')).toBeVisible();
+    expect(screen.getByText('Uses weight (mg) ÷ preparation volume (mL). Manual concentrations are preserved.')).toBeVisible();
     page.rerender(<MethodSampleDisplayWorkspace {...props} preparation={{ ...preparation, supportsDilution: true }} />);
     open();
-    await user.click(await screen.findByRole('option', { name: /^溶解固体加稀释$/u }));
-    expect(screen.getByText('使用重量 (mg) ÷ 制备体积 (mL) ×（取液体积 ÷ 终体积）；手工浓度不会被改写。')).toBeVisible();
+    await user.click(await screen.findByRole('option', { name: /^Dissolved solid with dilution$/u }));
+    expect(screen.getByText('Uses weight (mg) ÷ preparation volume (mL) × (aliquot ÷ final volume). Manual concentrations are preserved.')).toBeVisible();
     expect(props.onApply).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedAndDilution');
   });
 
   it('groups operations, the only column picker, and properties in that order with visible required markers', async () => {
     const user = userEvent.setup();
     render(<MethodSampleDisplayWorkspace {...fixture()} initialColumnId="sampleId" />);
-    const columns = screen.getByRole('tabpanel', { name: '列' });
-    const operations = within(columns).getByRole('group', { name: '列操作' });
+    const columns = screen.getByRole('tabpanel', { name: 'Columns' });
+    const operations = within(columns).getByRole('group', { name: 'Column actions' });
     const list = columnList();
-    expect(within(columns).queryByRole('combobox', { name: '列' })).toBeNull();
+    expect(within(columns).queryByRole('combobox', { name: 'Columns' })).toBeNull();
     expect(operations.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(operations).getByRole('button', { name: '上移列' })).toBeDisabled();
+    expect(within(operations).getByRole('button', { name: 'Move column up' })).toBeDisabled();
     for (const id of ['sampleId', 'type']) {
       const anchor = columnRows().find((row) => row.dataset.formatColumn === id)!;
-      expect(within(anchor).getByText('必需')).toBeVisible();
+      expect(within(anchor).getByText('Required')).toBeVisible();
       expect(within(anchor).getByRole('checkbox')).toBeDisabled();
-      expect(within(anchor).getByRole('button')).toHaveAccessibleDescription('必需列不能隐藏');
+      expect(within(anchor).getByRole('button')).toHaveAccessibleDescription('Required columns cannot be hidden');
     }
-    const factor = columnButton('因子');
+    const factor = columnButton('Factor');
     factor.focus();
     await user.keyboard('{Enter}');
-    const properties = within(columns).getByRole('region', { name: '列属性' });
+    const properties = within(columns).getByRole('region', { name: 'Column properties' });
     expect(list.compareDocumentPosition(properties) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(factor).toHaveAttribute('aria-pressed', 'true');
-    expect(within(properties).getByRole('combobox', { name: '数字格式' })).toBeVisible();
+    expect(within(properties).getByRole('combobox', { name: 'Number format' })).toBeVisible();
   });
 
   it('keeps a numeric setting local and locates its invalid field across column selection', async () => {
@@ -468,34 +468,34 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
     expect(screen.getByRole('heading', { name: /Format Table/ })).toHaveFocus();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('tab', { name: '列', selected: true })).toBeVisible();
-    expect(screen.getByRole('checkbox', { name: '显示样品名称' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '显示类型' })).toBeDisabled();
+    expect(screen.getByRole('tab', { name: 'Columns', selected: true })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Show Sample ID' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Show Type' })).toBeDisabled();
     const select = async (name: string, option: string) => {
       fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' });
       await user.click(await screen.findByRole('option', { name: option }));
     };
-    await user.click(columnButton('因子'));
-    await select('数字格式', '小数位数');
-    const digits = () => screen.getByRole('textbox', { name: '小数位数' });
+    await user.click(columnButton('Factor'));
+    await select('Number format', 'Decimal places');
+    const digits = () => screen.getByRole('textbox', { name: 'Decimal places' });
     fireEvent.change(digits(), { target: { value: '10' } });
     expect(digits()).toHaveValue('10');
-    await user.click(columnButton('备注'));
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
-    const settings = screen.getByRole('complementary', { name: '样品表格式设置' });
+    await user.click(columnButton('Comments'));
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    const settings = screen.getByRole('complementary', { name: 'Sample table format settings' });
     const feedback = within(settings).getByRole('alert');
-    expect(feedback).toHaveTextContent('因子的位数设置无效');
-    await user.click(within(feedback).getByRole('button', { name: '定位位数' }));
+    expect(feedback).toHaveTextContent('Invalid digit setting for Factor');
+    await user.click(within(feedback).getByRole('button', { name: 'Locate digits' }));
     expect(digits()).toHaveFocus();
     expect(digits()).toHaveValue('10');
     fireEvent.change(digits(), { target: { value: '2' } });
     expect(within(settings).queryByRole('alert')).toBeNull();
-    expect(within(screen.getByLabelText('样品表显示预览')).getByRole('grid')).toBeVisible();
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeEnabled();
+    expect(within(screen.getByLabelText('Sample table display preview')).getByRole('grid')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeEnabled();
     expect(props.template.rows[0]?.factor).toBe('0.0250050000010000');
     expect(props.onDirty).toHaveBeenLastCalledWith(true);
     expect(props.onApply).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledOnce();
     expect(props.onApply.mock.calls[0]?.[0].columns).toContainEqual(
       { columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 },
@@ -510,23 +510,23 @@ describe('Format Table workspace', () => {
       fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' });
       await user.click(await screen.findByRole('option', { name: value }));
     };
-    expect(screen.queryByRole('textbox', { name: '格式示例' })).toBeNull();
-    await user.click(columnButton('因子'));
-    const example = screen.getByRole('textbox', { name: '格式示例' });
+    expect(screen.queryByRole('textbox', { name: 'Format example' })).toBeNull();
+    await user.click(columnButton('Factor'));
+    const example = screen.getByRole('textbox', { name: 'Format example' });
     expect(example).toHaveValue('123.45678');
     expect(example).toHaveAttribute('readonly');
-    await select('数字格式', '小数位数');
+    await select('Number format', 'Decimal places');
     expect(example).toHaveValue('123.457');
-    fireEvent.change(screen.getByRole('textbox', { name: '小数位数' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Decimal places' }), { target: { value: '0' } });
     expect(example).toHaveValue('123');
-    await select('数字格式', '有效数字');
+    await select('Number format', 'Significant figures');
     expect(example).toHaveValue('123');
-    const digits = screen.getByRole('textbox', { name: '有效数字' });
+    const digits = screen.getByRole('textbox', { name: 'Significant figures' });
     fireEvent.change(digits, { target: { value: '4' } });
     expect(example).toHaveValue('123.5');
     fireEvent.change(digits, { target: { value: '0' } });
     expect(example).toHaveValue('—');
-    expect(screen.getByRole('button', { name: '应用格式' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     expect(props.template.rows).toHaveLength(1);
     expect(props.template.rows[0]?.factor).toBe('0.0250050000010000');
     expect(props.onApply).not.toHaveBeenCalled();
@@ -540,23 +540,23 @@ describe('Format Table workspace', () => {
     const saved = JSON.stringify(template);
     render(<MethodSampleDisplayWorkspace methodName={props.methodName} methodType="Scan"
       active frozenRevision={2} template={template} onClose={props.onClose} />);
-    expect(screen.getByText('V2 · 只读修订')).toBeVisible();
-    const factor = within(screen.getByRole('list', { name: '列顺序' })).getByRole('button', { name: '因子（已隐藏）' });
+    expect(screen.getByText('V2 · Read-only revision')).toBeVisible();
+    const factor = within(screen.getByRole('list', { name: 'Column order' })).getByRole('button', { name: 'Factor (hidden)' });
     expect(factor).toBeEnabled();
     factor.focus();
     await user.keyboard('{Enter}');
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     expect(factor).toHaveFocus();
-    const setting = screen.getByRole('combobox', { name: '数字格式' });
-    expect(setting).toHaveTextContent('有效数字');
+    const setting = screen.getByRole('combobox', { name: 'Number format' });
+    expect(setting).toHaveTextContent('Significant figures');
     expect(setting).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('textbox', { name: '有效数字' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '显示因子' })).toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: '显示因子' })).not.toBeChecked();
-    expect(screen.getByRole('button', { name: '下移列' })).toBeDisabled();
-    expect(screen.getByRole('textbox', { name: '格式示例' })).toHaveValue('123.5');
-    expect(screen.queryByRole('button', { name: '应用格式' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.getByRole('textbox', { name: 'Significant figures' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Show Factor' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Show Factor' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Move column down' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Format example' })).toHaveValue('123.5');
+    expect(screen.queryByRole('button', { name: 'Apply format' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(JSON.stringify(template)).toBe(saved);
@@ -568,22 +568,22 @@ describe('Format Table workspace', () => {
     const custom = { id: 'd4538a36-d578-4408-bca0-74e176a94df5', name: '路径长度', kind: 'DataEntry',
       fieldType: 'Number', required: false, unit: 'mm', choices: [] };
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={{ ...props.template, columns: [custom] }} cellSlots={[1]} />);
-    const up = screen.getByRole('button', { name: '上移列' });
-    const down = screen.getByRole('button', { name: '下移列' });
+    const up = screen.getByRole('button', { name: 'Move column up' });
+    const down = screen.getByRole('button', { name: 'Move column down' });
     const select = (name: string) => user.click(columnButton(name));
     expect(up).toBeDisabled();
     expect(down).toBeDisabled();
-    await select('类型');
+    await select('Type');
     expect(up).toBeDisabled();
     expect(down).toBeDisabled();
-    await select('说明');
+    await select('Description');
     expect(up).toBeDisabled();
     expect(down).toBeEnabled();
     await select('路径长度');
     for (let i = 0; i < 3; i++) await user.click(up);
     expect(up).toBeDisabled();
     expect(down).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: '应用格式' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply.mock.calls[0]?.[0].columns.map((item: { columnId: string }) => item.columnId))
       .toEqual(['sampleId', 'type', custom.id, 'description', 'factor', 'comments']);
   });
@@ -598,19 +598,19 @@ describe('Format Table workspace', () => {
     const template = { ...props.template, columns: [custom], display };
     const stored = JSON.stringify(template);
     const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
-    const apply = () => screen.getByRole('button', { name: '应用格式' });
+    const apply = () => screen.getByRole('button', { name: 'Apply format' });
     const select = (name: string) => user.click(columnButton(name));
     expect(apply()).toBeDisabled();
-    await select('类型');
-    expect(screen.getByRole('button', { name: '上移列' })).toBeEnabled();
-    await user.click(screen.getByRole('button', { name: '取消' }));
+    await select('Type');
+    expect(screen.getByRole('button', { name: 'Move column up' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
     expect(JSON.stringify(template)).toBe(stored);
     view.unmount();
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     await select('路径长度');
-    fireEvent.change(screen.getByRole('textbox', { name: '小数位数' }), { target: { value: '4' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Decimal places' }), { target: { value: '4' } });
     await user.click(apply());
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith({ columns: display.columns.map(item =>
       item.columnId === custom.id ? { ...item, digits: 4 } : item) });
@@ -621,17 +621,17 @@ describe('Format Table workspace', () => {
     const user = userEvent.setup();
     const props = fixture();
     const page = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
-    const apply = () => screen.getByRole('button', { name: '应用格式' });
-    await user.click(columnButton('说明'));
-    await user.click(screen.getByRole('button', { name: '下移列' }));
+    const apply = () => screen.getByRole('button', { name: 'Apply format' });
+    await user.click(columnButton('Description'));
+    await user.click(screen.getByRole('button', { name: 'Move column down' }));
     expect(apply()).toBeEnabled();
     page.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" active={false} />);
     page.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" stale />);
-    expect(screen.getByRole('alert')).toHaveTextContent('当前样品模板已变化');
+    expect(screen.getByRole('alert')).toHaveTextContent('The current sample template changed');
     expect(apply()).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '取消' }));
-    expect(screen.getByRole('dialog', { name: '放弃未应用的表格格式？' })).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '放弃格式更改' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog', { name: 'Discard unapplied table formatting?' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Discard format changes' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
   });
@@ -644,7 +644,7 @@ describe('Format Table workspace', () => {
         <MethodSampleDisplayWorkspace {...props} />
       </Activity>,
     );
-    const repeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    const repeats = screen.getByRole('textbox', { name: 'Replicates per sample' });
     repeats.focus();
     expect(repeats).toHaveFocus();
 
@@ -660,11 +660,11 @@ describe('Format Table workspace', () => {
     );
     expect(repeats).toHaveFocus();
 
-    await user.click(screen.getByRole('tab', { name: '列' }));
-    await user.click(columnButton('因子'));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: '数字格式' }), { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '小数位数' }));
-    const digits = screen.getByRole('textbox', { name: '小数位数' });
+    await user.click(screen.getByRole('tab', { name: 'Columns' }));
+    await user.click(columnButton('Factor'));
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Number format' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Decimal places' }));
+    const digits = screen.getByRole('textbox', { name: 'Decimal places' });
     digits.focus();
     expect(digits).toHaveFocus();
 
@@ -685,7 +685,7 @@ describe('Format Table workspace', () => {
     const user = userEvent.setup();
     const cleanProps = fixture();
     const cleanView = render(<MethodSampleDisplayWorkspace {...cleanProps} />);
-    const cleanRepeats = screen.getByRole('textbox', { name: '每个样品的重复次数' });
+    const cleanRepeats = screen.getByRole('textbox', { name: 'Replicates per sample' });
     cleanRepeats.focus();
     await user.keyboard('{Escape}');
     expect(cleanProps.onClose).toHaveBeenCalledOnce();
@@ -693,20 +693,20 @@ describe('Format Table workspace', () => {
 
     const dirtyProps = fixture();
     render(<MethodSampleDisplayWorkspace {...dirtyProps} initialColumnId="factor" />);
-    const formatSelect = screen.getByRole('combobox', { name: '数字格式' });
+    const formatSelect = screen.getByRole('combobox', { name: 'Number format' });
     fireEvent.keyDown(formatSelect, { key: 'ArrowDown' });
-    await screen.findByRole('option', { name: '小数位数' });
+    await screen.findByRole('option', { name: 'Decimal places' });
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('option', { name: '小数位数' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Decimal places' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(dirtyProps.onClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(formatSelect, { key: 'ArrowDown' });
-    await user.click(await screen.findByRole('option', { name: '小数位数' }));
-    const digits = screen.getByRole('textbox', { name: '小数位数' });
+    await user.click(await screen.findByRole('option', { name: 'Decimal places' }));
+    const digits = screen.getByRole('textbox', { name: 'Decimal places' });
     digits.focus();
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('dialog', { name: '放弃未应用的表格格式？' })).toBeVisible();
+    expect(screen.getByRole('dialog', { name: 'Discard unapplied table formatting?' })).toBeVisible();
     expect(dirtyProps.onClose).not.toHaveBeenCalled();
 
     await user.keyboard('{Escape}');

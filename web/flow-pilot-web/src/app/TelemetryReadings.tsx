@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
 import Popover from '@mui/material/Popover';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { TFunction } from 'i18next';
 import { ChevronDown, Lightbulb, TriangleAlert } from 'lucide-react';
 import type { InstrumentTelemetry } from '../features/measurement/recoveryTypes';
 
@@ -61,6 +63,7 @@ function hasWarning(item: AccessorySummaryItem): boolean {
 }
 
 function buildAccessoryItems(
+  t: TFunction<'shell'>,
   telemetry: InstrumentTelemetry | null,
   extra?: TelemetryAccessoryViews,
 ): AccessorySummaryItem[] {
@@ -74,18 +77,18 @@ function buildAccessoryItems(
     };
     const degrees = (value: number | null) => (value === null ? '—' : `${formatReading(value)} °C`);
     items.push({
-      label: '温度',
+      label: t('telemetry.temperature'),
       value: formatReading(channels[peltier.monitor]),
       unit: peltier.unit ?? '°C',
       status: peltier.statusDesc ?? undefined,
       details: [
-        ['温控器', peltier.controllerKind],
-        ['监测通道', peltier.monitor],
-        ['目标温度', degrees(peltier.targetTempC)],
-        ['池槽温度', degrees(channels.Block)],
-        ['探头 1', degrees(channels['Probe 1'])],
-        ['探头 2', degrees(channels['Probe 2'])],
-        ['状态', peltier.statusDesc || '—'],
+        [t('telemetry.controller'), peltier.controllerKind],
+        [t('telemetry.monitorChannel'), peltier.monitor],
+        [t('telemetry.targetTemp'), degrees(peltier.targetTempC)],
+        [t('telemetry.blockTemp'), degrees(channels.Block)],
+        [t('telemetry.probe1'), degrees(channels['Probe 1'])],
+        [t('telemetry.probe2'), degrees(channels['Probe 2'])],
+        [t('telemetry.status'), peltier.statusDesc || '—'],
       ],
     });
   }
@@ -93,13 +96,13 @@ function buildAccessoryItems(
   const autoSampler = extra?.autoSampler;
   if (autoSampler) {
     items.push({
-      label: '瓶位',
+      label: t('telemetry.vial'),
       value: formatReading(autoSampler.position, 0),
       status: autoSampler.state ?? undefined,
       details: [
-        ['自动进样器', autoSampler.state || '—'],
-        ['瓶位', formatReading(autoSampler.position, 0)],
-        ['探针深度', autoSampler.probeDepthMm === null ? '—' : `${formatReading(autoSampler.probeDepthMm)} mm`],
+        [t('telemetry.autoSampler'), autoSampler.state || '—'],
+        [t('telemetry.vial'), formatReading(autoSampler.position, 0)],
+        [t('telemetry.probeDepth'), autoSampler.probeDepthMm === null ? '—' : `${formatReading(autoSampler.probeDepthMm)} mm`],
       ],
     });
   }
@@ -107,20 +110,20 @@ function buildAccessoryItems(
   const cellChanger = extra?.cellChanger ?? telemetry?.accessories?.cellChanger ?? null;
   if (cellChanger) {
     const position = formatReading(cellChanger.position, 0);
-    const details: [string, string][] = [['池位', position]];
+    const details: [string, string][] = [[t('telemetry.cell'), position]];
     if (cellChanger.model) {
-      details.unshift(['池架型号', cellChanger.model]);
+      details.unshift([t('telemetry.cellChangerModel'), cellChanger.model]);
     }
     items.push({
-      label: '池位',
+      label: t('telemetry.cell'),
       value: position,
       details,
     });
   }
 
   for (const [label, device] of [
-    ['搅拌', extra?.stirrer],
-    ['进样泵', extra?.sipper],
+    [t('telemetry.stirrer'), extra?.stirrer],
+    [t('telemetry.sipper'), extra?.sipper],
   ] as const) {
     if (!device) continue;
     const value = device.state || '—';
@@ -195,11 +198,12 @@ function Readout({
 }
 
 function AccessorySummary({ items, count }: { items: AccessorySummaryItem[]; count: number }) {
+  const { t } = useTranslation('shell');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const hidden = items.length - count;
   const hiddenWarning = items.slice(count).some(hasWarning);
-  const detailsLabel = '附件详情';
-  const warningLabel = '告警';
+  const detailsLabel = t('telemetry.accessoryDetails');
+  const warningLabel = t('telemetry.warning');
 
   return (
     <>
@@ -298,6 +302,7 @@ export interface TelemetryReadingsProps {
 }
 
 export function TelemetryReadings({ telemetry, connected, accessories }: TelemetryReadingsProps) {
+  const { t } = useTranslation('shell');
   const secondaryRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -321,7 +326,7 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
   }, []);
 
   const hasTelemetry = connected && telemetry !== null;
-  const items = connected ? buildAccessoryItems(telemetry, accessories) : [];
+  const items = connected ? buildAccessoryItems(t, telemetry, accessories) : [];
   let remaining = width - (items.length > 0 ? 96 : 0);
   let visibleAccessoryCount = 0;
   for (const item of items) {
@@ -343,8 +348,8 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
 
   const lampEntries = hasTelemetry
     ? ([
-        ['UV', '紫外灯（氘灯）', telemetry.uvLampOn],
-        ['Vis', '可见光灯（钨灯）', telemetry.visibleLampOn],
+        ['UV', t('telemetry.lampUv'), telemetry.uvLampOn],
+        ['Vis', t('telemetry.lampVisible'), telemetry.visibleLampOn],
       ] as ReadonlyArray<readonly [string, string, boolean | null]>).filter(
         (entry): entry is readonly [string, string, boolean] => entry[2] !== null,
       )
@@ -359,7 +364,7 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
     <Stack
       direction="row"
       className="wb-top-telemetry"
-      aria-label="仪器状态"
+      aria-label={t('telemetry.regionAriaLabel')}
       role="status"
       sx={{
         flex: 1,
@@ -374,13 +379,13 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
     >
       <Box sx={{ ...dividerGroupSx, flexShrink: 0 }}>
         <Readout
-          label="λ"
+          label={t('telemetry.wavelength')}
           value={hasTelemetry ? formatReading(telemetry.wavelengthNm) : '—'}
           unit="nm"
           primary
         />
         <Readout
-          label="信号"
+          label={t('telemetry.signal')}
           value={hasTelemetry ? formatReading(telemetry.measurementValue, 4) : '—'}
           unit={telemetry?.ordinateUnit ?? 'A'}
           primary
@@ -402,7 +407,7 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
         {showSlit && (
           <Box sx={{ ...dividerGroupSx, flexShrink: 0 }}>
             <Readout
-              label="狭缝"
+              label={t('telemetry.slit')}
               value={formatReading(telemetry.slitWidthNm)}
               unit={telemetry.slitUnit}
             />
@@ -413,7 +418,7 @@ export function TelemetryReadings({ telemetry, connected, accessories }: Telemet
             <Stack direction="row" sx={{ alignItems: 'center', gap: 1.5 }}>
               <Lightbulb size={14} strokeWidth={1.5} aria-hidden="true" />
               {lampEntries.map(([label, name, on]) => {
-                const title = `${name}：${on ? '开启' : '关闭'}`;
+                const title = t('telemetry.lampState', { name, state: on ? t('telemetry.on') : t('telemetry.off') });
                 return (
                   <Box
                     key={label}

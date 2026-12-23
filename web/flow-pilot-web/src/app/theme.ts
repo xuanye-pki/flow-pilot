@@ -2,13 +2,23 @@ import { buttonClasses } from '@mui/material/Button';
 import { buttonBaseClasses } from '@mui/material/ButtonBase';
 import { inputLabelClasses } from '@mui/material/InputLabel';
 import { outlinedInputClasses } from '@mui/material/OutlinedInput';
+import { enUS, type Localization } from '@mui/material/locale';
 import { createTheme } from '@mui/material/styles';
+import { DEFAULT_LOCALE, type AppLocale } from '../shared/i18n';
 import { colors, motion, radii, spacing, typography } from '../shared/tokens/designTokens';
+
+const MUI_LOCALES: Record<AppLocale, Localization> = {
+  'en-US': enUS,
+};
 
 const surfaceDuration = { enter: motion.surfaceEnter.duration, exit: motion.surfaceExit.duration };
 const enabledButton = `&:not(.${buttonClasses.disabled})`;
 
-export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacing.density = 'standard') {
+export function createWorkbenchTheme(
+  dark: boolean,
+  density: keyof typeof spacing.density = 'standard',
+  locale: AppLocale = DEFAULT_LOCALE,
+) {
   const mode = dark ? 'dark' : 'light';
   const color = colors[mode];
   const sizes = spacing.density[density];
@@ -174,5 +184,5 @@ export function createWorkbenchTheme(dark: boolean, density: keyof typeof spacin
         defaultProps: { arrow: true, enterDelay: 300 },
       },
     },
-  });
+  }, MUI_LOCALES[locale] ?? enUS);
 }

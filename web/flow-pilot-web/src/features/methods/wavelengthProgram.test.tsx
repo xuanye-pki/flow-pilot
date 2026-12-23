@@ -33,10 +33,10 @@ describe('discrete wavelength editor', () => {
 
   it('rejects the entire bad batch and appends unique values without sorting or changing earlier rows', () => {
     const rejected = readWavelengthBatch('290.375 ， bad\n190', seed);
-    expect(rejected).toMatchObject({ values: [], error: expect.stringContaining('第 2 个值') });
+    expect(rejected).toMatchObject({ values: [], error: expect.stringContaining('Value 2') });
     expect(readWavelengthBatch('290.375, 1100\n260.125，190 290.375', seed)).toEqual({ values: ['290.375', '1100', '190'], skipped: 2 });
     const full = Array.from({ length: discreteWavelengthLimits.count }, (_, index) => ({ id: String(index), input: '260.125' }));
-    expect(readWavelengthBatch('650', full)).toMatchObject({ values: [], error: expect.stringContaining('超过') });
+    expect(readWavelengthBatch('650', full)).toMatchObject({ values: [], error: expect.stringContaining('exceed') });
   });
 
   it('shows one Quant estimate above the actual editable rows, with no numeric estimate for incomplete input', () => {
@@ -50,34 +50,34 @@ describe('discrete wavelength editor', () => {
       </>;
     }
     const { rerender } = render(<View rows={bcaRows} />);
-    const measurement = screen.getByRole('region', { name: '测量' });
-    const estimate = screen.getByRole('group', { name: '离散采集估算' });
-    expect(estimate).toHaveTextContent('预计采点：2 点');
-    expect(estimate).toHaveTextContent('单次参考耗时：约 3.0 s');
-    expect(screen.getAllByText('单次参考耗时：')).toHaveLength(1);
-    expect(estimate).toHaveTextContent(/不代表实测耗时或可执行性/u);
-    expect(within(measurement).getByRole('textbox', { name: '第 1 行波长' })).toHaveValue('562');
-    expect(within(measurement).getByRole('textbox', { name: '第 2 行波长' })).toHaveValue('650');
+    const measurement = screen.getByRole('region', { name: 'Measurement' });
+    const estimate = screen.getByRole('group', { name: 'Discrete acquisition estimate' });
+    expect(estimate).toHaveTextContent('Estimated points: 2 pts');
+    expect(estimate).toHaveTextContent('Reference single-run time: ~3.0 s');
+    expect(screen.getAllByText('Reference single-run time:')).toHaveLength(1);
+    expect(estimate).toHaveTextContent(/does not represent measured duration or executability/u);
+    expect(within(measurement).getByRole('textbox', { name: 'Row 1 wavelength' })).toHaveValue('562');
+    expect(within(measurement).getByRole('textbox', { name: 'Row 2 wavelength' })).toHaveValue('650');
 
     for (const rows of [[], ...['', '562.', '189.999', '1100.001'].map(input => [{ id: 'signal', input }, bcaRows[1]])]) {
       rerender(<View rows={rows} />);
-      expect(estimate).toHaveTextContent('预计采点：—');
-      expect(estimate).toHaveTextContent('单次参考耗时：—');
-      expect(screen.queryByRole('img', { name: /离散波长预览/u })).not.toBeInTheDocument();
+      expect(estimate).toHaveTextContent('Estimated points: —');
+      expect(estimate).toHaveTextContent('Reference single-run time: —');
+      expect(screen.queryByRole('img', { name: /Discrete wavelength preview/u })).not.toBeInTheDocument();
       expect(screen.getByRole('alert')).toBeVisible();
     }
 
     const third = [{ id: 'new', input: '500.0000000000000000001' }, ...bcaRows];
     rerender(<View rows={third} />);
-    expect(estimate).toHaveTextContent('预计采点：3 点');
-    expect(estimate).toHaveTextContent('单次参考耗时：约 4.5 s');
-    expect(screen.getByRole('img', { name: /3 个配置点/u })).toBeVisible();
+    expect(estimate).toHaveTextContent('Estimated points: 3 pts');
+    expect(estimate).toHaveTextContent('Reference single-run time: ~4.5 s');
+    expect(screen.getByRole('img', { name: /3 configured points/u })).toBeVisible();
 
     rerender(<View rows={bcaRows} quant={false} />);
-    expect(screen.queryByRole('group', { name: '离散采集估算' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: '测量' })).not.toBeInTheDocument();
-    expect(screen.getByText('2 个波长')).toBeVisible();
-    expect(screen.getByRole('img', { name: /2 个配置点/u })).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Discrete acquisition estimate' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Measurement' })).not.toBeInTheDocument();
+    expect(screen.getByText('2 wavelengths')).toBeVisible();
+    expect(screen.getByRole('img', { name: /2 configured points/u })).toBeVisible();
   });
 
   it('replaces no rows on rejected input and renders only the valid configured points', async () => {
@@ -90,28 +90,28 @@ describe('discrete wavelength editor', () => {
     }
     const user = userEvent.setup();
     render(<Harness />);
-    const batch = screen.getByRole('textbox', { name: '添加或粘贴波长 (nm)' });
+    const batch = screen.getByRole('textbox', { name: 'Add or paste wavelengths (nm)' });
     await user.click(batch);
     await user.paste('1150\n280.375');
-    await user.click(screen.getByRole('button', { name: /^添加$/u }));
-    expect(await screen.findByText(/未添加任何行/u)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Add$/u }));
+    expect(await screen.findByText(/no rows were added/u)).toBeVisible();
     expect(modified).not.toHaveBeenCalled();
 
     await user.clear(batch);
     await user.paste('1100\n280.375，190');
-    await user.click(screen.getByRole('button', { name: /^添加$/u }));
+    await user.click(screen.getByRole('button', { name: /^Add$/u }));
     expect(modified).toHaveBeenCalledTimes(1);
-    const markup = screen.getByRole('img', { name: /5 个配置点/u });
+    const markup = screen.getByRole('img', { name: /5 configured points/u });
     expect(Array.from(markup.querySelectorAll('circle'), item => item.dataset.wavelengthPoint))
       .toEqual(['320.15', '260.125', '1100', '280.375', '190']);
     expect(markup.querySelectorAll('path, polyline')).toHaveLength(0);
 
-    const list = screen.getByRole('list', { name: '离散波长顺序' });
-    await user.click(within(list).getByRole('button', { name: '删除第 3 行波长' }));
-    const row = within(list).getByRole('textbox', { name: '第 2 行波长' });
+    const list = screen.getByRole('list', { name: 'Discrete wavelength order' });
+    await user.click(within(list).getByRole('button', { name: 'Delete row 3 wavelength' }));
+    const row = within(list).getByRole('textbox', { name: 'Row 2 wavelength' });
     await user.clear(row);
     await user.type(row, '260.');
     expect(row).toHaveValue('260.');
-    expect(screen.queryByRole('img', { name: /离散波长预览/u })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Discrete wavelength preview/u })).not.toBeInTheDocument();
   });
 });

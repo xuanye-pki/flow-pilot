@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { MethodValidationIssue, ScanCycleSettings } from './methodApi';
 
@@ -42,11 +43,11 @@ export function parseCycleDraft(fields: ScanCycleDraftFields): {
   const interval = parseNumberDraft(cycleIntervalInput, { min: 1 }).status === 'valid' ? Number(cycleIntervalInput) : undefined;
   const issues: MethodValidationIssue[] = [];
   if (count === undefined) issues.push({
-    severity: 'error', field: cyclePaths.count, code: 'InvalidCycleCount', message: '扫描次数必须是 1–999 的整数。',
+    severity: 'error', field: cyclePaths.count, code: 'InvalidCycleCount', message: i18n.t('methods:scanCycle.invalidCount'),
   });
   if (timed && (interval === undefined || !Number.isFinite(interval * (cycleUnit === 'min' ? 60 : 1) * (count! - 1)))) issues.push({
     severity: 'error', field: cyclePaths.interval, code: 'InvalidCycleInterval',
-    message: '周期间隔必须为不小于 1 且可用于时间预估的有效数值。',
+    message: i18n.t('methods:scanCycle.invalidInterval'),
   });
   if (count === undefined || issues.length > 0) return { issues, multiple, timed };
 

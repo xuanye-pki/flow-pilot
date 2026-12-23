@@ -66,9 +66,9 @@ function setup(readDetails = details, canFavorite = true, methods = [dna, scan],
   return { api, client, open, newMethod };
 }
 
-const inspector = () => within(screen.getByLabelText('方法详情'));
-const tree = () => within(screen.getByRole('tree', { name: '方法库目录树' }));
-const path = () => within(screen.getByRole('navigation', { name: '当前目录路径' }));
+const inspector = () => within(screen.getByLabelText('Method details'));
+const tree = () => within(screen.getByRole('tree', { name: 'Method library folder tree' }));
+const path = () => within(screen.getByRole('navigation', { name: 'Current folder path' }));
 const findRow = async (button: string) =>
   (await screen.findByRole('button', { name: button })).closest<HTMLElement>('[role="row"]')!;
 const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includes('Visible scan') ? 'Scan' : 'Scanning quant').closest<HTMLElement>('[role="gridcell"]')!;
@@ -78,16 +78,16 @@ describe('C5 local Blank and Clone dialog defaults', () => {
   const deep: MethodFolder = { folderId: 'deep', parentFolderId: 'nested', name: 'Third level', libraryVersion: 1 };
   const savedDeepScan = { ...scan, methodId: 'deep-scan', methodCode: 'M-003', name: 'Deep Scan', folderId: deep.folderId };
   const begin = async () => {
-    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await screen.findByRole('button', { name: 'Open Visible scan' });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     return { user, dialog };
   };
   const destination = (dialog: ReturnType<typeof within>) => dialog.getByRole('status');
   const cloneSource = (dialog: ReturnType<typeof within>, name: RegExp) =>
-    within(dialog.getByRole('list', { name: '克隆来源' })).findByRole('button', { name });
-  const openClone = (dialog: ReturnType<typeof within>) => dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    within(dialog.getByRole('list', { name: 'Clone sources' })).findByRole('button', { name });
+  const openClone = (dialog: ReturnType<typeof within>) => dialog.getByRole('button', { name: 'Clone and open editor' });
 
   it('opens an unsaved Blank without a preset and keeps a custom name separate from Clone', async () => {
     const { newMethod, api } = setup();
@@ -95,7 +95,7 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     expect(dialog.getByRole('button', { name: 'Lambda 35 Peak' })).toHaveAttribute('aria-pressed', 'true');
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
     expect(dialog.getByRole('radio', { name: 'Thermal denaturation' })).toBeDisabled();
-    const getName = () => dialog.getByRole('textbox', { name: '方法名称' });
+    const getName = () => dialog.getByRole('textbox', { name: 'Method name' });
     expect(getName()).toHaveValue('New_Scan');
     await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
     expect(getName()).toHaveValue('New_WavelengthProgram');
@@ -103,11 +103,11 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     await user.type(getName(), 'My working name');
     await user.click(dialog.getByRole('radio', { name: 'Time Drive' }));
     expect(getName()).toHaveValue('My working name');
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     expect(openClone(dialog)).toBeDisabled();
     await user.click(await cloneSource(dialog, /Visible scan/u));
     expect(getName()).toHaveValue('Visible scan_Copy');
-    await user.click(dialog.getByRole('button', { name: '空白方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Blank method' }));
     expect(getName()).toHaveValue('My working name');
     await user.clear(getName());
     await user.keyboard('{Enter}');
@@ -118,17 +118,17 @@ describe('C5 local Blank and Clone dialog defaults', () => {
   it('does not silently retarget an open Blank when its original folder disappears', async () => {
     const { newMethod, api, client } = setup();
     const user = userEvent.setup();
-    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await screen.findByRole('button', { name: 'Open Visible scan' });
     await user.click(tree().getByText('DNA / Purity', { exact: true }));
-    await screen.findByRole('button', { name: '打开 DNA Purity' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    const openBlank = dialog.getByRole('button', { name: '创建并打开编辑器' });
+    await screen.findByRole('button', { name: 'Open DNA Purity' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
+    const openBlank = dialog.getByRole('button', { name: 'Create and open editor' });
     expect(destination(dialog)).toHaveTextContent('DNA / Purity');
     await act(() => { client.setQueryData(methodFoldersKey, folders.filter((folder) => folder.folderId !== 'nested')); });
-    await waitFor(() => expect(destination(dialog)).toHaveTextContent('未选择文件夹'));
+    await waitFor(() => expect(destination(dialog)).toHaveTextContent('No folder selected'));
     expect(openBlank).toBeDisabled();
-    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库(?: 当前| 最近)?$/u }));
+    await user.click(within(dialog.getByRole('list', { name: 'Target folders' })).getByRole('button', { name: /^Method library(?: Current| Recent)?$/u }));
     await user.click(openBlank);
     expect(newMethod).toHaveBeenCalledExactlyOnceWith({ name: 'New_Scan', methodType: 'Scan', folderId: null });
     expect(api.create).not.toHaveBeenCalled();
@@ -137,14 +137,14 @@ describe('C5 local Blank and Clone dialog defaults', () => {
   it('suggests the explicit current Clone source folder even when filters hide the source and path', async () => {
     const { newMethod, api } = setup(details, true, [savedDeepScan, scan], [...folders, deep]);
     const { user, dialog } = await begin();
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     const deepRow = await cloneSource(dialog, /Deep Scan/u);
     expect(deepRow).toHaveAttribute('aria-pressed', 'false');
     expect(openClone(dialog)).toBeDisabled();
     await user.click(deepRow);
     await waitFor(() => expect(destination(dialog)).toHaveTextContent('Third level'));
-    await user.type(dialog.getByRole('textbox', { name: '搜索来源方法' }), 'Visible scan');
-    await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), 'Empty');
+    await user.type(dialog.getByRole('textbox', { name: 'Search source methods' }), 'Visible scan');
+    await user.type(dialog.getByRole('textbox', { name: 'Filter folder path' }), 'Empty');
     expect(await cloneSource(dialog, /Visible scan/u)).toHaveAttribute('aria-pressed', 'false');
     expect(destination(dialog)).toHaveTextContent('Third level');
     await user.click(openClone(dialog));
@@ -160,14 +160,14 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
       ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
     const { user, dialog } = await begin();
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     await user.click(await cloneSource(dialog, /Deep Scan/u));
     await waitFor(() => expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId));
     expect(openClone(dialog)).toBeDisabled();
-    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+    await user.click(within(dialog.getByRole('list', { name: 'Target folders' })).getByRole('button', { name: /^Method library Current$/u }));
     if (stageFolder) {
-      await user.click(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
-      await user.type(dialog.getByRole('textbox', { name: '新文件夹名称' }), 'Nested QA');
+      await user.click(dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
+      await user.type(dialog.getByRole('textbox', { name: 'New folder name' }), 'Nested QA');
     }
     finish(details(savedDeepScan));
     await waitFor(() => expect(openClone(dialog)).toBeEnabled());
@@ -189,21 +189,21 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
       ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
     const { user, dialog } = await begin();
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     await user.click(await cloneSource(dialog, /Deep Scan/u));
     await waitFor(() => expect(client.getQueryState(sourceKey)?.fetchStatus).toBe('fetching'));
     expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId);
-    expect(destination(dialog)).toHaveTextContent('未选择文件夹');
-    const stage = dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' });
+    expect(destination(dialog)).toHaveTextContent('No folder selected');
+    const stage = dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' });
     expect(stage).toBeDisabled();
     expect(openClone(dialog)).toBeDisabled();
     if (chooseRoot) {
-      await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+      await user.click(within(dialog.getByRole('list', { name: 'Target folders' })).getByRole('button', { name: /^Method library Current$/u }));
       expect(stage).toBeEnabled();
     }
     finish({ ...details(savedDeepScan), folderId: 'empty' });
     await waitFor(() => expect(openClone(dialog)).toBeEnabled());
-    expect(destination(dialog)).toHaveTextContent(chooseRoot ? '方法库' : 'Empty folder');
+    expect(destination(dialog)).toHaveTextContent(chooseRoot ? 'Method library' : 'Empty folder');
     if (chooseRoot) expect(destination(dialog)).not.toHaveTextContent('Empty folder');
     await user.click(openClone(dialog));
     expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -219,14 +219,14 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     vi.mocked(api.getMethod).mockImplementation((id) => id === savedDeepScan.methodId
       ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(details(scan)));
     const { user, dialog } = await begin();
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     await user.click(await cloneSource(dialog, /Deep Scan/u));
     await waitFor(() => expect(api.getMethod).toHaveBeenCalledWith(savedDeepScan.methodId));
     await user.click(await cloneSource(dialog, /Visible scan/u));
     await waitFor(() => expect(openClone(dialog)).toBeEnabled());
     finish(details(savedDeepScan));
     expect(destination(dialog)).not.toHaveTextContent('Third level');
-    await user.click(dialog.getByRole('button', { name: '取消' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(newMethod).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
@@ -234,11 +234,11 @@ describe('C5 local Blank and Clone dialog defaults', () => {
   it('blocks an unavailable source path rather than silently opening a Clone at root', async () => {
     const { newMethod, api } = setup(details, true, [savedDeepScan, scan], folders);
     const { user, dialog } = await begin();
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
     await user.click(await cloneSource(dialog, /Deep Scan/u));
-    await waitFor(() => expect(destination(dialog)).toHaveTextContent('未选择文件夹'));
+    await waitFor(() => expect(destination(dialog)).toHaveTextContent('No folder selected'));
     expect(openClone(dialog)).toBeDisabled();
-    await user.click(within(dialog.getByRole('list', { name: '目标文件夹' })).getByRole('button', { name: /^方法库 当前$/u }));
+    await user.click(within(dialog.getByRole('list', { name: 'Target folders' })).getByRole('button', { name: /^Method library Current$/u }));
     await waitFor(() => expect(openClone(dialog)).toBeEnabled());
     await user.click(openClone(dialog));
     expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folderId: null }));
@@ -252,7 +252,7 @@ describe('C1 method-library navigation and inspection', () => {
     const row = { ...scan, libraryVersion: 7 };
     const moveMethod = vi.fn(async () => ({ ...row, folderId: 'empty', libraryVersion: 8 }));
     const { open } = setup(details, true, [row], folders, moveMethod);
-    const button = await screen.findByRole('button', { name: '打开 Visible scan' });
+    const button = await screen.findByRole('button', { name: 'Open Visible scan' });
     const target = () => tree().getByText('Empty folder', { exact: true }).closest('.MuiTreeItem-content')!;
     const state = new Map<string, string>();
     const dataTransfer = {
@@ -272,16 +272,16 @@ describe('C1 method-library navigation and inspection', () => {
       fireEvent.dragStart(button, { dataTransfer });
       fireEvent.dragOver(target(), { dataTransfer });
       fireEvent.drop(target(), { dataTransfer });
-      return screen.findByRole('dialog', { name: '移动方法' });
+      return screen.findByRole('dialog', { name: 'Move method' });
     };
     let dialog = await drag();
-    expect(within(dialog).getByText(/编辑器中的未保存修改会保留，不会自动保存/u)).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /方法库 \/ Empty folder/u })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByText(/Unsaved edits in open editors are preserved/u)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /Method library \/ Empty folder/u })).toHaveAttribute('aria-pressed', 'true');
     expect(moveMethod).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(moveMethod).not.toHaveBeenCalled();
     dialog = await drag();
-    await user.click(within(dialog).getByRole('button', { name: '移动' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
     expect(moveMethod).toHaveBeenCalledExactlyOnceWith(row.methodId, 'empty', 7);
     expect(open).not.toHaveBeenCalled();
   });
@@ -291,16 +291,16 @@ describe('C1 method-library navigation and inspection', () => {
     const { api } = setup();
     const nested = () => tree().queryByRole('treeitem', { name: /DNA \/ Purity/u });
     await user.click(await tree().findByText('DNA / Purity', { exact: true }));
-    await findRow('打开 DNA Purity');
-    const search = screen.getByRole('textbox', { name: '搜索方法' });
+    await findRow('Open DNA Purity');
+    const search = screen.getByRole('textbox', { name: 'Search methods' });
     fireEvent.change(search, { target: { value: 'DNA' } });
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(
       expect.objectContaining({ Query: 'DNA', FolderOnly: true, FolderId: 'nested' }),
     ));
-    await user.click(cell(await findRow('打开 DNA Purity')));
+    await user.click(cell(await findRow('Open DNA Purity')));
     expect(await inspector().findByRole('heading', { name: dna.name })).toBeInTheDocument();
     const reads = vi.mocked(api.browseLibrary!).mock.calls.length;
-    const collapse = screen.getByRole('button', { name: '折叠全部文件夹' });
+    const collapse = screen.getByRole('button', { name: 'Collapse all folders' });
     collapse.focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(nested()).not.toBeInTheDocument());
@@ -308,7 +308,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(path().getByRole('button', { name: /DNA \/ Purity/u })).toHaveAttribute('aria-current', 'location');
     expect(search).toHaveValue('DNA');
     expect(inspector().getByRole('heading', { name: dna.name })).toBeVisible();
-    const expand = screen.getByRole('button', { name: '展开全部文件夹' });
+    const expand = screen.getByRole('button', { name: 'Expand all folders' });
     expect(expand).toHaveFocus();
     await user.keyboard(' ');
     await waitFor(() => expect(nested()).toHaveAttribute('aria-selected', 'true'));
@@ -318,29 +318,29 @@ describe('C1 method-library navigation and inspection', () => {
   it('omits the grouped control when the ready folder tree contains only leaves', async () => {
     setup(details, true, [scan], folders.filter(folder => folder.parentFolderId === null));
     expect(await tree().findByText('Biochemistry', { exact: true })).toBeVisible();
-    expect(screen.queryByRole('button', { name: /(?:展开|折叠)全部文件夹/u })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /(?:Expand|Collapse) all folders/u })).not.toBeInTheDocument();
   });
 
   it('keeps the actual sortable table headers with zero filtered rows and preserves folder context', async () => {
     const user = userEvent.setup();
     const { api } = setup();
-    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
+    const results = () => within(screen.getByRole('region', { name: 'Method list' }));
     await user.click(await tree().findByText('Biochemistry', { exact: true }));
-    expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
-    const search = screen.getByRole('textbox', { name: '搜索方法' });
+    expect(await results().findByRole('button', { name: 'Open folder DNA / Purity' })).toBeInTheDocument();
+    const search = screen.getByRole('textbox', { name: 'Search methods' });
     fireEvent.change(search, { target: { value: 'M-999' } });
-    expect(await results().findByText('未找到匹配的方法。')).toHaveAttribute('role', 'status');
+    expect(await results().findByText('No matching methods found.')).toHaveAttribute('role', 'status');
     expect(results().queryByRole('alert')).not.toBeInTheDocument();
-    expect(inspector().getByText('未选择方法')).toBeInTheDocument();
-    const filteredGrid = within(await results().findByRole('grid', { name: '方法库列表' }));
+    expect(inspector().getByText('No method selected')).toBeInTheDocument();
+    const filteredGrid = within(await results().findByRole('grid', { name: 'Method library list' }));
     const headers = filteredGrid.getAllByRole('columnheader');
     expect(headers.filter(header => header.hasAttribute('aria-sort'))).toHaveLength(1);
-    expect(filteredGrid.getByRole('button', { name: '按名称排序' }).closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
+    expect(filteredGrid.getByRole('button', { name: 'Sort by Name' }).closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
     expect(filteredGrid.queryAllByRole('gridcell')).toHaveLength(0);
-    expect(results().queryByRole('button', { name: '打开文件夹 DNA / Purity' })).not.toBeInTheDocument();
+    expect(results().queryByRole('button', { name: 'Open folder DNA / Purity' })).not.toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
 
-    const modifiedHeader = filteredGrid.getByRole('button', { name: '按最后修改排序' }).closest<HTMLElement>('[role="columnheader"]')!;
+    const modifiedHeader = filteredGrid.getByRole('button', { name: 'Sort by Last modified' }).closest<HTMLElement>('[role="columnheader"]')!;
     modifiedHeader.focus();
     expect(modifiedHeader).toHaveFocus();
     const sortQueries = vi.mocked(api.browseLibrary!).mock.calls.length;
@@ -351,27 +351,27 @@ describe('C1 method-library navigation and inspection', () => {
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       Query: 'M-999', FolderOnly: true, FolderId: 'science', Sort: 'modified', Descending: false, Page: 0,
     })));
-    const sortedButton = await results().findByRole('button', { name: '按最后修改排序' });
+    const sortedButton = await results().findByRole('button', { name: 'Sort by Last modified' });
     expect(sortedButton).toHaveAttribute('aria-pressed', 'true');
     expect(sortedButton.closest('[role="columnheader"]')).toHaveAttribute('aria-sort', 'ascending');
-    expect(results().getByRole('button', { name: '按名称排序' }).closest('[role="columnheader"]')).not.toHaveAttribute('aria-sort');
-    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    expect(results().getByRole('button', { name: 'Sort by Name' }).closest('[role="columnheader"]')).not.toHaveAttribute('aria-sort');
+    expect(await results().findByText('No matching methods found.')).toBeInTheDocument();
     expect(results().queryByText('No Rows To Show')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '卡片' }));
-    expect(results().getByText('未找到匹配的方法。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cards' }));
+    expect(results().getByText('No matching methods found.')).toBeInTheDocument();
     expect(results().queryByRole('grid')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '表格' }));
-    await user.click(results().getByRole('button', { name: '清除筛选' }));
+    await user.click(screen.getByRole('button', { name: 'Table' }));
+    await user.click(results().getByRole('button', { name: 'Clear filters' }));
     expect(search).toHaveValue('');
     expect(search).toHaveFocus();
-    expect(await results().findByRole('button', { name: '打开文件夹 DNA / Purity' })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open folder DNA / Purity' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
 
     await user.click(tree().getByText('Empty folder', { exact: true }));
-    expect(await results().findByText('此文件夹暂无方法。')).toBeInTheDocument();
+    expect(await results().findByText('No methods in this folder.')).toBeInTheDocument();
     expect(results().queryByRole('grid')).not.toBeInTheDocument();
-    expect(results().queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument();
+    expect(results().queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
   }, 15_000);
 
   it('does not show a no-match action while a filtered request is pending or failed', async () => {
@@ -380,54 +380,54 @@ describe('C1 method-library navigation and inspection', () => {
     let rejectLookup!: (reason: Error) => void;
     const waiting = new Promise<never>((_, reject) => { rejectLookup = reject; });
     vi.mocked(mock).mockImplementation(query => query.Query === 'wait then fail' ? waiting : browse(query));
-    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
-    expect(await results().findByRole('button', { name: '打开 DNA Purity' })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'wait then fail' } });
-    expect(await results().findByText('正在加载方法库…')).toBeInTheDocument();
-    expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
-    expect(results().queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument();
+    const results = () => within(screen.getByRole('region', { name: 'Method list' }));
+    expect(await results().findByRole('button', { name: 'Open DNA Purity' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: 'wait then fail' } });
+    expect(await results().findByText('Loading method library…')).toBeInTheDocument();
+    expect(results().queryByText('No matching methods found.')).not.toBeInTheDocument();
+    expect(results().queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
     rejectLookup(new Error('fixture lookup failed'));
-    expect(await results().findByRole('alert')).toHaveTextContent('加载方法库失败');
-    expect(results().queryByText('未找到匹配的方法。')).not.toBeInTheDocument();
+    expect(await results().findByRole('alert')).toHaveTextContent('Failed to load method library');
+    expect(results().queryByText('No matching methods found.')).not.toBeInTheDocument();
   });
 
   it('opens a separate, non-submittable .wlmx mode and preserves the pending blank setup on return', async () => {
     const user = userEvent.setup();
     const { api, newMethod } = setup();
-    await screen.findByRole('button', { name: '打开 Visible scan' });
+    await screen.findByRole('button', { name: 'Open Visible scan' });
     await user.click(tree().getByText('DNA / Purity', { exact: true }));
-    await screen.findByRole('button', { name: '打开 DNA Purity' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const element = await screen.findByRole('dialog', { name: '新建方法' });
+    await screen.findByRole('button', { name: 'Open DNA Purity' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const element = await screen.findByRole('dialog', { name: 'New method' });
     const dialog = within(element);
-    const blank = dialog.getByRole('button', { name: '空白方法' });
-    const destination = () => dialog.getByText(/保存到：.*DNA \/ Purity \/ Staged QA/u);
+    const blank = dialog.getByRole('button', { name: 'Blank method' });
+    const destination = () => dialog.getByText(/Save to:.*DNA \/ Purity \/ Staged QA/u);
     expect(blank).toHaveAttribute('aria-pressed', 'true');
-    const blankName = dialog.getByRole('textbox', { name: '方法名称' });
+    const blankName = dialog.getByRole('textbox', { name: 'Method name' });
     await user.clear(blankName);
     await user.type(blankName, 'Unsaved blank');
-    await user.type(dialog.getByRole('textbox', { name: '方法说明（可选）' }), 'Keep this description');
-    await user.click(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
-    await user.type(dialog.getByRole('textbox', { name: '新文件夹名称' }), 'Staged QA');
+    await user.type(dialog.getByRole('textbox', { name: 'Description (optional)' }), 'Keep this description');
+    await user.click(dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
+    await user.type(dialog.getByRole('textbox', { name: 'New folder name' }), 'Staged QA');
     expect(destination()).toBeVisible();
-    expect(dialog.getByRole('button', { name: '创建并打开编辑器' })).toBeEnabled();
+    expect(dialog.getByRole('button', { name: 'Create and open editor' })).toBeEnabled();
 
     const reads = vi.mocked(api.getMethod).mock.calls.length;
     const lists = vi.mocked(api.browseLibrary!).mock.calls.length;
-    const importMode = dialog.getByRole('button', { name: /^导入 \.wlmx$/u });
+    const importMode = dialog.getByRole('button', { name: /^Import \.wlmx$/u });
     importMode.focus();
     await user.keyboard('{Enter}');
     expect(importMode).toHaveFocus();
     expect(importMode).toHaveAttribute('aria-pressed', 'true');
-    const panel = within(dialog.getByRole('region', { name: '导入方法文件' }));
-    expect(panel.getByText('文件类型：.wlmx')).toBeVisible();
-    expect(panel.getByText('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。')).toBeVisible();
-    const submit = dialog.getByRole('button', { name: /^导入方法$/u });
+    const panel = within(dialog.getByRole('region', { name: 'Import method file' }));
+    expect(panel.getByText('File type: .wlmx')).toBeVisible();
+    expect(panel.getByText('Importing .wlmx is not yet supported: file format and version verification are pending.')).toBeVisible();
+    const submit = dialog.getByRole('button', { name: /^Import method$/u });
     expect(submit).toBeDisabled();
     expect(submit).toHaveAttribute('type', 'button');
-    expect(submit).toHaveAccessibleDescription('暂不支持导入 .wlmx：文件格式和版本尚未完成验证。');
+    expect(submit).toHaveAccessibleDescription('Importing .wlmx is not yet supported: file format and version verification are pending.');
     expect(dialog.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(dialog.queryByText(/保存到：/u)).not.toBeInTheDocument();
+    expect(dialog.queryByText(/Save to:/u)).not.toBeInTheDocument();
     expect(element.querySelector('input[type="file"], [draggable="true"]')).toBeNull();
     expect(element.querySelector('button[type="submit"]')).toBeNull();
     fireEvent.submit(element);
@@ -438,14 +438,14 @@ describe('C1 method-library navigation and inspection', () => {
     expect(api.browseLibrary).toHaveBeenCalledTimes(lists);
 
     await user.click(blank);
-    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Unsaved blank');
-    expect(dialog.getByRole('textbox', { name: '方法说明（可选）' })).toHaveValue('Keep this description');
-    expect(dialog.getByRole('checkbox', { name: '在所选目录下新建文件夹' })).toBeChecked();
-    expect(dialog.getByRole('textbox', { name: '新文件夹名称' })).toHaveValue('Staged QA');
+    expect(dialog.getByRole('textbox', { name: 'Method name' })).toHaveValue('Unsaved blank');
+    expect(dialog.getByRole('textbox', { name: 'Description (optional)' })).toHaveValue('Keep this description');
+    expect(dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' })).toBeChecked();
+    expect(dialog.getByRole('textbox', { name: 'New folder name' })).toHaveValue('Staged QA');
     expect(destination()).toBeVisible();
     await user.click(importMode);
-    await user.click(dialog.getByRole('button', { name: '取消' }));
-    expect(screen.queryByRole('dialog', { name: '新建方法' })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'New method' })).not.toBeInTheDocument();
     expect(newMethod).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
@@ -453,26 +453,26 @@ describe('C1 method-library navigation and inspection', () => {
   it('leaves the existing Clone draft source and metadata intact after visiting .wlmx', async () => {
     const user = userEvent.setup();
     const { api, newMethod } = setup();
-    await screen.findByRole('button', { name: '打开 Visible scan' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const element = await screen.findByRole('dialog', { name: '新建方法' });
+    await screen.findByRole('button', { name: 'Open Visible scan' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const element = await screen.findByRole('dialog', { name: 'New method' });
     const dialog = within(element);
-    const cloneMode = dialog.getByRole('button', { name: '克隆现有方法' });
-    const importMode = dialog.getByRole('button', { name: /^导入 \.wlmx$/u });
+    const cloneMode = dialog.getByRole('button', { name: 'Clone existing' });
+    const importMode = dialog.getByRole('button', { name: /^Import \.wlmx$/u });
     await user.click(cloneMode);
-    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    const sources = within(dialog.getByRole('list', { name: 'Clone sources' }));
     await user.click(await sources.findByRole('button', { name: /Visible scan/u }));
-    const name = dialog.getByRole('textbox', { name: '方法名称' });
+    const name = dialog.getByRole('textbox', { name: 'Method name' });
     await user.clear(name);
     await user.type(name, 'Unchanged Clone');
-    await user.type(dialog.getByRole('textbox', { name: '方法说明（可选）' }), 'Keep clone notes');
-    await waitFor(() => expect(dialog.getByRole('button', { name: '克隆并打开编辑器' })).toBeEnabled());
+    await user.type(dialog.getByRole('textbox', { name: 'Description (optional)' }), 'Keep clone notes');
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Clone and open editor' })).toBeEnabled());
 
     const reads = vi.mocked(api.getMethod).mock.calls.length;
     const lists = vi.mocked(api.browseLibrary!).mock.calls.length;
     await user.click(importMode);
-    expect(dialog.queryByRole('list', { name: '克隆来源' })).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /^导入方法$/u })).toBeDisabled();
+    expect(dialog.queryByRole('list', { name: 'Clone sources' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: /^Import method$/u })).toBeDisabled();
     fireEvent.submit(element);
     expect(newMethod).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
@@ -480,11 +480,11 @@ describe('C1 method-library navigation and inspection', () => {
     expect(api.browseLibrary).toHaveBeenCalledTimes(lists);
 
     await user.click(cloneMode);
-    expect(await within(dialog.getByRole('list', { name: '克隆来源' })).findByRole('button', { name: /Visible scan/u }))
+    expect(await within(dialog.getByRole('list', { name: 'Clone sources' })).findByRole('button', { name: /Visible scan/u }))
       .toHaveAttribute('aria-pressed', 'true');
-    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Unchanged Clone');
-    expect(dialog.getByRole('textbox', { name: '方法说明（可选）' })).toHaveValue('Keep clone notes');
-    const clone = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    expect(dialog.getByRole('textbox', { name: 'Method name' })).toHaveValue('Unchanged Clone');
+    expect(dialog.getByRole('textbox', { name: 'Description (optional)' })).toHaveValue('Keep clone notes');
+    const clone = dialog.getByRole('button', { name: 'Clone and open editor' });
     await waitFor(() => expect(clone).toBeEnabled());
     await user.click(clone);
     expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -500,32 +500,32 @@ describe('C1 method-library navigation and inspection', () => {
       ...scan, name: `Clone source ${String(i + 1).padStart(2, '0')}`, methodId: `source-${i + 1}`, methodCode: `M-${i + 1}`,
     }));
     const { api, newMethod } = setup(details, true, methods);
-    await screen.findByRole('button', { name: '打开 Clone source 01' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const d = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(d.getByRole('button', { name: '克隆现有方法' }));
-    const list = within(d.getByRole('list', { name: '克隆来源' }));
+    await screen.findByRole('button', { name: 'Open Clone source 01' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const d = within(await screen.findByRole('dialog', { name: 'New method' }));
+    await user.click(d.getByRole('button', { name: 'Clone existing' }));
+    const list = within(d.getByRole('list', { name: 'Clone sources' }));
     expect(await list.findByRole('button', { name: /Clone source 25/u })).toBeVisible();
     expect(list.queryByRole('button', { name: /Clone source 26/u })).not.toBeInTheDocument();
     const detailsRead = vi.mocked(api.getMethod).mock.calls.length;
-    const next = d.getByRole('button', { name: '下一页克隆来源' });
+    const next = d.getByRole('button', { name: 'Next clone sources page' });
     next.focus();
     await user.keyboard('{Enter}');
     const last = await list.findByRole('button', { name: /Clone source 26/u });
     expect(api.getMethod).toHaveBeenCalledTimes(detailsRead);
     await waitFor(() => expect(last).toHaveFocus());
     await user.keyboard('{Enter}');
-    const name = d.getByRole('textbox', { name: '方法名称' });
+    const name = d.getByRole('textbox', { name: 'Method name' });
     await user.clear(name);
     await user.type(name, 'New clone outside the filter');
-    await user.click(d.getByRole('checkbox', { name: '在所选目录下新建文件夹' }));
-    await user.type(d.getByRole('textbox', { name: '新文件夹名称' }), 'Staged clone folder');
-    await user.type(d.getByRole('textbox', { name: '搜索来源方法' }), 'Clone source 01');
+    await user.click(d.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
+    await user.type(d.getByRole('textbox', { name: 'New folder name' }), 'Staged clone folder');
+    await user.type(d.getByRole('textbox', { name: 'Search source methods' }), 'Clone source 01');
     expect(await list.findByRole('button', { name: /Clone source 01/u })).not.toHaveAttribute('aria-pressed', 'true');
-    expect(d.getByText(/来源：Clone source 26/u)).toBeVisible();
+    expect(d.getByText(/Source: Clone source 26/u)).toBeVisible();
     expect(name).toHaveValue('New clone outside the filter');
-    expect(d.getByRole('textbox', { name: '新文件夹名称' })).toHaveValue('Staged clone folder');
-    await user.click(d.getByRole('button', { name: '克隆并打开编辑器' }));
+    expect(d.getByRole('textbox', { name: 'New folder name' })).toHaveValue('Staged clone folder');
+    await user.click(d.getByRole('button', { name: 'Clone and open editor' }));
     expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       name: 'New clone outside the filter',
       origin: { operation: 'Clone', sourceMethodId: 'source-26', sourceDraftVersion: 1 },
@@ -540,13 +540,13 @@ describe('C1 method-library navigation and inspection', () => {
       ...scan, name: `Clone source ${String(i + 1).padStart(2, '0')}`, methodId: `source-${i + 1}`, methodCode: `M-${i + 1}`,
     }));
     const { api, client } = setup(details, true, methods);
-    await screen.findByRole('button', { name: '打开 Clone source 01' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const d = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(d.getByRole('button', { name: '克隆现有方法' }));
-    const sources = within(d.getByRole('list', { name: '克隆来源' }));
+    await screen.findByRole('button', { name: 'Open Clone source 01' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const d = within(await screen.findByRole('dialog', { name: 'New method' }));
+    await user.click(d.getByRole('button', { name: 'Clone existing' }));
+    const sources = within(d.getByRole('list', { name: 'Clone sources' }));
     await sources.findByRole('button', { name: /Clone source 25/u });
-    await user.click(d.getByRole('button', { name: '下一页克隆来源' }));
+    await user.click(d.getByRole('button', { name: 'Next clone sources page' }));
     expect(await sources.findByRole('button', { name: /Clone source 26/u })).toBeVisible();
     const lastRead = vi.mocked(api.getMethod).mock.calls.length;
     methods.pop();
@@ -554,7 +554,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(await sources.findByRole('button', { name: /Clone source 01/u })).toBeVisible();
     expect(sources.queryByRole('button', { name: /Clone source 26/u })).not.toBeInTheDocument();
     expect(vi.mocked(api.getMethod)).toHaveBeenCalledTimes(lastRead);
-    expect(d.getByRole('button', { name: '克隆并打开编辑器' })).toBeDisabled();
+    expect(d.getByRole('button', { name: 'Clone and open editor' })).toBeDisabled();
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
 
@@ -565,20 +565,20 @@ describe('C1 method-library navigation and inspection', () => {
     const second = { ...scan, methodId: 'second', name: 'C Scan', methodCode: 'M-012', description: 'Second source' };
     const last = { ...scan, methodId: 'last', name: 'D Scan', methodCode: 'M-013' };
     const { api, newMethod } = setup(details, true, [first, unavailable, second, last]);
-    await screen.findByRole('button', { name: '打开 A Scan' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
-    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    await screen.findByRole('button', { name: 'Open A Scan' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
+    const sources = within(dialog.getByRole('list', { name: 'Clone sources' }));
     const a = await sources.findByRole('button', { name: /A Scan/u });
     const b = sources.getByRole('button', { name: /B Future/u });
     const c = sources.getByRole('button', { name: /C Scan/u });
     const d = sources.getByRole('button', { name: /D Scan/u });
     expect(b).toHaveAttribute('aria-disabled', 'true');
-    const search = dialog.getByRole('textbox', { name: '搜索来源方法' });
-    const name = dialog.getByRole('textbox', { name: '方法名称' });
-    const description = dialog.getByRole('textbox', { name: '方法说明（可选）' });
-    const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    const search = dialog.getByRole('textbox', { name: 'Search source methods' });
+    const name = dialog.getByRole('textbox', { name: 'Method name' });
+    const description = dialog.getByRole('textbox', { name: 'Description (optional)' });
+    const open = dialog.getByRole('button', { name: 'Clone and open editor' });
 
     await user.click(search);
     await user.keyboard('{ArrowDown}{Home}{End}{Enter}');
@@ -634,17 +634,17 @@ describe('C1 method-library navigation and inspection', () => {
     const user = userEvent.setup();
     const second = { ...scan, methodId: 'second', name: 'Another scan', methodCode: 'M-003' };
     const { api, newMethod } = setup(details, true, [scan, second]);
-    await screen.findByRole('button', { name: '打开 Visible scan' });
-    await user.click(screen.getByRole('button', { name: '新建方法' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-    await user.click(dialog.getByRole('button', { name: '克隆现有方法' }));
-    const sources = within(dialog.getByRole('list', { name: '克隆来源' }));
+    await screen.findByRole('button', { name: 'Open Visible scan' });
+    await user.click(screen.getByRole('button', { name: 'New method' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
+    await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
+    const sources = within(dialog.getByRole('list', { name: 'Clone sources' }));
     await user.click(await sources.findByRole('button', { name: /Visible scan/u }));
-    const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    const open = dialog.getByRole('button', { name: 'Clone and open editor' });
     await waitFor(() => expect(open).toBeEnabled());
     const reads = vi.mocked(api.getMethod).mock.calls.length;
 
-    const search = dialog.getByRole('textbox', { name: '搜索来源方法' });
+    const search = dialog.getByRole('textbox', { name: 'Search source methods' });
     await user.type(search, 'Another');
     await waitFor(() => expect(sources.getAllByRole('button')).toHaveLength(1));
     expect(search).toHaveFocus();
@@ -657,13 +657,13 @@ describe('C1 method-library navigation and inspection', () => {
 
     await user.clear(search);
     await user.type(search, 'No match');
-    expect(await sources.findByText('没有匹配的方法。')).toBeInTheDocument();
+    expect(await sources.findByText('No matching methods.')).toBeInTheDocument();
     await user.keyboard('{Home}{ArrowDown}{End}{Enter}');
     expect(search).toHaveFocus();
-    expect(dialog.getByRole('textbox', { name: '方法名称' })).toHaveValue('Visible scan_Copy');
+    expect(dialog.getByRole('textbox', { name: 'Method name' })).toHaveValue('Visible scan_Copy');
     expect(open).toBeEnabled();
     expect(api.getMethod).toHaveBeenCalledTimes(reads);
-    await user.click(dialog.getByRole('button', { name: '取消' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(newMethod).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
   }, 15_000);
@@ -675,20 +675,20 @@ describe('C1 method-library navigation and inspection', () => {
     const publishedDna = { ...dna, latestPublishedRevisionNumber: 2, latestPublishedRevisionId: 'published-dna' };
     const { api, newMethod } = setup(row => row.methodId === dna.methodId
       ? { ...details(dna), scanningQuantDecimalText: exact } : details(row), true, [publishedDna, scan]);
-    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
+    await user.click(await tree().findByRole('treeitem', { name: /All methods/ }));
     const menu = async () => {
-      await user.click(await screen.findByRole('button', { name: 'DNA Purity的更多操作' }));
-      await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
-      return within(await screen.findByRole('dialog', { name: '新建方法' }));
+      await user.click(await screen.findByRole('button', { name: 'More actions for DNA Purity' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Clone as new method' }));
+      return within(await screen.findByRole('dialog', { name: 'New method' }));
     };
     let dialog = await menu();
-    await user.click(dialog.getByRole('button', { name: '取消' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect(newMethod).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
 
     dialog = await menu();
     expect(await dialog.findByText(/M-001 · r1 · Scanning quant · Lambda 365\+/)).toBeInTheDocument();
-    const accept = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+    const accept = dialog.getByRole('button', { name: 'Clone and open editor' });
     await waitFor(() => expect(accept).toBeEnabled());
     await user.click(accept);
     expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -701,21 +701,21 @@ describe('C1 method-library navigation and inspection', () => {
   }, 15_000);
 
   it.each([
-    ['missing exact projection', details(dna), /完整精度信息/],
-    ['stale draft version', { ...details(dna), draftVersion: 2 }, /来源草稿已变化或不可用/],
+    ['missing exact projection', details(dna), /full precision data/],
+    ['stale draft version', { ...details(dna), draftVersion: 2 }, /Source draft changed or is unavailable/],
     ['unprojected accessory decimals', { ...details(dna), scanningQuantDecimalText: {
       startWavelengthNm: '400', endWavelengthNm: '200', intervalNm: '1', speedNmPerMin: '480', analyticalWavelengthNm: '260',
     }, configuration: { ...details(dna).configuration, accessories: { sipper: { enabled: true, pumpSpeedRpm: 25 } } } },
-    /尚未开放克隆或无法确认精度的附件数值/],
+    /not yet cloneable or lack verified precision/],
   ])('does not open a Scanning Quant clone when %s', async (_, detail, warning) => {
     const user = userEvent.setup();
     const { newMethod } = setup(row => row === dna ? detail : details(row));
-    await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
-    await user.click(await screen.findByRole('button', { name: 'DNA Purity的更多操作' }));
-    await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
-    const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
+    await user.click(await tree().findByRole('treeitem', { name: /All methods/ }));
+    await user.click(await screen.findByRole('button', { name: 'More actions for DNA Purity' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Clone as new method' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(await dialog.findByText(warning)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: '克隆并打开编辑器' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Clone and open editor' })).toBeDisabled();
     expect(newMethod).not.toHaveBeenCalled();
   }, 15_000);
 
@@ -745,13 +745,13 @@ describe('C1 method-library navigation and inspection', () => {
         },
       };
       const { api, newMethod } = setup(row => row === thermal ? detail : details(row), true, [thermal, scan]);
-      await user.click(await tree().findByRole('treeitem', { name: /全部方法/ }));
-      await user.click(await screen.findByRole('button', { name: 'Thermal reference的更多操作' }));
-      await user.click(screen.getByRole('menuitem', { name: '克隆为新方法' }));
-      const dialog = within(await screen.findByRole('dialog', { name: '新建方法' }));
-      const open = dialog.getByRole('button', { name: '克隆并打开编辑器' });
+      await user.click(await tree().findByRole('treeitem', { name: /All methods/ }));
+      await user.click(await screen.findByRole('button', { name: 'More actions for Thermal reference' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Clone as new method' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
+      const open = dialog.getByRole('button', { name: 'Clone and open editor' });
       if (variant === 'complete' || sparse) {
-        if (sparse) expect(await dialog.findByText(/补齐空白项后再保存/)).toBeInTheDocument();
+        if (sparse) expect(await dialog.findByText(/Fill in blank fields before saving/)).toBeInTheDocument();
         await waitFor(() => expect(open).toBeEnabled());
         await user.click(open);
         expect(newMethod).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -759,7 +759,7 @@ describe('C1 method-library navigation and inspection', () => {
           origin: { operation: 'Clone', sourceMethodId: 'thermal', sourceDraftVersion: 1 },
         }));
       } else {
-        const reason = variant === 'dormant accessory' ? /尚未开放克隆或无法确认精度的附件数值/ : /完整精度信息/;
+        const reason = variant === 'dormant accessory' ? /not yet cloneable or lack verified precision/ : /full precision data/;
         expect(await dialog.findByText(reason)).toBeInTheDocument();
         expect(open).toBeDisabled();
         expect(newMethod).not.toHaveBeenCalled();
@@ -781,7 +781,7 @@ describe('C1 method-library navigation and inspection', () => {
         },
       },
     });
-    await userEvent.click(cell(await findRow('打开 Visible scan')));
+    await userEvent.click(cell(await findRow('Open Visible scan')));
     expect(await inspector().findByText('Lambda 45')).toBeInTheDocument();
     expect(inspector().getByText('210.25–600 nm')).toBeInTheDocument();
     expect(inspector().getByText('E1')).toBeInTheDocument();
@@ -789,98 +789,98 @@ describe('C1 method-library navigation and inspection', () => {
   it('synchronizes quick views, true library totals, folder scope, breadcrumb, and empty views', async () => {
     const user = userEvent.setup();
     const { api } = setup();
-    expect(await tree().findByRole('treeitem', { name: /全部方法/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await tree().findByRole('treeitem', { name: /All methods/ })).toHaveAttribute('aria-selected', 'true');
     expect(await inspector().findByText('Lambda 365+')).toBeInTheDocument();
     expect(inspector().getByText('260 nm')).toBeInTheDocument();
-    expect(tree().getByRole('treeitem', { name: /Biochemistry/ })).toHaveAttribute('aria-description', '1 个方法');
-    expect(path().getByText('/ 全部方法')).toHaveAttribute('aria-current', 'location');
+    expect(tree().getByRole('treeitem', { name: /Biochemistry/ })).toHaveAttribute('aria-description', '1 methods');
+    expect(path().getByText('/ All methods')).toHaveAttribute('aria-current', 'location');
 
-    await user.click(tree().getByText('收藏', { exact: true }));
-    expect(await screen.findByText(/还没有收藏/)).toBeInTheDocument();
+    await user.click(tree().getByText('Favorites', { exact: true }));
+    expect(await screen.findByText(/No favorite methods yet/)).toBeInTheDocument();
     expect(inspector().queryByText('260 nm')).not.toBeInTheDocument();
-    await user.click(tree().getByText('全部方法', { exact: true }));
-    await user.click(await screen.findByRole('button', { name: '收藏 DNA Purity' }));
-    await screen.findByRole('button', { name: '取消收藏 DNA Purity' });
-    await user.click(tree().getByText('收藏', { exact: true }));
-    expect(tree().getByRole('treeitem', { name: /^收藏/ })).toHaveAttribute('aria-description', '1 个方法');
-    await waitFor(async () => expect(await findRow('打开 DNA Purity')).toHaveAttribute('aria-selected', 'true'));
-    expect(screen.queryByRole('button', { name: '打开 Visible scan' })).not.toBeInTheDocument();
+    await user.click(tree().getByText('All methods', { exact: true }));
+    await user.click(await screen.findByRole('button', { name: 'Favorite DNA Purity' }));
+    await screen.findByRole('button', { name: 'Remove favorite DNA Purity' });
+    await user.click(tree().getByText('Favorites', { exact: true }));
+    expect(tree().getByRole('treeitem', { name: /^Favorites/ })).toHaveAttribute('aria-description', '1 methods');
+    await waitFor(async () => expect(await findRow('Open DNA Purity')).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.queryByRole('button', { name: 'Open Visible scan' })).not.toBeInTheDocument();
 
     await user.click(tree().getByText('Biochemistry', { exact: true }));
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
-    const nestedRow = await findRow('打开文件夹 DNA / Purity');
-    await user.dblClick(within(nestedRow).getByText('文件夹'));
+    const nestedRow = await findRow('Open folder DNA / Purity');
+    await user.dblClick(within(nestedRow).getByText('Folder'));
     expect(await path().findByRole('button', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-current', 'location');
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'bad query' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: 'bad query' } });
     await waitFor(() => expect(api.list).toHaveBeenCalledWith('bad query'), { timeout: 4000 });
-    expect(await screen.findByText('未找到匹配的方法。', {}, { timeout: 4000 })).toBeInTheDocument();
-    expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-description', '1 个方法');
-    expect(tree().getByRole('treeitem', { name: /全部方法/ })).toHaveTextContent('2');
-    await user.click(within(screen.getByRole('region', { name: '方法列表' })).getByRole('button', { name: '清除筛选' }));
-    await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
+    expect(await screen.findByText('No matching methods found.', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toHaveAttribute('aria-description', '1 methods');
+    expect(tree().getByRole('treeitem', { name: /All methods/ })).toHaveTextContent('2');
+    await user.click(within(screen.getByRole('region', { name: 'Method list' })).getByRole('button', { name: 'Clear filters' }));
+    await user.click(await screen.findByRole('button', { name: 'Favorites only' }));
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       FolderOnly: true, FolderId: 'nested', FavoritesOnly: true, Page: 0,
     })));
 
     await user.click(tree().getByText('Empty folder', { exact: true }));
-    await user.click(await screen.findByRole('button', { name: '仅显示收藏' }));
-    expect(await screen.findByText('此文件夹暂无方法。')).toBeInTheDocument();
-    expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Favorites only' }));
+    expect(await screen.findByText('No methods in this folder.')).toBeInTheDocument();
+    expect(inspector().getByText('Select a method or folder to view details.')).toBeInTheDocument();
   }, 15000);
 
   it('keeps combined folder filters scoped to methods in both views and restores the folder on reset', async () => {
     const user = userEvent.setup();
     const { api } = setup(details, true, [dna, { ...scan, folderId: 'science' }]);
-    const results = () => within(screen.getByRole('region', { name: '方法列表' }));
-    const childName = '打开文件夹 DNA / Purity';
+    const results = () => within(screen.getByRole('region', { name: 'Method list' }));
+    const childName = 'Open folder DNA / Purity';
 
     await user.click(await tree().findByText('Biochemistry', { exact: true }));
     const folderRow = await findRow(childName);
-    await user.click(within(folderRow).getByText('文件夹'));
+    await user.click(within(folderRow).getByText('Folder'));
     expect(inspector().getByRole('heading', { name: 'DNA / Purity' })).toBeInTheDocument();
-    await user.click(await results().findByRole('button', { name: '收藏 Visible scan' }));
-    await results().findByRole('button', { name: '取消收藏 Visible scan' });
-    await user.click(screen.getByRole('button', { name: '仅显示收藏' }));
-    screen.getByRole('combobox', { name: '方法类型' }).focus();
+    await user.click(await results().findByRole('button', { name: 'Favorite Visible scan' }));
+    await results().findByRole('button', { name: 'Remove favorite Visible scan' });
+    await user.click(screen.getByRole('button', { name: 'Favorites only' }));
+    screen.getByRole('combobox', { name: 'Method type' }).focus();
     await user.keyboard('{Enter}');
     (await screen.findByRole('option', { name: 'Scan' })).focus();
     await user.keyboard('{Enter}');
-    screen.getByRole('combobox', { name: '草稿状态' }).focus();
+    screen.getByRole('combobox', { name: 'Draft status' }).focus();
     await user.keyboard('{Enter}');
-    (await screen.findByRole('option', { name: '未发布' })).focus();
+    (await screen.findByRole('option', { name: 'Draft' })).focus();
     await user.keyboard('{Enter}');
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: ' M-002 ' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: ' M-002 ' } });
 
     await waitFor(() => expect(api.browseLibrary).toHaveBeenLastCalledWith(expect.objectContaining({
       Query: 'M-002', FolderOnly: true, FolderId: 'science', MethodType: 'Scan',
       Status: 'draft', FavoritesOnly: true, Page: 0,
     })));
-    expect(await results().findByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    expect(await results().findByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
     expect(inspector().getByRole('heading', { name: 'Visible scan' })).toBeInTheDocument();
     expect(tree().getByRole('treeitem', { name: /DNA \/ Purity/ })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
 
-    await user.click(screen.getByRole('button', { name: '卡片' }));
-    expect(results().getByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cards' }));
+    expect(results().getByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索方法' }), { target: { value: 'M-999' } });
-    expect(await results().findByText('未找到匹配的方法。')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search methods' }), { target: { value: 'M-999' } });
+    expect(await results().findByText('No matching methods found.')).toBeInTheDocument();
     expect(results().queryByRole('button', { name: childName })).not.toBeInTheDocument();
-    expect(inspector().getByText('选择一个方法或文件夹查看详情。')).toBeInTheDocument();
+    expect(inspector().getByText('Select a method or folder to view details.')).toBeInTheDocument();
 
-    await user.click(results().getByRole('button', { name: '清除筛选' }));
+    await user.click(results().getByRole('button', { name: 'Clear filters' }));
     expect(await results().findByRole('button', { name: childName })).toBeInTheDocument();
-    expect(results().getByRole('button', { name: '打开 Visible scan' })).toBeInTheDocument();
+    expect(results().getByRole('button', { name: 'Open Visible scan' })).toBeInTheDocument();
     expect(path().getByRole('button', { name: /Biochemistry/ })).toHaveAttribute('aria-current', 'location');
-    expect(screen.getByRole('textbox', { name: '搜索方法' })).toHaveValue('');
-    expect(screen.getByRole('button', { name: '仅显示收藏' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('textbox', { name: 'Search methods' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Favorites only' })).toHaveAttribute('aria-pressed', 'false');
   }, 15000);
 
   it('focuses and selects without opening, activates via Enter and double-click, and keeps the context menu in sync', async () => {
     const user = userEvent.setup();
     const { open } = setup();
-    const visible = await findRow('打开 Visible scan');
+    const visible = await findRow('Open Visible scan');
     await user.click(cell(visible));
     await waitFor(() => expect(visible).toHaveAttribute('aria-selected', 'true'));
     expect(await inspector().findByText('Lambda 35 Peak')).toBeInTheDocument();
@@ -891,24 +891,24 @@ describe('C1 method-library navigation and inspection', () => {
 
     await user.keyboard('{Enter}');
     expect(open).toHaveBeenCalledExactlyOnceWith({ methodId: scan.methodId, name: scan.name });
-    const dnaRow = await findRow('打开 DNA Purity');
+    const dnaRow = await findRow('Open DNA Purity');
     fireEvent.contextMenu(cell(dnaRow), { clientX: 100, clientY: 120 });
-    expect(await screen.findByRole('menuitem', { name: '打开方法' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Open method' })).toBeInTheDocument();
     await waitFor(() => expect(dnaRow).toHaveAttribute('aria-selected', 'true'));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
-    await user.click(inspector().getByRole('button', { name: '关闭详情' }));
-    expect(screen.queryByLabelText('方法详情')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '详情' }));
+    await user.click(inspector().getByRole('button', { name: 'Close details' }));
+    expect(screen.queryByLabelText('Method details')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Details' }));
     expect(inspector().getByRole('heading', { name: dna.name })).toBeInTheDocument();
 
     await user.dblClick(cell(dnaRow));
     await waitFor(() => expect(open).toHaveBeenLastCalledWith({ methodId: dna.methodId, name: dna.name }));
     cell(dnaRow).focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await screen.findByRole('menuitem', { name: '打开方法' })).toBeInTheDocument();
-    await user.click(screen.getByRole('menuitem', { name: '打开方法' }));
+    expect(await screen.findByRole('menuitem', { name: 'Open method' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Open method' }));
     expect(open).toHaveBeenCalledTimes(3);
   }, 15000);
   it('does not promote anonymous local favorites or send a favorite write without a server owner', async () => {
@@ -916,10 +916,10 @@ describe('C1 method-library navigation and inspection', () => {
     localStorage.setItem('flow-pilot-method-favorites', JSON.stringify([dna.methodId]));
     try {
       const { api } = setup(details, false);
-      const favorite = await screen.findAllByRole('button', { name: '登录后收藏' });
+      const favorite = await screen.findAllByRole('button', { name: 'Sign in to favorite' });
       expect(favorite.every(button => button.hasAttribute('disabled'))).toBe(true);
-      await user.click(tree().getByText('收藏', { exact: true }));
-      expect(await screen.findByText('登录后可以查看个人收藏。')).toBeInTheDocument();
+      await user.click(tree().getByText('Favorites', { exact: true }));
+      expect(await screen.findByText('Sign in to view personal favorites.')).toBeInTheDocument();
       expect(api.setFavorite).not.toHaveBeenCalled();
       expect(localStorage.getItem('flow-pilot-method-favorites')).toBe(JSON.stringify([dna.methodId]));
     } finally {

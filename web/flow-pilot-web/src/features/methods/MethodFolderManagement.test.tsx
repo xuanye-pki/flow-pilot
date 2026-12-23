@@ -35,7 +35,7 @@ function setup(canDelete = true) {
   return api;
 }
 
-const tree = () => within(screen.getByRole('tree', { name: '方法库目录树' }));
+const tree = () => within(screen.getByRole('tree', { name: 'Method library folder tree' }));
 async function treeLabel(name: string) {
   return (await tree().findByText(name, { exact: true })).closest<HTMLElement>('.MuiTreeItem-content')!;
 }
@@ -45,7 +45,7 @@ describe('method folder management', () => {
     const api = setup();
     const source = await treeLabel('Source');
     const nested = await treeLabel('Nested');
-    const all = await treeLabel('全部方法');
+    const all = await treeLabel('All methods');
     const dest = await treeLabel('Destination');
     const transfer = { effectAllowed: 'none', dropEffect: 'none', setData: vi.fn() };
     fireEvent.dragStart(source, { dataTransfer: transfer });
@@ -69,7 +69,7 @@ describe('method folder management', () => {
     expect(within(dest.closest('[role="treeitem"]')!).getByRole('treeitem', { name: 'Source' })).toBeInTheDocument();
 
     const movedSource = await treeLabel('Source');
-    const root = await treeLabel('方法文件夹');
+    const root = await treeLabel('Method folders');
     fireEvent.dragStart(movedSource, { dataTransfer: transfer });
     fireEvent.dragOver(root, { dataTransfer: transfer });
     fireEvent.drop(root, { dataTransfer: transfer });
@@ -87,11 +87,11 @@ describe('method folder management', () => {
     fireEvent.dragStart(source, { dataTransfer: transfer });
     fireEvent.dragOver(dest, { dataTransfer: transfer });
     fireEvent.drop(dest, { dataTransfer: transfer });
-    const dialog = within(await screen.findByRole('dialog', { name: '移动文件夹' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Move folder' }));
     expect(await dialog.findByText(/v2 · Remote name/)).toBeInTheDocument();
     expect(dialog.getByText('Destination', { selector: 'strong' })).toBeVisible();
     expect(api.moveFolder).toHaveBeenCalledExactlyOnceWith('source', 'target', 1);
-    await userEvent.click(dialog.getByRole('button', { name: '移动' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(api.moveFolder).toHaveBeenLastCalledWith('source', 'target', 2));
     expect(api.moveFolder).toHaveBeenCalledTimes(2);
   });
@@ -99,8 +99,8 @@ describe('method folder management', () => {
   it('does not offer deletion if the Server denies permission', async () => {
     const api = setup(false);
     fireEvent.contextMenu(await treeLabel('Source'), { clientX: 10, clientY: 10 });
-    await screen.findByRole('menuitem', { name: '移动' });
-    expect(screen.queryByRole('menuitem', { name: '删除文件夹' })).not.toBeInTheDocument();
+    await screen.findByRole('menuitem', { name: 'Move' });
+    expect(screen.queryByRole('menuitem', { name: 'Delete folder' })).not.toBeInTheDocument();
     expect(api.getFolderDeleteImpact).not.toHaveBeenCalled();
   });
 
@@ -112,14 +112,14 @@ describe('method folder management', () => {
     api.deleteFolder.mockRejectedValueOnce(new ApiError(409, 'FolderDeleteImpactChanged', '文件夹内容已变更，请重新核对删除预览。'));
 
     fireEvent.contextMenu(await treeLabel('Source'), { clientX: 10, clientY: 10 });
-    await user.click(await screen.findByRole('menuitem', { name: '删除文件夹' }));
-    const dialog = within(screen.getByRole('dialog', { name: '删除文件夹' }));
-    expect(await dialog.findByText(/其中 1 个方法/)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /方法库 \/ Source \/ Nested/ })).toHaveAttribute('aria-disabled', 'true');
-    expect(dialog.getByText('未分配（方法库根目录）', { selector: 'strong' })).toBeVisible();
-    await user.click(dialog.getByRole('button', { name: /方法库 \/ Destination/ }));
-    await user.type(dialog.getByRole('textbox', { name: '筛选文件夹路径' }), 'not visible');
-    expect(dialog.getByText('所选目录不在筛选结果中，选择仍然有效。')).toBeVisible();
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete folder' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Delete folder' }));
+    expect(await dialog.findByText(/1 methods will be moved/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: /Method library \/ Source \/ Nested/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(dialog.getByText('Unassigned (library root)', { selector: 'strong' })).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: /Method library \/ Destination/ }));
+    await user.type(dialog.getByRole('textbox', { name: 'Filter folder path' }), 'not visible');
+    expect(dialog.getByText('Selected folder is not in the filtered results, but remains selected.')).toBeVisible();
     expect(dialog.getByText('Destination', { selector: 'strong' })).toBeVisible();
 
     await act(async () => {
@@ -130,12 +130,12 @@ describe('method folder management', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(api.getFolderDeleteImpact).toHaveBeenCalledTimes(1);
-    await user.click(dialog.getByRole('button', { name: '删除文件夹' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete folder' }));
     expect(api.deleteFolder).toHaveBeenCalledExactlyOnceWith('source', 'target', initialImpact);
     await waitFor(() => expect(api.getFolderDeleteImpact).toHaveBeenCalledTimes(2));
-    expect(dialog.getByText(/其中 1 个方法/)).toBeInTheDocument();
+    expect(dialog.getByText(/1 methods will be moved/)).toBeInTheDocument();
     expect(dialog.getByText('文件夹内容已变更，请重新核对删除预览。')).toBeVisible();
-    await user.click(dialog.getByRole('button', { name: '删除文件夹' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete folder' }));
     expect(api.deleteFolder).toHaveBeenLastCalledWith('source', 'target', nextImpact);
     await waitFor(() => expect(tree().queryByText('Source')).not.toBeInTheDocument());
   });

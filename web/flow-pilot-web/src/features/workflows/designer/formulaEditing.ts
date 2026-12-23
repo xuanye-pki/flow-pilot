@@ -1,4 +1,5 @@
 import type { components } from '../../../infrastructure/http/generated/schema';
+import { i18n } from '../../../shared/i18n';
 
 type Schemas = components['schemas'];
 export type Formula = Schemas['WorkflowFormula'];
@@ -6,14 +7,14 @@ export type Equation = Schemas['WorkflowEquation'];
 export type FormulaSpectrum = { source: string; unit?: string; start?: number; end?: number; interval?: number };
 
 export const formulaFunctions = [
-  { name: 'YVal', signature: 'YVal(x) / YVal([光谱], x)', description: '读取采样点的纵坐标，不插值。' },
-  { name: 'abs', signature: 'abs(x)', description: '绝对值' },
-  { name: 'sqrt', signature: 'sqrt(x)', description: '平方根' },
-  { name: 'ln', signature: 'ln(x)', description: '自然对数' },
-  { name: 'log', signature: 'log(x)', description: '以 10 为底的对数' },
-  { name: 'exp', signature: 'exp(x)', description: 'e 的 x 次方' },
-  { name: 'min', signature: 'min(a, b, …)', description: '最小值（2–8 个参数）' },
-  { name: 'max', signature: 'max(a, b, …)', description: '最大值（2–8 个参数）' },
+  { name: 'YVal', signature: i18n.t('workflows:formula.functions.yval.signature'), description: i18n.t('workflows:formula.functions.yval.description') },
+  { name: 'abs', signature: i18n.t('workflows:formula.functions.abs.signature'), description: i18n.t('workflows:formula.functions.abs.description') },
+  { name: 'sqrt', signature: i18n.t('workflows:formula.functions.sqrt.signature'), description: i18n.t('workflows:formula.functions.sqrt.description') },
+  { name: 'ln', signature: i18n.t('workflows:formula.functions.ln.signature'), description: i18n.t('workflows:formula.functions.ln.description') },
+  { name: 'log', signature: i18n.t('workflows:formula.functions.log.signature'), description: i18n.t('workflows:formula.functions.log.description') },
+  { name: 'exp', signature: i18n.t('workflows:formula.functions.exp.signature'), description: i18n.t('workflows:formula.functions.exp.description') },
+  { name: 'min', signature: i18n.t('workflows:formula.functions.min.signature'), description: i18n.t('workflows:formula.functions.min.description') },
+  { name: 'max', signature: i18n.t('workflows:formula.functions.max.signature'), description: i18n.t('workflows:formula.functions.max.description') },
 ];
 
 export const plannedFunctions = [
@@ -85,12 +86,18 @@ export function readPositions(steps: Equation[]) {
 
 export function availableVariables(formula: Formula, step: number) {
   return [
-    { name: formula.spectrumName ?? 'Spectrum', detail: '输入光谱', available: true },
+    { name: formula.spectrumName ?? 'Spectrum', detail: i18n.t('workflows:formula.variables.inputSpectrum'), available: true },
     ...formula.numericVariables.map(({ name, unit }) => ({
-      name, detail: unit ? `样品行字段 · ${unit}` : '样品行字段', available: true,
+      name,
+      detail: unit
+        ? i18n.t('workflows:formula.variables.sampleFieldWithUnit', { unit })
+        : i18n.t('workflows:formula.variables.sampleField'),
+      available: true,
     })),
     ...formula.steps.map(({ name }, index) => ({
-      name, detail: `第 ${index + 1} 步定义`, available: index < step,
+      name,
+      detail: i18n.t('workflows:formula.variables.stepDefinition', { index: index + 1 }),
+      available: index < step,
     })),
   ];
 }

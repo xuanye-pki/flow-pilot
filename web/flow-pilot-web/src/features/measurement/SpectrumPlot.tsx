@@ -4,6 +4,8 @@ import { LineChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
+import { useTranslation } from 'react-i18next';
+import { i18n } from '../../shared/i18n';
 import { colors, spacing, typography } from '../../shared/tokens/designTokens';
 import type { SpectrumPoint } from './acquisitionTypes';
 
@@ -29,15 +31,15 @@ export function spectrumDisplaySeries(points: readonly SpectrumPoint[], stepNm?:
 }
 
 export function formatSpectrumYAxisLabel(yUnit?: string): string {
-  if (yUnit === '%T') return '透射率 (%T)';
-  if (yUnit === 'A') return '吸光度 (A)';
-  return yUnit ? `信号 (${yUnit})` : '信号';
+  if (yUnit === '%T') return i18n.t('measurement:plot.yAxisTransmittance');
+  if (yUnit === 'A') return i18n.t('measurement:plot.yAxisAbsorbance');
+  return yUnit ? i18n.t('measurement:plot.yAxisSignalWithUnit', { unit: yUnit }) : i18n.t('measurement:plot.yAxisSignal');
 }
 
 function formatSpectrumQuantityName(yUnit?: string): string {
-  if (yUnit === '%T') return '透射率';
-  if (yUnit === 'A') return '吸光度';
-  return '信号';
+  if (yUnit === '%T') return i18n.t('measurement:plot.quantityTransmittance');
+  if (yUnit === 'A') return i18n.t('measurement:plot.quantityAbsorbance');
+  return i18n.t('measurement:plot.quantitySignal');
 }
 
 export function formatSpectrumTooltip(params: unknown, xUnit: string, yUnit: string): string {
@@ -106,7 +108,9 @@ export function buildSpectrumPlotOption({
     },
     xAxis: {
       type: 'value' as const,
-      name: `${xUnit === 'cm⁻¹' ? '波数' : '波长'} (${xUnit})`,
+      name: xUnit === 'cm⁻¹'
+        ? i18n.t('measurement:plot.xAxisWavenumber', { unit: xUnit })
+        : i18n.t('measurement:plot.xAxisWavelength', { unit: xUnit }),
       nameLocation: 'middle' as const,
       nameGap: 29,
       nameTextStyle: axisText,
@@ -166,6 +170,7 @@ interface SpectrumPlotProps {
 }
 
 export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewport, onViewportChange, highlight }: SpectrumPlotProps) {
+  const { t } = useTranslation('measurement');
   const theme = useTheme();
   const canvas = useRef<HTMLDivElement>(null);
   const chart = useRef<EChartsType | null>(null);
@@ -222,13 +227,15 @@ export function SpectrumPlot({ points, xUnit = 'nm', yUnit = 'A', stepNm, viewpo
       <div
         ref={canvas}
         className="wb-plot"
-        aria-label={`光谱图，${points.length} 个数据点`}
-        aria-description={`纵轴 ${yAxisLabel}${highlight ? '，选中的峰表位置已标记' : ''}`}
+        aria-label={t('plot.ariaLabel', { count: points.length })}
+        aria-description={highlight
+          ? t('plot.ariaDescriptionHighlight', { label: yAxisLabel })
+          : t('plot.ariaDescription', { label: yAxisLabel })}
         data-x-unit={xUnit}
         data-y-unit={yUnit}
         role="img"
       />
-      {points.length === 0 && <p className="wb-plot-empty">暂无光谱数据</p>}
+      {points.length === 0 && <p className="wb-plot-empty">{t('plot.empty')}</p>}
     </div>
   );
 }

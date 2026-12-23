@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import type { components } from '../../infrastructure/http/generated/schema';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
@@ -15,12 +16,12 @@ export type SamplerValue = typeof SAMPLER_VALUES[number];
 export type SamplerDraftInputs = Partial<Record<SamplerValue, string>>;
 export type AutoSamplerDecimalText = Schemas['AutoSamplerDecimalText'];
 export const samplerRowColumns = [
-  { field: 'position', title: '进样位置', aliases: ['Position [AutoSampler]', 'asSampleCell', 'AutoSampler Position'] },
-  { field: 'returnPosition', title: '归位位置', aliases: ['Return Position [AutoSampler]', 'asReturnCell'] },
-  { field: 'probeDepthMmOverride', title: '进样针深度', aliases: ['Probe Depth [AutoSampler]', 'asProbeDepth'], unit: 'mm' },
-  { field: 'fillSecondsOverride', title: '吸样时间', aliases: ['Fill Time [AutoSampler]', 'asSampleFill'], unit: 's' },
-  { field: 'purgeSecondsOverride', title: '冲洗／归位时间', aliases: ['Flush/Return Time [AutoSampler]', 'asSamplePurge'], unit: 's' },
-  { field: 'delaySecondsOverride', title: '延迟时间', aliases: ['Delay Time [AutoSampler]', 'asSampleDelay'], unit: 's' },
+  { field: 'position', get title() { return i18n.t('methods:autoSampler.columns.position'); }, aliases: ['Position [AutoSampler]', 'asSampleCell', 'AutoSampler Position'] },
+  { field: 'returnPosition', get title() { return i18n.t('methods:autoSampler.columns.returnPosition'); }, aliases: ['Return Position [AutoSampler]', 'asReturnCell'] },
+  { field: 'probeDepthMmOverride', get title() { return i18n.t('methods:autoSampler.columns.probeDepthMmOverride'); }, aliases: ['Probe Depth [AutoSampler]', 'asProbeDepth'], unit: 'mm' },
+  { field: 'fillSecondsOverride', get title() { return i18n.t('methods:autoSampler.columns.fillSecondsOverride'); }, aliases: ['Fill Time [AutoSampler]', 'asSampleFill'], unit: 's' },
+  { field: 'purgeSecondsOverride', get title() { return i18n.t('methods:autoSampler.columns.purgeSecondsOverride'); }, aliases: ['Flush/Return Time [AutoSampler]', 'asSamplePurge'], unit: 's' },
+  { field: 'delaySecondsOverride', get title() { return i18n.t('methods:autoSampler.columns.delaySecondsOverride'); }, aliases: ['Delay Time [AutoSampler]', 'asSampleDelay'], unit: 's' },
 ] as const;
 type RowField = typeof samplerRowColumns[number]['field'];
 export const samplerColumnId = (field: RowField) => `autoSampler.${field}`;
@@ -108,7 +109,7 @@ export function samplerDraftIssues(settings: AutoSampler | null | undefined, raw
   return SAMPLER_VALUES.flatMap((field) => {
     const text = raw[field];
     if (text === undefined || accessoryDefaultText(text, 0, field === 'probeDepthMm' ? 152 : 9999) !== undefined) return [];
-    return [{ field: `${AUTO_SAMPLER_PATH}.${field}`, severity: 'error', code: 'InvalidAutoSamplerNumber', message: '请输入有效的自动进样器参数。' }];
+    return [{ field: `${AUTO_SAMPLER_PATH}.${field}`, severity: 'error', code: 'InvalidAutoSamplerNumber', message: i18n.t('methods:autoSampler.invalidNumber') }];
   });
 }
 

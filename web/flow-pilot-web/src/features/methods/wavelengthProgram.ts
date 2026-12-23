@@ -1,3 +1,4 @@
+import { i18n } from '../../shared/i18n';
 import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
 import type { CreateMethodPayload, MethodValidationIssue } from './methodApi';
 
@@ -30,12 +31,12 @@ export function readWavelengthDraft(rows: readonly WavelengthDraftRow[]): { valu
   const issues: MethodValidationIssue[] = [];
   const decimalText: WavelengthDecimalText[] = [];
   if (!rows.length || rows.length > discreteWavelengthLimits.count)
-    issues.push({ severity: 'error', field: wavelengthPath, code: 'InvalidWavelengthCount', message: '请输入 1 到 1,000 个离散波长。' });
+    issues.push({ severity: 'error', field: wavelengthPath, code: 'InvalidWavelengthCount', message: i18n.t('methods:wavelengthProgram.draft.invalidCount') });
   rows.forEach(({ id, input }, index) => {
     const exact = normalizeWavelengthDecimal(input);
     if (exact === undefined) {
       issues.push({ severity: 'error', field: wavelengthRowPath(index), code: 'InvalidDiscreteWavelength',
-        message: `第 ${index + 1} 行：波长须为 190–1100 nm 内的数值。` });
+        message: i18n.t('methods:wavelengthProgram.draft.invalidRow', { index: index + 1 }) });
     } else {
       const wavelengthNm = Number(exact);
       values.push({ id, wavelengthNm });
@@ -49,21 +50,21 @@ export function readWavelengthBatch(input: string, rows: readonly WavelengthDraf
   values: string[]; skipped: number; error?: string;
 } {
   const tokens = input.trim().split(/[,，\s]+/u).filter(Boolean);
-  if (!tokens.length) return { values: [], skipped: 0, error: '请输入至少一个波长。' };
+  if (!tokens.length) return { values: [], skipped: 0, error: i18n.t('methods:wavelengthProgram.draft.batchEmpty') };
   if (tokens.length > discreteWavelengthLimits.count)
-    return { values: [], skipped: 0, error: '每次最多输入 1,000 个波长。' };
+    return { values: [], skipped: 0, error: i18n.t('methods:wavelengthProgram.draft.batchMax') };
   const seen = new Set(rows.map(row => normalizeWavelengthDecimal(row.input)));
   const values: string[] = [];
   let skipped = 0;
   for (const [index, token] of tokens.entries()) {
     const value = normalizeWavelengthDecimal(token);
     if (value === undefined) return { values: [], skipped: 0,
-      error: `第 ${index + 1} 个值「${token.slice(0, 32)}」不是 190–1100 nm 内的有效波长；未添加任何行。` };
+      error: i18n.t('methods:wavelengthProgram.draft.batchInvalidToken', { index: index + 1, token: token.slice(0, 32) }) };
     if (seen.has(value)) { skipped += 1; continue; }
     seen.add(value);
     values.push(value);
   }
   if (rows.length + values.length > discreteWavelengthLimits.count)
-    return { values: [], skipped: 0, error: '添加后会超过 1,000 行；未添加任何行。' };
+    return { values: [], skipped: 0, error: i18n.t('methods:wavelengthProgram.draft.batchOverflow') };
   return { values, skipped };
 }

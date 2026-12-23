@@ -30,13 +30,13 @@ function fixture(getMethod: MethodApiClient['getMethod'], extra: Partial<React.C
 describe('ordinary Save As source folder', () => {
   it.each([true, false])('copies responses by default and applies an opt-out only on confirm (%s)', async confirm => {
     const { user, onSave, props } = fixture(vi.fn(async () => current), { allowOmitCalibrationResponses: true });
-    await screen.findByRole('button', { name: /方法库 \/ 新目录/u });
-    const choice = screen.getByRole('checkbox', { name: '复制标准响应' });
+    await screen.findByRole('button', { name: /Method library \/ 新目录/u });
+    const choice = screen.getByRole('checkbox', { name: 'Copy standard responses' });
     expect(choice).toBeChecked();
     await user.click(choice);
     expect(choice).not.toBeChecked();
     expect(onSave).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: confirm ? '保存独立副本' : '取消' }));
+    await user.click(screen.getByRole('button', { name: confirm ? 'Save independent copy' : 'Cancel' }));
     if (confirm) expect(onSave).toHaveBeenCalledExactlyOnceWith({
       name: '本地名称_Copy', description: '本地说明', folderId: 'new', omitCalibrationResponses: true,
     });
@@ -47,14 +47,14 @@ describe('ordinary Save As source folder', () => {
   });
   it.each([true, false])('gives an existing Scan a default-on baseline choice (confirm: %s)', async confirm => {
     const { user, onSave, props } = fixture(vi.fn(async () => current), { allowOmitScanBaselines: true });
-    await screen.findByRole('button', { name: /方法库 \/ 新目录/u });
-    const choice = screen.getByRole('checkbox', { name: '保留扫描基线设置' });
+    await screen.findByRole('button', { name: /Method library \/ 新目录/u });
+    const choice = screen.getByRole('checkbox', { name: 'Keep scan baseline settings' });
     expect(choice).toBeChecked();
-    expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Copy standard responses' })).not.toBeInTheDocument();
     await user.click(choice);
     expect(choice).not.toBeChecked();
     expect(onSave).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: confirm ? '保存独立副本' : '取消' }));
+    await user.click(screen.getByRole('button', { name: confirm ? 'Save independent copy' : 'Cancel' }));
     if (confirm) expect(onSave).toHaveBeenCalledExactlyOnceWith({
       name: '本地名称_Copy', description: '本地说明', folderId: 'new', omitScanBaselines: true,
     });
@@ -68,14 +68,14 @@ describe('ordinary Save As source folder', () => {
     let resolve!: (value: WavelengthScanMethodDetail) => void;
     const getMethod = vi.fn(() => new Promise<WavelengthScanMethodDetail>(done => { resolve = done; }));
     const { user, onSave } = fixture(getMethod);
-    const save = screen.getByRole('button', { name: '保存独立副本' });
+    const save = screen.getByRole('button', { name: 'Save independent copy' });
     expect(save).toBeDisabled();
-    expect(screen.getByText('正在核对来源目录…')).toBeInTheDocument();
+    expect(screen.getByText('Checking source folder…')).toBeInTheDocument();
     resolve(current);
-    const selected = await screen.findByRole('button', { name: /方法库 \/ 新目录/u });
+    const selected = await screen.findByRole('button', { name: /Method library \/ 新目录/u });
     expect(selected).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('textbox', { name: '新方法名称' })).toHaveValue('本地名称_Copy');
-    expect(screen.getByText(/来源：M-001（草稿 r1）/u)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'New method name' })).toHaveValue('本地名称_Copy');
+    expect(screen.getByText(/Source: M-001 \(draft r1\)/u)).toBeInTheDocument();
     await user.click(save);
     expect(getMethod).toHaveBeenCalledExactlyOnceWith('source');
     expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '本地名称_Copy', description: '本地说明', folderId: 'new' });
@@ -85,12 +85,12 @@ describe('ordinary Save As source folder', () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>()
       .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(current);
     const { user, onSave } = fixture(getMethod);
-    const save = screen.getByRole('button', { name: '保存独立副本' });
-    expect(await screen.findByText('未能核对来源目录。')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save independent copy' });
+    expect(await screen.findByText('Could not verify source folder.')).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '重试核对' }));
-    const root = await screen.findByRole('button', { name: /^方法库$/u });
+    await user.click(screen.getByRole('button', { name: 'Retry check' }));
+    const root = await screen.findByRole('button', { name: /^Method library$/u });
     await user.click(root);
     expect(root).toHaveAttribute('aria-pressed', 'true');
     await user.click(save);
@@ -101,22 +101,22 @@ describe('ordinary Save As source folder', () => {
     const wrong = { ...current, methodId: 'other' };
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(wrong).mockResolvedValueOnce(current);
     const { user, onSave, rerender, props, client } = fixture(getMethod);
-    const save = screen.getByRole('button', { name: '保存独立副本' });
-    expect(await screen.findByText('未能核对来源目录。')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save independent copy' });
+    expect(await screen.findByText('Could not verify source folder.')).toBeInTheDocument();
     expect(save).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '重试核对' }));
-    expect(await screen.findByRole('button', { name: /方法库 \/ 新目录/u })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Retry check' }));
+    expect(await screen.findByRole('button', { name: /Method library \/ 新目录/u })).toHaveAttribute('aria-pressed', 'true');
     rerender(<QueryClientProvider client={client}><SaveMethodCopyDialog {...props}
       detail={{ ...detail, draftVersion: 3 }} /></QueryClientProvider>);
-    expect(screen.getByText('来源草稿已变化。请关闭后重新打开另存窗口。')).toBeInTheDocument();
+    expect(screen.getByText('Source draft changed. Close and reopen Save As.')).toBeInTheDocument();
     expect(save).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
   });
 
   it('refuses a fresh prepared copy after its folder lookup observes a newer draft', async () => {
     const { onSave } = fixture(vi.fn(async () => current), { preparedSampleOnly: true });
-    expect(await screen.findByText('来源草稿已变化或已不可另存，请先核对当前版本。')).toBeInTheDocument();
-    const save = screen.getByRole('button', { name: '保存独立副本' });
+    expect(await screen.findByText('Source draft changed or is no longer copyable. Review the current version first.')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save independent copy' });
     expect(save).toBeDisabled();
     fireEvent.submit(save.closest('form')!);
     expect(onSave).not.toHaveBeenCalled();
@@ -124,12 +124,12 @@ describe('ordinary Save As source folder', () => {
 
   it.each([false, true])('shows only the dormant fields supported by the current copy scope (analyte: %s)', async includeManualDormantAnalyte => {
     const { onSave } = fixture(vi.fn(async () => detail), { manualDormantCopy: true, includeManualDormantAnalyte });
-    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
-    const helper = screen.getByText(/保留已保存的手工浓度及停用制备数据/u);
-    if (includeManualDormantAnalyte) expect(helper).toHaveTextContent('分析物名称和当前校准类型启用的系数');
+    await screen.findByRole('button', { name: /Method library \/ 旧目录/u });
+    const helper = screen.getByText(/Preserves saved manual concentrations and dormant preparation data/u);
+    if (includeManualDormantAnalyte) expect(helper).toHaveTextContent('analyte name and active calibration coefficient edits');
     else {
-      expect(helper).not.toHaveTextContent('分析物名称');
-      expect(helper).toHaveTextContent('当前校准类型启用的因子，或斜率和截距');
+      expect(helper).not.toHaveTextContent('analyte name');
+      expect(helper).toHaveTextContent('active factor or slope/intercept edits');
     }
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -137,18 +137,18 @@ describe('ordinary Save As source folder', () => {
   it('names existing wavelengths and ordinary Sample manual concentrations only for a supporting dormant Wave scope', async () => {
     const { onSave } = fixture(vi.fn(async () => detail), { manualDormantCopy: true, includeManualDormantAnalyte: true,
       includeManualDormantSampleOptics: true });
-    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
-    expect(screen.getByText(/保留停用制备数据/u)).toHaveTextContent('普通样品手工浓度、已有波长数值');
+    await screen.findByRole('button', { name: /Method library \/ 旧目录/u });
+    expect(screen.getByText(/Preserves dormant preparation data/u)).toHaveTextContent('ordinary sample manual concentrations, existing wavelength values');
     expect(onSave).not.toHaveBeenCalled();
   });
 
   it('can retry the frozen prepared request without looking up the source or destination', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockRejectedValue(new Error('Source unavailable'));
     const { user, api, onSave } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true, allowOmitScanBaselines: true });
-    expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: '保留扫描基线设置' })).not.toBeInTheDocument();
-    const retry = await screen.findByRole('button', { name: '重试原另存请求' });
-    expect(screen.queryByRole('textbox', { name: '新方法名称' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Copy standard responses' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Keep scan baseline settings' })).not.toBeInTheDocument();
+    const retry = await screen.findByRole('button', { name: 'Retry original request' });
+    expect(screen.queryByRole('textbox', { name: 'New method name' })).not.toBeInTheDocument();
     expect(retry).toBeEnabled();
     await user.click(retry);
     expect(onSave).toHaveBeenCalledExactlyOnceWith({ name: '本地名称_Copy', description: '本地说明' });
@@ -159,9 +159,9 @@ describe('ordinary Save As source folder', () => {
   it('keeps a terminal retry refusal visible when a reopened dialog returns to fresh entry', async () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValue(detail);
     const { user, onSave, api, rerender, props, client } = fixture(getMethod, { preparedSampleOnly: true, retryOriginal: true, allowOmitCalibrationResponses: true, allowOmitScanBaselines: true });
-    expect(screen.queryByRole('checkbox', { name: '复制标准响应' })).not.toBeInTheDocument();
-    expect(screen.getByText(/若尚未保存，重试会按原请求保存/u)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '重试原另存请求' }));
+    expect(screen.queryByRole('checkbox', { name: 'Copy standard responses' })).not.toBeInTheDocument();
+    expect(screen.getByText(/If not yet saved, retrying replays the original request/u)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry original request' }));
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(getMethod).not.toHaveBeenCalled();
     expect(api.listFolders).not.toHaveBeenCalled();
@@ -169,14 +169,14 @@ describe('ordinary Save As source folder', () => {
     rerender(<QueryClientProvider client={client}><SaveMethodCopyDialog {...props}
       retryOriginal={false} error={refusal} /></QueryClientProvider>);
     expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
-    expect(await screen.findByRole('button', { name: /方法库 \/ 旧目录/u })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /Method library \/ 旧目录/u })).toBeVisible();
   });
 
   it('does not query a source when fixing the first-save destination', async () => {
     const getMethod = vi.fn(async () => current);
     const { user, onSave } = fixture(getMethod, { firstSaveDestination: { folderId: 'old' } });
-    const save = await screen.findByRole('button', { name: '更新保存位置' });
-    await screen.findByRole('button', { name: /方法库 \/ 旧目录/u });
+    const save = await screen.findByRole('button', { name: 'Update save location' });
+    await screen.findByRole('button', { name: /Method library \/ 旧目录/u });
     await user.click(save);
     expect(getMethod).not.toHaveBeenCalled();
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'old' }));

@@ -14,7 +14,7 @@ it('round-trips inline steps and keeps server diagnostic spans', async () => {
     nodes: chiantiDefinition.nodes.map(node => node.typeId === 'processing.scientific' ? { ...node, config } : node),
   };
   const issue = {
-    code: 'NotSampled', message: '非采样点', nodeId: 'colour', stepNumber: 1, field: 'expression', start: 6, length: 3,
+    code: 'NotSampled', message: 'Not a sampled point', nodeId: 'colour', stepNumber: 1, field: 'expression', start: 6, length: 3,
   };
   const client = createWorkflowClient(createApiClient({
     fetchImpl: async (input) => {

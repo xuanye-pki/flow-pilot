@@ -39,8 +39,8 @@ it.each([false, true])('advises above 2,000 sample rows (read only: %s)', (readO
   const view = (n: number) => <MethodSampleInfoSection methodType="Scan"
     value={{ ...EMPTY_SAMPLE_TEMPLATE, rows: rows.slice(0, n) }} onChange={readOnly ? undefined : vi.fn()} />;
   const { rerender } = render(view(2_000));
-  const warning = '2,001 行。超过 2,000 行时，表格操作可能变慢。';
-  expect(screen.queryByText(/表格操作可能变慢/u)).not.toBeInTheDocument();
+  const warning = '2,001 rows. Table operations may slow down above 2,000 rows.';
+  expect(screen.queryByText(/Table operations may slow down/u)).not.toBeInTheDocument();
   rerender(view(2_001));
   expect(screen.getByText(warning).closest('[role="status"]')).toBeVisible();
 }, 15_000);
@@ -180,7 +180,7 @@ describe('Method sample group count', () => {
     const apply = vi.fn().mockReturnValue(true);
     render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" onChange={vi.fn()}
       resize={{ editSeq: 4, apply }} />);
-    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
     expect(count).toHaveValue(2);
     await user.clear(count);
     await user.type(count, '3');
@@ -200,12 +200,12 @@ describe('Method sample group count', () => {
           resize={{ editSeq: 1, apply }} />
       </div>
     </>);
-    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
     expect(count).not.toHaveAttribute('data-document-shortcuts');
     await user.clear(count);
     await user.type(count, '1');
     expect(count).toHaveAttribute('data-document-shortcuts', 'local');
-    expect(screen.getByText('Enter 确认，Esc 取消。')).toBeVisible();
+    expect(screen.getByText('Enter to confirm, Esc to cancel.')).toBeVisible();
     await user.keyboard('{Escape}');
     expect(count).toHaveValue(2);
     expect(count).not.toHaveAttribute('data-document-shortcuts');
@@ -226,7 +226,7 @@ describe('Method sample group count', () => {
       <MethodSampleInfoSection value={template} methodType="Scan" active={active} onChange={change}
         resize={{ editSeq, blockedReason, apply }} />;
     const ui = render(view(4));
-    const count = screen.getByRole('spinbutton', { name: '样品组数量' });
+    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
     expect(count).toHaveValue(2);
     const resize = async (text: string) => {
       await user.clear(count);
@@ -236,33 +236,33 @@ describe('Method sample group count', () => {
     await resize('2');
     expect(apply).not.toHaveBeenCalled();
     await resize('1e2');
-    expect(screen.getByText('请输入 1–999 的整数样品组数量。')).toBeVisible();
+    expect(screen.getByText('Enter a whole number of sample groups from 1 to 999.')).toBeVisible();
     expect(apply).not.toHaveBeenCalled();
     await resize('1');
-    const confirm = () => screen.getByRole('dialog', { name: '减少样品组' });
-    expect(within(confirm()).getByText(/1 个 Sample 组，共 2 行/u)).toBeVisible();
+    const confirm = () => screen.getByRole('dialog', { name: 'Reduce sample groups' });
+    expect(within(confirm()).getByText(/1 Sample groups \(2 rows\)/u)).toBeVisible();
     expect(apply).not.toHaveBeenCalled();
-    await user.click(within(confirm()).getByRole('button', { name: '取消' }));
+    await user.click(within(confirm()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(count).toHaveFocus());
     expect(count).toHaveValue(2);
     expect(apply).not.toHaveBeenCalled();
 
     await resize('1');
-    const staleButton = within(confirm()).getByRole('button', { name: '移除样品组' });
+    const staleButton = within(confirm()).getByRole('button', { name: 'Remove sample groups' });
     ui.rerender(view(6)); // The same array can return after undo; editSeq still changed.
     fireEvent.click(staleButton);
     expect(apply).not.toHaveBeenCalled();
     await resize('1');
     ui.rerender(view(6, false));
     expect(count).toBeDisabled();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '减少样品组' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reduce sample groups' })).not.toBeInTheDocument());
     ui.rerender(view(7, true, '当前附件不支持批量调整'));
     expect(count).toBeDisabled();
     expect(screen.getByText('当前附件不支持批量调整')).toBeVisible();
     ui.rerender(view(8));
 
     await resize('1');
-    await user.click(within(confirm()).getByRole('button', { name: '移除样品组' }));
+    await user.click(within(confirm()).getByRole('button', { name: 'Remove sample groups' }));
     expect(apply).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledWith({
       ...template, rows: [0, 1, 2, 4].map((i) => template.rows[i]),
@@ -281,7 +281,7 @@ describe('Method Sample Info', () => {
     const change = vi.fn();
     render(<MethodSampleInfoSection value={template} methodType="Scan" onChange={change}
       locate={{ path: `${SAMPLE_PATH}.rows[0].type`, target: { kind: 'row', field: 'type', id: selected.id } }} />);
-    await user.click(screen.getByRole('combobox', { name: '样品类型' }));
+    await user.click(screen.getByRole('combobox', { name: 'Sample type' }));
     await user.click(screen.getByRole('option', { name: 'Sample' }));
     expect(change).toHaveBeenCalledTimes(1);
     const changed = change.mock.calls[0]![0] as SampleTemplate;
@@ -314,23 +314,23 @@ describe('Method Sample Info', () => {
   it('defaults to empty method rows, adds a standard row, and adapts concentration to the role', async () => {
     const user = userEvent.setup();
     render(<Fixture methodType="WavelengthQuant" />);
-    expect(await screen.findByText(/暂无默认样品行/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '新增样品行' }));
-    const inspector = within(screen.getByRole('complementary', { name: '样品检查器' }));
-    expect(inspector.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
-    expect(inspector.getByRole('combobox', { name: '样品类型' })).toHaveTextContent('Sample');
-    expect(inspector.getByRole('textbox', { name: '浓度' })).not.toBeRequired();
-    expect(inspector.queryByRole('textbox', { name: '因子' })).not.toBeInTheDocument();
-    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    expect(await screen.findByText(/No default sample rows yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
+    const inspector = within(screen.getByRole('complementary', { name: 'Sample inspector' }));
+    expect(inspector.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
+    expect(inspector.getByRole('combobox', { name: 'Sample type' })).toHaveTextContent('Sample');
+    expect(inspector.getByRole('textbox', { name: 'Concentration' })).not.toBeRequired();
+    expect(inspector.queryByRole('textbox', { name: 'Factor' })).not.toBeInTheDocument();
+    await user.click(inspector.getByRole('combobox', { name: 'Sample type' }));
     await user.click(screen.getByRole('option', { name: 'Standard' }));
-    expect(inspector.getByRole('textbox', { name: /浓度/ })).toBeRequired();
-    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    expect(inspector.getByRole('textbox', { name: /Concentration/ })).toBeRequired();
+    await user.click(inspector.getByRole('combobox', { name: 'Sample type' }));
     await user.click(screen.getByRole('option', { name: 'Control' }));
-    expect(inspector.getByRole('textbox', { name: /浓度/ })).toBeRequired();
-    expect(inspector.queryByRole('combobox', { name: '重复样品组' })).not.toBeInTheDocument();
-    await user.click(inspector.getByRole('combobox', { name: '样品类型' }));
+    expect(inspector.getByRole('textbox', { name: /Concentration/ })).toBeRequired();
+    expect(inspector.queryByRole('combobox', { name: 'Replicate group' })).not.toBeInTheDocument();
+    await user.click(inspector.getByRole('combobox', { name: 'Sample type' }));
     await user.click(screen.getByRole('option', { name: 'Blank' }));
-    expect(inspector.getByRole('textbox', { name: '浓度' })).not.toBeRequired();
+    expect(inspector.getByRole('textbox', { name: 'Concentration' })).not.toBeRequired();
   });
 
   it('distinguishes required concentration from an ordinary missing or zero value in frozen views', () => {
@@ -346,25 +346,25 @@ describe('Method Sample Info', () => {
       .querySelectorAll('td')[4];
     expect(cell('Blank sample')).toHaveTextContent('—');
     expect(cell('Ordinary sample')).toHaveTextContent('—');
-    expect(cell('Calibration standard')).toHaveTextContent('必填');
+    expect(cell('Calibration standard')).toHaveTextContent('Required');
     expect(cell('Quality control')).toHaveTextContent('0.000');
 
     view.rerender(<MethodSampleInfoSection value={template} methodType="Scan" />);
-    expect(screen.queryByRole('columnheader', { name: '浓度' })).not.toBeInTheDocument();
-    expect(screen.queryByText('必填', { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Concentration' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Required', { exact: true })).not.toBeInTheDocument();
   });
 
   it('locates an issue in a previously unselected row and retains invalid working values', async () => {
     const user = userEvent.setup();
     const fixture = render(<Fixture />);
-    await user.click(screen.getByRole('button', { name: '新增样品行' }));
-    await user.type(screen.getByRole('textbox', { name: '因子' }), 'bad');
-    await user.click(screen.getByRole('button', { name: '新增样品行' }));
-    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('1');
+    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
+    await user.type(screen.getByRole('textbox', { name: 'Factor' }), 'bad');
+    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
+    expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveValue('1');
     const path = `${SAMPLE_PATH}.rows[0].factor`;
     fixture.rerender(<Fixture locate={{ path }} fieldErrors={{ [path]: '因子必须为有效数字。' }} />);
-    expect(screen.getByRole('textbox', { name: '因子' })).toHaveFocus();
-    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('1bad');
+    expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveValue('1bad');
     expect(screen.getByText('因子必须为有效数字。')).toBeInTheDocument();
   });
 
@@ -375,7 +375,7 @@ describe('Method Sample Info', () => {
     render(<MethodSampleInfoSection value={{ ...second.template, rows: [bad, first.row] }}
       methodType="Scan" onChange={() => undefined}
       locate={{ path: `${SAMPLE_PATH}.rows[1].factor`, target: { kind: 'row', id: bad.id, field: 'factor' } }} />);
-    const input = screen.getByRole('textbox', { name: '因子' });
+    const input = screen.getByRole('textbox', { name: 'Factor' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('not-a-number');
   });
@@ -390,12 +390,12 @@ describe('Method Sample Info', () => {
     const ui = render(<MethodSampleInfoSection value={value}
       methodType="Scan" onChange={change} fieldErrors={{ [path]: 'Invalid factor' }}
       locate={{ path, target: { kind: 'row', id: bad.id, field: 'factor' } }} />);
-    const input = screen.getByRole('textbox', { name: '因子' });
+    const input = screen.getByRole('textbox', { name: 'Factor' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('not-a-number');
-    expect(screen.getByRole('button', { name: '在表格中定位' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Locate in table' })).toBeEnabled();
     ui.rerender(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
-    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
     expect(change).not.toHaveBeenCalled();
   });
 
@@ -409,11 +409,11 @@ describe('Method Sample Info', () => {
     }} methodType="Scan" onChange={() => undefined}
       locate={{ path: `${SAMPLE_PATH}.rows[0].${field}`, target: { kind: 'row', id: added.row.id, field } }} />;
     const ui = render(renderFor('values.' + id));
-    expect(screen.getByRole('button', { name: '在表格中定位' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Locate in table' })).toBeEnabled();
     ui.rerender(renderFor('values.' + column.name));
-    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
     ui.rerender(renderFor('values.' + id, true));
-    expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
   });
 
   it('does not offer Issue grid focus for hidden, stale, inactive, prepared or read-only targets', () => {
@@ -421,12 +421,12 @@ describe('Method Sample Info', () => {
     const props = { methodType: 'Scan', onChange: vi.fn() };
     const request = (field: string, id = row.id) => ({ path: `${SAMPLE_PATH}.rows[0].${field}`,
       target: { kind: 'row' as const, id, field } });
-    const absent = () => expect(screen.queryByRole('button', { name: '在表格中定位' })).not.toBeInTheDocument();
+    const absent = () => expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
     const ui = render(<MethodSampleInfoSection {...props}
       value={{ ...template, display: { columns: [{ columnId: 'description', hidden: true }] } }}
       locate={request('description')} />);
-    expect(screen.queryByRole('textbox', { name: '样品说明' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: 'Description' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Sample information editor')).toHaveFocus();
     absent();
     ui.rerender(<MethodSampleInfoSection {...props} value={template} locate={request('factor', 'missing-row')} />);
     absent();
@@ -459,11 +459,11 @@ describe('Method Sample Info', () => {
     const onOpenFormat = vi.fn(), onChange = vi.fn();
     const props = { value, methodType: 'Scan', locate, onOpenFormat, onChange, fieldErrors: { [path]: '检查 Lot 的选项。' } };
     const view = render(<MethodSampleInfoSection {...props} />);
-    const hiddenAction = '在 Format Table 中查看此列';
-    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(second.row.sampleId);
-    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveFocus();
-    expect(screen.getByRole('combobox', { name: '样品类型' })).toBeVisible();
-    for (const name of ['样品说明', '备注', '因子']) expect(screen.queryByRole('textbox', { name })).not.toBeInTheDocument();
+    const hiddenAction = 'View this column in Format Table';
+    expect(screen.getByRole('textbox', { name: 'Sample ID' })).toHaveValue(second.row.sampleId);
+    expect(screen.getByRole('textbox', { name: 'Sample ID' })).toHaveFocus();
+    expect(screen.getByRole('combobox', { name: 'Sample type' })).toBeVisible();
+    for (const name of ['Description', 'Comments', 'Factor']) expect(screen.queryByRole('textbox', { name })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Lot' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: hiddenAction }));
     expect(onOpenFormat.mock.calls).toEqual([[id]]);
@@ -471,7 +471,7 @@ describe('Method Sample Info', () => {
     view.rerender(<MethodSampleInfoSection {...props} fieldErrors={{}} />);
     expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
     view.rerender(<MethodSampleInfoSection {...props} locate={{ path, target: { ...locate.target, id: 'deleted-row' } }} />);
-    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
+    expect(screen.getByLabelText('Sample information editor')).toHaveFocus();
     expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
     view.rerender(<MethodSampleInfoSection {...props} onChange={undefined} />);
     expect(screen.queryByRole('button', { name: hiddenAction })).not.toBeInTheDocument();
@@ -486,19 +486,19 @@ describe('Method Sample Info', () => {
     const change = vi.fn();
     const path = `${SAMPLE_PATH}.rows[0].targetTemperatureCOverride`;
     const editor = render(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
-    expect(screen.queryByRole('columnheader', { name: '样品目标温度 (°C)' })).not.toBeInTheDocument();
-    const gridLocate = () => screen.queryByRole('button', { name: '在表格中定位' });
+    expect(screen.queryByRole('columnheader', { name: 'Sample target temperature (°C)' })).not.toBeInTheDocument();
+    const gridLocate = () => screen.queryByRole('button', { name: 'Locate in table' });
     expect(gridLocate()).not.toBeInTheDocument();
     editor.rerender(<MethodSampleInfoSection value={value} methodType="Scan" targetTemperature={25}
       onChange={change} locate={{ path, target: { kind: 'row', id: row.id, field: 'targetTemperatureCOverride' } }} />);
-    const input = screen.getByRole('textbox', { name: '样品目标温度 (°C)' });
+    const input = screen.getByRole('textbox', { name: 'Sample target temperature (°C)' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('37 invalid');
     expect(gridLocate()).toBeEnabled();
     expect(change).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '0' } });
     expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: '0' })] }));
-    fireEvent.change(input, { target: { value: '默认' } });
+    fireEvent.change(input, { target: { value: 'Default' } });
     expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ targetTemperatureCOverride: null })] }));
     const locate = { path, target: { kind: 'row', id: row.id, field: 'targetTemperatureCOverride' } } as const;
     change.mockClear();
@@ -519,7 +519,7 @@ describe('Method Sample Info', () => {
     const layout = { positions: ['2','3'], returns: ['Original','2','3'], minDepth: 0, maxDepth: 152, minTime: 0, maxTime: 9999 };
     const editor = render(<MethodSampleInfoSection value={template} methodType="Scan" autoSampler={layout} onChange={change}
       locate={{ path, target: { kind: 'row', id: bad.id, field: 'autoSampler.probeDepthMmOverride' } }} />);
-    const input = screen.getByRole('textbox', { name: '进样针深度 (mm)' });
+    const input = screen.getByRole('textbox', { name: 'Probe Depth (mm)' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('bad input');
     fireEvent.change(input, { target: { value: '0' } });
@@ -527,7 +527,7 @@ describe('Method Sample Info', () => {
       rows: [expect.objectContaining({ id: bad.id, autoSampler: { position: 3, probeDepthMmOverride: '0' } }), template.rows[1]],
     }));
     editor.rerender(<MethodSampleInfoSection value={template} methodType="Scan" onChange={change} />);
-    expect(screen.queryByRole('columnheader', { name: '进样位置' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Position' })).not.toBeInTheDocument();
   });
 
   it('reveals the exact Sipper sample timing issue on re-enable without showing a dormant column', () => {
@@ -538,10 +538,10 @@ describe('Method Sample Info', () => {
     const change = vi.fn();
     const path = `${SAMPLE_PATH}.rows[1].sipper.fillSecondsOverride`;
     const ui = render(<MethodSampleInfoSection value={value} methodType="Scan" onChange={change} />);
-    expect(screen.queryByRole('columnheader', { name: 'Sipper 吸样时间 (s)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Sipper Fill Time (s)' })).not.toBeInTheDocument();
     ui.rerender(<MethodSampleInfoSection value={value} methodType="Scan" sipper={{ enabled: true, fillSeconds: 2 }}
       onChange={change} locate={{ path, target: { kind: 'row', id: bad.id, field: 'sipper.fillSecondsOverride' } }} />);
-    const input = screen.getByRole('textbox', { name: 'Sipper 吸样时间 (s)' });
+    const input = screen.getByRole('textbox', { name: 'Sipper Fill Time (s)' });
     expect(input).toHaveFocus();
     expect(input).toHaveValue('unfinished');
     fireEvent.change(input, { target: { value: '0' } });
@@ -555,11 +555,11 @@ describe('Method Sample Info', () => {
     const path = `${SAMPLE_PATH}.rows[0].factor`;
     const editor = render(<MethodSampleInfoSection value={template} methodType="Scan" onChange={() => undefined}
       locate={{ path, target: { kind: 'row', id: row.id, field: 'factor' } }} />);
-    expect(screen.getByRole('textbox', { name: '因子' })).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveFocus();
     editor.rerender(<MethodSampleInfoSection value={template} methodType="Scan" onChange={() => undefined}
       locate={{ path, target: { kind: 'row', id: 'removed-uuid', field: 'factor' } }} />);
-    expect(screen.getByLabelText('样品信息编辑器')).toHaveFocus();
-    expect(document.activeElement).not.toBe(screen.queryByRole('textbox', { name: '因子' }));
+    expect(screen.getByLabelText('Sample information editor')).toHaveFocus();
+    expect(document.activeElement).not.toBe(screen.queryByRole('textbox', { name: 'Factor' }));
   });
 
   it('preserves stable group and sibling identities when making a Blank out of its original anchor', () => {
@@ -592,12 +592,12 @@ describe('Method Sample Info', () => {
     const user = userEvent.setup();
     const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     render(<MethodSampleInfoSection value={template} methodType="Scan" />);
-    expect(screen.getByRole('heading', { name: '冻结的样品信息' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /检查第 1 行/ }));
-    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
-    expect(screen.getByRole('textbox', { name: /样品名称/ })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: '新增样品行' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '移除样品行' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Frozen sample information' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Inspect row 1/ }));
+    expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
+    expect(screen.getByRole('textbox', { name: /Sample ID/ })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Add sample row' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove sample row' })).not.toBeInTheDocument();
   });
 
   it('copies a group anchor as an independent row and moves a whole group without renumbering other rows', () => {
@@ -664,36 +664,36 @@ describe('Method Sample Info', () => {
     const user = userEvent.setup();
     const format = vi.fn();
     render(<MethodSampleInfoSection methodType="Scan" onChange={vi.fn()} onOpenFormat={format} />);
-    const add = within(screen.getByRole('group', { name: '添加与导入样品' }));
-    expect(add.getByRole('button', { name: '新增样品行' })).toBeEnabled();
-    expect(add.getByRole('button', { name: /粘贴 Excel/ })).toBeEnabled();
-    const order = within(screen.getByRole('group', { name: '排列与移除样品' }));
-    expect(order.getByRole('button', { name: '上移样品组' })).toBeDisabled();
-    expect(order.getByRole('button', { name: '移除样品行' })).toBeDisabled();
-    const settings = within(screen.getByRole('group', { name: '样品表设置' }));
+    const add = within(screen.getByRole('group', { name: 'Add and import samples' }));
+    expect(add.getByRole('button', { name: 'Add sample row' })).toBeEnabled();
+    expect(add.getByRole('button', { name: /Paste Excel/ })).toBeEnabled();
+    const order = within(screen.getByRole('group', { name: 'Order and remove samples' }));
+    expect(order.getByRole('button', { name: 'Move sample group up' })).toBeDisabled();
+    expect(order.getByRole('button', { name: 'Remove sample row' })).toBeDisabled();
+    const settings = within(screen.getByRole('group', { name: 'Sample table settings' }));
     const formatButton = settings.getByRole('button', { name: 'Format Table' });
     formatButton.focus();
     await user.keyboard('{Enter}');
     expect(format).toHaveBeenCalledOnce();
     await user.tab();
-    expect(settings.getByRole('button', { name: '新增自定义列' })).toHaveFocus();
+    expect(settings.getByRole('button', { name: 'Add custom column' })).toHaveFocus();
   });
 
   it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
     const user = userEvent.setup();
     render(<Fixture />);
-    const add = screen.getByRole('button', { name: '新增样品行' });
-    const duplicate = screen.getByRole('button', { name: /^复制$/ });
+    const add = screen.getByRole('button', { name: 'Add sample row' });
+    const duplicate = screen.getByRole('button', { name: /^Copy$/ });
     expect(duplicate).toBeDisabled();
     await user.click(add);
-    await user.type(screen.getByRole('textbox', { name: '备注' }), 'retain me');
+    await user.type(screen.getByRole('textbox', { name: 'Comments' }), 'retain me');
     await user.click(duplicate);
-    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
-    expect(screen.getByRole('textbox', { name: '备注' })).toHaveValue('retain me');
-    await user.click(screen.getByRole('button', { name: '上移样品组' }));
-    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_2');
-    await user.click(screen.getByRole('button', { name: '移除样品行' }));
-    expect(screen.getByRole('textbox', { name: /样品名称/ })).toHaveValue('Sample_1');
+    expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_2');
+    expect(screen.getByRole('textbox', { name: 'Comments' })).toHaveValue('retain me');
+    await user.click(screen.getByRole('button', { name: 'Move sample group up' }));
+    expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_2');
+    await user.click(screen.getByRole('button', { name: 'Remove sample row' }));
+    expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
   });
 
   it.each([
@@ -740,12 +740,12 @@ describe('Method Sample Info', () => {
     const sourceCell = () => gridRow(rows[5]!.id)?.querySelector<HTMLElement>('[col-id="sequence"]');
     await waitFor(() => expect(sourceCell()).toBeInTheDocument());
     await user.click(sourceCell()!);
-    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveValue('C2');
-    await user.click(screen.getByRole('button', { name: '移除重复组（2 行）' }));
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('C2');
+    await user.click(screen.getByRole('button', { name: 'Remove group (2 rows)' }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...template, rows: [rows[0], rows[1], rows[3], rows[4]] });
     await waitFor(() => expect(gridRow(rows[1]!.id)).toHaveAttribute('aria-selected', 'true'));
-    expect(screen.getByRole('textbox', { name: '样品说明' })).toHaveValue('B1');
-    expect(screen.getByRole('textbox', { name: '因子' })).toHaveValue('-0.0000');
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('B1');
+    expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveValue('-0.0000');
   });
 
   it('shows replicate ordinals only in the required Type column without altering editor or paste values', async () => {
@@ -767,7 +767,7 @@ describe('Method Sample Info', () => {
     for (const [index, member] of rows.slice(0, 2).entries()) {
       const type = cell(member.id, 'type');
       expect(type.querySelector('[aria-hidden="true"]')).toHaveTextContent(`${index + 1}/2`);
-      expect(type).toHaveTextContent(`第 ${index + 1} 次，共 2 次`);
+      expect(type).toHaveTextContent(`, replicate ${index + 1} of 2`);
     }
     const singleton = cell(rows[2]!.id, 'type');
     expect(singleton.textContent).toBe('Sample');
@@ -793,13 +793,13 @@ describe('Method Sample Info', () => {
     await waitFor(() => expect(cell(second.row.id)).toBeInTheDocument());
     await user.click(cell(first.row.id));
 
-    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(first.row.sampleId);
+    expect(screen.getByRole('textbox', { name: 'Sample ID' })).toHaveValue(first.row.sampleId);
     await user.keyboard('{ArrowDown}');
     await act(() => new Promise<void>(resolve => setTimeout(resolve, 25)));
     expect(cell(second.row.id)).toHaveFocus();
-    expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(first.row.sampleId);
+    expect(screen.getByRole('textbox', { name: 'Sample ID' })).toHaveValue(first.row.sampleId);
     await user.click(cell(second.row.id));
-    await waitFor(() => expect(screen.getByRole('textbox', { name: '样品名称' })).toHaveValue(second.row.sampleId));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Sample ID' })).toHaveValue(second.row.sampleId));
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -812,7 +812,7 @@ describe('Method Sample Info', () => {
     const entry = (slots: number[]) => <MethodSampleInfoSection value={EMPTY_SAMPLE_TEMPLATE}
       methodType="Scan" cellSlots={slots} onChange={onChange} />;
     const { rerender } = render(entry([1, 8]));
-    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
     expect(clipboard).toHaveBeenCalledOnce();
     rerender(entry([1]));
     await act(async () => { deliver('Sample ID,Cell\nWould use stale slot,8'); await pending; });
@@ -825,21 +825,21 @@ describe('Method Sample Info', () => {
     const user = userEvent.setup();
     render(<Fixture />);
     const clipboard = vi.spyOn(navigator.clipboard, 'readText').mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
-    const manual = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
+    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
+    const manual = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
     const text = 'Factor\n1.0500\ninvalid';
-    fireEvent.change(manual.getByRole('textbox', { name: /表格数据/ }), { target: { value: text } });
-    await user.click(manual.getByRole('button', { name: /^粘贴$/ }));
+    fireEvent.change(manual.getByRole('textbox', { name: /Table data/ }), { target: { value: text } });
+    await user.click(manual.getByRole('button', { name: /^Paste$/ }));
     clipboard.mockRestore();
-    expect(await screen.findByText('1 行 · 可选默认样品')).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /粘贴第 3 行 · 因子/ }));
-    const dialog = within(await screen.findByRole('dialog', { name: '查看原始粘贴内容' }));
-    const source = dialog.getByRole('textbox', { name: /表格数据/ });
+    expect(await screen.findByText('1 rows · Optional default samples')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /Pasted row 3 · Factor/ }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Review raw pasted content' }));
+    const source = dialog.getByRole('textbox', { name: /Table data/ });
     expect(source).toHaveValue(text);
     expect(source).toHaveAttribute('readonly');
-    expect(dialog.queryByRole('button', { name: /^粘贴$/ })).not.toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: '关闭' }));
-    expect(screen.getByText('1 行 · 可选默认样品')).toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: /^Paste$/ })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(screen.getByText('1 rows · Optional default samples')).toBeInTheDocument();
   });
 
 });
@@ -860,20 +860,20 @@ it.each([
     return <MethodSampleInfoSection value={value} methodType="Scan" onChange={next => { change(next); setValue(next); }} />;
   }
   render(<Harness />);
-  await user.click(screen.getByRole('button', { name: /^新增自定义列$/u }));
-  const inspector = within(screen.getByRole('complementary', { name: '样品检查器' }));
-  const name = inspector.getByRole('textbox', { name: /^列名称/u });
+  await user.click(screen.getByRole('button', { name: /^Add custom column$/u }));
+  const inspector = within(screen.getByRole('complementary', { name: 'Sample inspector' }));
+  const name = inspector.getByRole('textbox', { name: /^Column name/u });
   if (entered) await user.type(name, entered);
   const before = change.mock.lastCall![0];
   change.mockClear();
-  await user.click(inspector.getByRole('combobox', { name: /^列用途/u }));
-  await user.click(screen.getByRole('option', { name: /^样品标签$/u }));
+  await user.click(inspector.getByRole('combobox', { name: /^Column purpose/u }));
+  await user.click(screen.getByRole('option', { name: /^Sample tag$/u }));
   expect(name).toHaveValue(expected);
   expect(change).toHaveBeenCalledTimes(1);
   const after = change.mock.lastCall![0];
   expect(after.columns.at(-1)).toEqual({ ...before.columns.at(-1), name: expected, kind: 'SampleTag', fieldType: 'Enum', choices: [] });
   if (existing) expect(after.columns[0]).toBe(other);
-  if (collision) expect(inspector.getByText('Sample Tag 已用于另一列，请输入其他列名称。')).toBeVisible();
+  if (collision) expect(inspector.getByText('Sample Tag is already used by another column. Enter a different name.')).toBeVisible();
 });
 
 it('rejects manual paste if row targets change while the dialog is open', async () => {
@@ -895,24 +895,24 @@ it('rejects manual paste if row targets change while the dialog is open', async 
   };
   try {
     await focusFirstRow();
-    await user.click(screen.getByRole('button', { name: '粘贴 Excel / CSV' }));
-    const modal = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
-    const input = modal.getByRole('textbox', { name: /表格数据/ });
+    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
+    const modal = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
+    const input = modal.getByRole('textbox', { name: /Table data/ });
     const raw = 'Factor\n2.0000\n3.0000';
     fireEvent.change(input, { target: { value: raw } });
     view.rerender(<MethodSampleInfoSection value={{...base, rows:[rows[0]!,rows[2]!,rows[1]!]}} methodType="Scan" onChange={onChange} />);
-    await user.click(modal.getByRole('button', {name:/^粘贴$/}));
+    await user.click(modal.getByRole('button', {name:/^Paste$/}));
     expect(onChange).not.toHaveBeenCalled();
     expect(input).toHaveValue(raw);
-    expect(modal.getByRole('alert')).toHaveTextContent('样品表已变化');
-    await user.click(modal.getByRole('button', {name:'取消'}));
+    expect(modal.getByRole('alert')).toHaveTextContent('Sample table changed');
+    await user.click(modal.getByRole('button', {name:'Cancel'}));
     clipboard.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
-    const pasteButton = await screen.findByRole('button', { name: '粘贴 Excel / CSV' });
+    const pasteButton = await screen.findByRole('button', { name: 'Paste Excel / CSV' });
     await focusFirstRow();
     await user.click(pasteButton);
-    const fresh = within(await screen.findByRole('dialog', { name: '从 Excel / CSV 粘贴' }));
-    fireEvent.change(fresh.getByRole('textbox', { name: /表格数据/ }), { target: { value: raw } });
-    await user.click(fresh.getByRole('button', {name:/^粘贴$/}));
+    const fresh = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
+    fireEvent.change(fresh.getByRole('textbox', { name: /Table data/ }), { target: { value: raw } });
+    await user.click(fresh.getByRole('button', {name:/^Paste$/}));
     expect(onChange).toHaveBeenCalledOnce();
     expect(onChange.mock.calls[0]?.[0].rows.map(({id, factor}: SampleTemplate['rows'][number]) => [id, factor])).toEqual([
       [rows[0]!.id, '2.0000'], [rows[2]!.id, '3.0000'], [rows[1]!.id, '1'],
@@ -950,7 +950,7 @@ it('focuses Format Table button or sample section root when locating displayColu
       locate={displayLocate}
     />,
   );
-  expect(screen.getByLabelText('冻结的样品信息')).toHaveFocus();
+  expect(screen.getByLabelText('Frozen sample information')).toHaveFocus();
 });
 
 it('resolves fallback display column path without target using template.display', () => {
