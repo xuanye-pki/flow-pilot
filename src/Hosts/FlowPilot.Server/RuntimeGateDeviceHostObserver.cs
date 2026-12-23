@@ -1,6 +1,7 @@
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Server.Hubs;
 
 internal sealed class RuntimeGateDeviceHostObserver(
     RuntimeGateState gateState,
@@ -65,6 +66,26 @@ internal sealed class RuntimeGateDeviceHostObserver(
             await WakeRecoveryAsync().ConfigureAwait(false);
             await PublishHostStatusChangedAsync(snapshot).ConfigureAwait(false);
         });
+    }
+
+    public void OnInstrumentTelemetryChanged(DeviceHostSessionSnapshot snapshot)
+    {
+        var publisher = serviceProvider.GetService<IAcquisitionEventPublisher>();
+        if (publisher is null)
+        {
+            return;
+        }
+
+        var workstation = serviceProvider.GetService<IWorkstationInstrumentService>();
+        var instrumentId = workstation is not null ? workstation.Selection.ActiveInstrumentId : defaultInstrumentId;
+        if (string.IsNullOrWhiteSpace(instrumentId))
+        {
+            return;
+        }
+
+        var targetVerified = workstation is null || snapshot.SelectedInstrumentId == instrumentId;
+        var telemetry = targetVerified ? InstrumentTelemetryMapper.Map(snapshot) : null;
+        _ = publisher.PublishInstrumentTelemetryUpdatedAsync(instrumentId, telemetry).AsTask();
     }
 
     private void EnqueueNotification(Func<Task> work)

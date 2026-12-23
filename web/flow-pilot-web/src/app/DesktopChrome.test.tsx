@@ -19,7 +19,7 @@ it('keeps browser and independent demo routes separate from the desktop host', (
 
 it('dispatches native controls and reflects the host window state', async () => {
   const user = userEvent.setup();
-  render(<DesktopChrome area="controls" />);
+  render(<DesktopChrome />);
   const controls = screen.getByRole('group', { name: '窗口控制' });
   await waitFor(() => expect(host.IsMaximised).toHaveBeenCalled());
   host.IsMaximised.mockResolvedValue(true);
@@ -30,13 +30,4 @@ it('dispatches native controls and reflects the host window state', async () => 
   expect(host.Minimise).toHaveBeenCalledOnce();
   await user.click(within(controls).getByRole('button', { name: '关闭窗口' }));
   expect(host.Close).toHaveBeenCalledOnce();
-});
-
-it('routes menu items through existing document callbacks', async () => {
-  const user = userEvent.setup();
-  const closeDocument = vi.fn();
-  render(<DesktopChrome area="menu" closeDocument={closeDocument} />);
-  await user.click(screen.getByRole('button', { name: '文件' }));
-  await user.click(screen.getByRole('menuitem', { name: '关闭当前文档' }));
-  expect(closeDocument).toHaveBeenCalledOnce();
 });

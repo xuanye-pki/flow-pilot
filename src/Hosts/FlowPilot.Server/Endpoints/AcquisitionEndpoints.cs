@@ -494,6 +494,7 @@ public static class AcquisitionEndpoints
                 BlockingReasons: blockingReasonDtos);
 
             var canAccept = serverPermit.CanAcceptNewWork && deviceHostReadiness.CanExecuteNewScan;
+            var telemetry = targetVerified ? InstrumentTelemetryMapper.Map(hostSession) : null;
 
             return Results.Ok(new SystemStatusHttpResponse(
                 InstrumentId: targetInstrumentId,
@@ -502,7 +503,8 @@ public static class AcquisitionEndpoints
                 DeviceHostReadiness: deviceHostReadiness,
                 InstrumentSelection: selection,
                 CurrentInstrument: currentInstrument is { SerialNumber: { } serialNumber } ?
-                    new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, serialNumber) : null));
+                    new CurrentInstrumentHttpResponse(currentInstrument.DisplayName, serialNumber) : null,
+                Telemetry: telemetry));
         })
         .WithName("GetSystemStatus")
         .Produces<SystemStatusHttpResponse>(StatusCodes.Status200OK);
@@ -809,7 +811,8 @@ public static class AcquisitionEndpoints
         ServerPermitHttpResponse ServerPermit,
         DeviceHostReadinessHttpResponse DeviceHostReadiness,
         WorkstationInstrumentSelection? InstrumentSelection = null,
-        CurrentInstrumentHttpResponse? CurrentInstrument = null);
+        CurrentInstrumentHttpResponse? CurrentInstrument = null,
+        InstrumentTelemetryDto? Telemetry = null);
 
     internal sealed record CurrentInstrumentHttpResponse(string? DisplayName, string SerialNumber);
 

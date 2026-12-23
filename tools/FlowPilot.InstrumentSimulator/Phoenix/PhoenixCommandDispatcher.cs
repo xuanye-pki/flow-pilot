@@ -1198,6 +1198,9 @@ internal sealed class PhoenixCommandDispatcher
                             break;
                         }
 
+                        // Keep the simulated monochromator at the last acquired wavelength after scan completion or stop.
+                        _state.SetGratingWavelength(PhoenixGratingMotorType.Grating, pt.WavelengthNm);
+
                         if (pointDelay > TimeSpan.Zero)
                         {
                             await Task.Delay(pointDelay, _options.TimeProvider, token).ConfigureAwait(false);

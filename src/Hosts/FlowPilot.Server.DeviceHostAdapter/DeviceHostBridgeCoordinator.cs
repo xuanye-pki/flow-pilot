@@ -54,6 +54,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
     private IReadOnlyList<Contracts.HostBlockingReason> _hostBlockingReasons = [];
     private uint _pendingSpoolChunks;
     private string? _activeOperationId;
+    private Contracts.DeviceInstrumentTelemetry? _telemetry;
 
     private int _inFlightRequests;
 
@@ -117,7 +118,8 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                 ActiveOperationId: _activeOperationId,
                 RecoveryRevision: _recoveryRevision,
                 RecoveryRevocationPending: _pendingRecoveryRevocations > 0,
-                SelectedInstrumentId: _reportedInstrumentId);
+                SelectedInstrumentId: _reportedInstrumentId,
+                Telemetry: _telemetry);
         }
     }
 
@@ -779,6 +781,21 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                 if (msg.PayloadCase == ControlHostMessage.PayloadOneofCase.EventNotice)
                 {
                     var notice = msg.EventNotice;
+                    if (string.Equals(notice.EventType, "InstrumentTelemetryUpdated", StringComparison.Ordinal))
+                    {
+                        lock (_stateLock)
+                        {
+                            var snap = notice.StatusSnapshot;
+                            if (snap is null || !ManagedSelection || snap.ConnectionGeneration >= _boundConnectionGeneration)
+                            {
+                                _telemetry = snap?.Telemetry is { } t ? MapTelemetry(t) : null;
+                            }
+                        }
+
+                        _gateObserver?.OnInstrumentTelemetryChanged(GetSessionSnapshot());
+                        continue;
+                    }
+
                     var isRecoveryTriggerEvent = notice.EventType is "LocalCliStopExecuted" or "LocalControlledStop" or "InstrumentDisconnected";
                     var hasSnapshot = notice.StatusSnapshot is not null;
                     string? triggerReason = null;
@@ -875,6 +892,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                     _recoveryRevision++;
                     _pendingRecoveryRevocations++;
                     _lastGateReason = "ControlStream disconnected.";
+                    _telemetry = null;
                     wasActive = true;
                 }
             }
@@ -1494,6 +1512,28 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
         _activeOperationId = snap.HasActiveOperationId && !string.IsNullOrWhiteSpace(snap.ActiveOperationId)
             ? snap.ActiveOperationId
             : null;
+        _telemetry = snap.InstrumentLinkState == InstrumentLinkState.Connected && snap.Telemetry is { } t
+            ? MapTelemetry(t)
+            : null;
+    }
+
+    private static Contracts.DeviceInstrumentTelemetry MapTelemetry(InstrumentTelemetrySnapshot snap)
+    {
+        DateTimeOffset? observedAt = snap.HasObservedAtUtc &&
+            DateTimeOffset.TryParse(snap.ObservedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+                ? parsed
+                : null;
+        return new Contracts.DeviceInstrumentTelemetry(
+            WavelengthNm: snap.HasWavelengthNm ? snap.WavelengthNm : null,
+            SampleAdc: snap.HasSampleAdc ? snap.SampleAdc : null,
+            ReferenceAdc: snap.HasReferenceAdc ? snap.ReferenceAdc : null,
+            SlitWidthNm: snap.HasSlitWidthNm ? snap.SlitWidthNm : null,
+            UvLampOn: snap.HasUvLampOn ? snap.UvLampOn : null,
+            VisibleLampOn: snap.HasVisibleLampOn ? snap.VisibleLampOn : null,
+            CellChangerPosition: snap.HasCellChangerPosition ? snap.CellChangerPosition : null,
+            CellChangerModel: snap.HasCellChangerModel ? snap.CellChangerModel : null,
+            MeasurementMode: snap.HasMeasurementMode ? snap.MeasurementMode : null,
+            ObservedAtUtc: observedAt);
     }
 
     private static string FormatInstrumentState(InstrumentStateCode state) => state switch

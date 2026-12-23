@@ -46,6 +46,11 @@ public sealed class PhoenixConnectionOptions
     public TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(3);
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(20);
     public TimeSpan IdleObservationInterval { get; set; } = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// Optional independent interval for periodic idle optical telemetry push.
+    /// When null, idle telemetry refreshes on <see cref="IdleObservationInterval"/>.
+    /// </summary>
+    public TimeSpan? TelemetryObservationInterval { get; set; }
     public TimeSpan GracefulShutdownBudget { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan FastReconnectWindow { get; set; } = TimeSpan.FromSeconds(5);
     public IReadOnlyList<TimeSpan> FastReconnectBackoffs { get; set; } =
@@ -64,6 +69,31 @@ public sealed record IdleStateObservation(
     PhoenixSystemState SystemState,
     uint ErrorCode,
     string? ErrorDetail);
+
+public sealed record PhoenixInstrumentTelemetrySnapshot(
+    double? WavelengthNm,
+    int? SampleAdc,
+    int? ReferenceAdc,
+    double? SlitWidthNm,
+    bool? UvLampOn,
+    bool? VisibleLampOn,
+    int? CellChangerPosition,
+    string? CellChangerModel,
+    string? MeasurementMode,
+    DateTimeOffset ObservedAtUtc)
+{
+    public bool HasSameReadings(PhoenixInstrumentTelemetrySnapshot? other) =>
+        other is not null &&
+        Equals(WavelengthNm, other.WavelengthNm) &&
+        SampleAdc == other.SampleAdc &&
+        ReferenceAdc == other.ReferenceAdc &&
+        Equals(SlitWidthNm, other.SlitWidthNm) &&
+        UvLampOn == other.UvLampOn &&
+        VisibleLampOn == other.VisibleLampOn &&
+        CellChangerPosition == other.CellChangerPosition &&
+        string.Equals(CellChangerModel, other.CellChangerModel, StringComparison.Ordinal) &&
+        string.Equals(MeasurementMode, other.MeasurementMode, StringComparison.Ordinal);
+}
 
 public sealed record ActivePermitBinding(
     string AccessSessionId,
@@ -179,6 +209,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private string? _activeOperationId;
     private Task? _activeScanTask;
     private Task? _idleObservationTask;
+    private Task? _telemetryObservationTask;
+    private long _lastScanTelemetryPushTicks;
     private CancellationTokenSource? _reconnectCts;
     private Task? _reconnectTask;
     private volatile bool _rebuildingSession;
@@ -194,6 +226,11 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private int _disconnectedLinkState = (int)InstrumentLinkState.ReconnectingFast;
     private PhoenixSystemState _lastObservedState = PhoenixSystemState.Idle;
     private uint _lastObservedErrorCode;
+    private PhoenixInstrumentTelemetrySnapshot? _lastTelemetry;
+    private List<int>? _cachedEntranceSlitTable;
+    private PhoenixAccessoryType? _cachedAccessoryType;
+    private List<int>? _cachedCellChangerPositions;
+    private string? _lastMeasurementMode;
 
     private PhoenixResidentSession(
         DeviceHostStore store,
@@ -255,6 +292,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     public IReadOnlyList<StartupStage> CompletedStartupStages => _completedStages;
     public PhoenixSystemState LastObservedSystemState => _lastObservedState;
     public uint LastObservedErrorCode => _lastObservedErrorCode;
+    public PhoenixInstrumentTelemetrySnapshot? LastTelemetry => Volatile.Read(ref _lastTelemetry);
 
     public string? ActiveOperationId
     {
@@ -393,8 +431,85 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
     public event Action<string, string, uint, string?>? HostEventEmitted;
     public event Action? StatusSnapshotChanged;
+    public event Action? TelemetryChanged;
 
     private void NotifyStatusSnapshotChanged() => StatusSnapshotChanged?.Invoke();
+    private void NotifyTelemetryChanged() => TelemetryChanged?.Invoke();
+
+    private void ClearTelemetryCache(bool notify = true)
+    {
+        _cachedEntranceSlitTable = null;
+        _cachedAccessoryType = null;
+        _cachedCellChangerPositions = null;
+        var previous = Interlocked.Exchange(ref _lastTelemetry, null);
+        if (notify && previous is not null)
+        {
+            NotifyTelemetryChanged();
+        }
+    }
+
+    private void PublishOpticalSetupTelemetry(
+        double? slitWidthNm,
+        bool? uvLampOn,
+        bool? visibleLampOn,
+        int? sampleAdc,
+        int? referenceAdc,
+        string? measurementMode)
+    {
+        var prev = Volatile.Read(ref _lastTelemetry);
+        var updated = new PhoenixInstrumentTelemetrySnapshot(
+            WavelengthNm: prev?.WavelengthNm,
+            SampleAdc: sampleAdc ?? prev?.SampleAdc,
+            ReferenceAdc: referenceAdc ?? prev?.ReferenceAdc,
+            SlitWidthNm: slitWidthNm ?? prev?.SlitWidthNm,
+            UvLampOn: uvLampOn ?? prev?.UvLampOn,
+            VisibleLampOn: visibleLampOn ?? prev?.VisibleLampOn,
+            CellChangerPosition: prev?.CellChangerPosition,
+            CellChangerModel: prev?.CellChangerModel,
+            MeasurementMode: measurementMode ?? prev?.MeasurementMode ?? _lastMeasurementMode,
+            ObservedAtUtc: _timeProvider.GetUtcNow());
+        Volatile.Write(ref _lastTelemetry, updated);
+        Volatile.Write(ref _lastScanTelemetryPushTicks, _timeProvider.GetTimestamp());
+        NotifyTelemetryChanged();
+    }
+
+    private void PublishScanPointTelemetry(WavelengthPoint point, bool force)
+    {
+        var nowTicks = _timeProvider.GetTimestamp();
+        if (!force)
+        {
+            var lastTicks = Volatile.Read(ref _lastScanTelemetryPushTicks);
+            if (lastTicks > 0 && _timeProvider.GetElapsedTime(lastTicks, nowTicks) < TimeSpan.FromMilliseconds(200))
+            {
+                return;
+            }
+        }
+
+        var prev = Volatile.Read(ref _lastTelemetry);
+        var wl = float.IsFinite(point.WavelengthNm) ? Math.Round(point.WavelengthNm, 4) : (double?)null;
+        var updated = new PhoenixInstrumentTelemetrySnapshot(
+            WavelengthNm: wl,
+            SampleAdc: point.SampleAdc,
+            ReferenceAdc: point.ReferenceAdc,
+            SlitWidthNm: prev?.SlitWidthNm,
+            UvLampOn: prev?.UvLampOn,
+            VisibleLampOn: prev?.VisibleLampOn,
+            CellChangerPosition: prev?.CellChangerPosition,
+            CellChangerModel: prev?.CellChangerModel,
+            MeasurementMode: prev?.MeasurementMode ?? _lastMeasurementMode,
+            ObservedAtUtc: _timeProvider.GetUtcNow());
+        Volatile.Write(ref _lastTelemetry, updated);
+        Volatile.Write(ref _lastScanTelemetryPushTicks, nowTicks);
+        NotifyTelemetryChanged();
+    }
+    private static double? MapSlitBandwidthNm(int positionIndex) => positionIndex switch
+    {
+        0 => 0.5,
+        1 => 1.0,
+        2 => 2.0,
+        3 => 4.0,
+        _ => null,
+    };
 
     public Task<HostExecutionEligibilityResult> EvaluateExecutionEligibilityAsync(
         CancellationToken cancellationToken = default)
@@ -527,6 +642,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             {
                 session.SetAcceptanceGate(false);
                 session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
+                if (options.TelemetryObservationInterval is { } awaitInterval && awaitInterval > TimeSpan.Zero)
+                {
+                    session._telemetryObservationTask = session.RunTelemetryObservationLoopAsync(awaitInterval, session._idleObservationCts.Token);
+                }
                 return session;
             }
 
@@ -569,6 +688,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             }
 
             session._idleObservationTask = session.RunIdleObservationLoopAsync(session._idleObservationCts.Token);
+            if (options.TelemetryObservationInterval is { } telemetryInterval && telemetryInterval > TimeSpan.Zero)
+            {
+                session._telemetryObservationTask = session.RunTelemetryObservationLoopAsync(telemetryInterval, session._idleObservationCts.Token);
+            }
             return session;
         }
         catch
@@ -587,13 +710,48 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             {
                 if (!_shuttingDown && ActiveOperationId is null && IsConnected)
                 {
-                    await ObserveIdleSystemStateAsync(cancellationToken).ConfigureAwait(false);
+                    var observation = await ObserveIdleSystemStateAsync(cancellationToken).ConfigureAwait(false);
+                    if (_options.TelemetryObservationInterval is null &&
+                        observation.Succeeded &&
+                        observation.SystemState == PhoenixSystemState.Idle &&
+                        !_shuttingDown &&
+                        ActiveOperationId is null &&
+                        IsConnected &&
+                        !_idleTimeoutHold &&
+                        !_rebuildingSession)
+                    {
+                        await ObserveIdleTelemetryAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Normal session shutdown cancels any pending observation before closing the transport.
+        }
+    }
+
+    private async Task RunTelemetryObservationLoopAsync(TimeSpan interval, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!_shuttingDown &&
+                    ActiveOperationId is null &&
+                    IsConnected &&
+                    !_idleTimeoutHold &&
+                    !_rebuildingSession &&
+                    _lastObservedState == PhoenixSystemState.Idle)
+                {
+                    await ObserveIdleTelemetryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal session shutdown cancels periodic telemetry polling.
         }
     }
 
@@ -759,6 +917,233 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Reads idle optical telemetry (wavelength, ADC pair, slit width, lamp states, linear cell changer position)
+    /// over the shared serial channel. Non-disconnect errors leave individual fields null and never trigger
+    /// blind reconnects or PollingTimeoutHold.
+    /// </summary>
+    public async Task<PhoenixInstrumentTelemetrySnapshot?> ObserveIdleTelemetryAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (_shuttingDown || _rebuildingSession || ActiveOperationId is not null || !IsConnected || _idleTimeoutHold)
+        {
+            return LastTelemetry;
+        }
+
+        var confirmedDisconnect = false;
+        PhoenixInstrumentTelemetrySnapshot? updated = null;
+
+        await _serialChannel.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_shuttingDown || _rebuildingSession || ActiveOperationId is not null || !IsConnected || _idleTimeoutHold)
+            {
+                return LastTelemetry;
+            }
+
+            double? wavelengthNm = null;
+            var wlExchange = await _transport.SendSingleResponseAsync(
+                PhoenixCommandIds.GetGratingWavelength,
+                [(byte)PhoenixGratingMotorType.Grating],
+                _options.CommandTimeout,
+                cancellationToken).ConfigureAwait(false);
+            if (wlExchange.Disconnected || !IsConnected)
+            {
+                confirmedDisconnect = true;
+            }
+            else if (wlExchange.Succeeded && wlExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+            {
+                var wl = BinaryPrimitives.ReadSingleLittleEndian(wlExchange.FinalResponse.Data);
+                if (float.IsFinite(wl))
+                {
+                    wavelengthNm = Math.Round(wl, 4);
+                }
+            }
+
+            int? sampleAdc = null;
+            int? referenceAdc = null;
+            if (!confirmedDisconnect)
+            {
+                var pointExchange = await _transport.SendSingleResponseAsync(
+                    PhoenixCommandIds.ReadPoint,
+                    arguments: null,
+                    _options.CommandTimeout,
+                    cancellationToken).ConfigureAwait(false);
+                if (pointExchange.Disconnected || !IsConnected)
+                {
+                    confirmedDisconnect = true;
+                }
+                else if (pointExchange.Succeeded && pointExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 8 })
+                {
+                    (sampleAdc, referenceAdc) = PhoenixPayloadCodec.DecodePointPair(pointExchange.FinalResponse.Data);
+                }
+            }
+
+            double? slitWidthNm = null;
+            if (!confirmedDisconnect)
+            {
+                if (_cachedEntranceSlitTable is null)
+                {
+                    var tableExchange = await _transport.SendSingleResponseAsync(
+                        PhoenixCommandIds.ReadPositionIndex,
+                        [(byte)PhoenixMotorType.EntranceSlit],
+                        _options.CommandTimeout,
+                        cancellationToken).ConfigureAwait(false);
+                    if (tableExchange.Disconnected || !IsConnected)
+                    {
+                        confirmedDisconnect = true;
+                    }
+                    else if (tableExchange.Succeeded && tableExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+                    {
+                        _cachedEntranceSlitTable = PhoenixPayloadCodec.DecodeInt32List(tableExchange.FinalResponse.Data);
+                    }
+                }
+
+                if (!confirmedDisconnect && _cachedEntranceSlitTable is { Count: > 0 } slitTable)
+                {
+                    var stepExchange = await _transport.SendSingleResponseAsync(
+                        PhoenixCommandIds.GetMotorCurrentSteps,
+                        [(byte)PhoenixMotorType.EntranceSlit],
+                        _options.CommandTimeout,
+                        cancellationToken).ConfigureAwait(false);
+                    if (stepExchange.Disconnected || !IsConnected)
+                    {
+                        confirmedDisconnect = true;
+                    }
+                    else if (stepExchange.Succeeded && stepExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+                    {
+                        var step = BinaryPrimitives.ReadInt32LittleEndian(stepExchange.FinalResponse.Data);
+                        var idx = slitTable.IndexOf(step);
+                        if (idx >= 0)
+                        {
+                            slitWidthNm = MapSlitBandwidthNm(idx);
+                        }
+                    }
+                }
+            }
+
+            bool? uvLampOn = null;
+            bool? visibleLampOn = null;
+            if (!confirmedDisconnect)
+            {
+                var lampExchange = await _transport.SendSingleResponseAsync(
+                    PhoenixCommandIds.GetLampState,
+                    arguments: null,
+                    _options.CommandTimeout,
+                    cancellationToken).ConfigureAwait(false);
+                if (lampExchange.Disconnected || !IsConnected)
+                {
+                    confirmedDisconnect = true;
+                }
+                else if (lampExchange.Succeeded && lampExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 1 })
+                {
+                    var mask = lampExchange.FinalResponse.Data[0];
+                    uvLampOn = (mask & 0x01) != 0;
+                    visibleLampOn = (mask & 0x02) != 0;
+                }
+            }
+
+            int? cellChangerPosition = null;
+            string? cellChangerModel = null;
+            if (!confirmedDisconnect)
+            {
+                if (_cachedAccessoryType is null)
+                {
+                    var accExchange = await _transport.SendSingleResponseAsync(
+                        PhoenixCommandIds.GetAccessoryType,
+                        arguments: null,
+                        _options.CommandTimeout,
+                        cancellationToken).ConfigureAwait(false);
+                    if (accExchange.Disconnected || !IsConnected)
+                    {
+                        confirmedDisconnect = true;
+                    }
+                    else if (accExchange.Succeeded && accExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 2 })
+                    {
+                        _cachedAccessoryType = (PhoenixAccessoryType)BinaryPrimitives.ReadInt16LittleEndian(accExchange.FinalResponse.Data);
+                    }
+                }
+
+                if (!confirmedDisconnect && _cachedAccessoryType is PhoenixAccessoryType.CellChanger6Plus1 or PhoenixAccessoryType.CellChanger8Plus1)
+                {
+                    cellChangerModel = _cachedAccessoryType == PhoenixAccessoryType.CellChanger8Plus1 ? "8+1" : "6+1";
+                    if (_cachedCellChangerPositions is null)
+                    {
+                        var posExchange = await _transport.SendSingleResponseAsync(
+                            PhoenixCommandIds.LinearAccessoryGetPositions,
+                            arguments: null,
+                            _options.CommandTimeout,
+                            cancellationToken).ConfigureAwait(false);
+                        if (posExchange.Disconnected || !IsConnected)
+                        {
+                            confirmedDisconnect = true;
+                        }
+                        else if (posExchange.Succeeded && posExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+                        {
+                            _cachedCellChangerPositions = PhoenixPayloadCodec.DecodeInt32List(posExchange.FinalResponse.Data);
+                        }
+                    }
+
+                    if (!confirmedDisconnect && _cachedCellChangerPositions is { Count: > 0 } positions)
+                    {
+                        var stepExchange = await _transport.SendSingleResponseAsync(
+                            PhoenixCommandIds.LinearAccessoryGetCurrentStep,
+                            arguments: null,
+                            _options.CommandTimeout,
+                            cancellationToken).ConfigureAwait(false);
+                        if (stepExchange.Disconnected || !IsConnected)
+                        {
+                            confirmedDisconnect = true;
+                        }
+                        else if (stepExchange.Succeeded && stepExchange.FinalResponse is { ResponseType: PhoenixResponseType.Success, Data.Length: >= 4 })
+                        {
+                            var currentStep = BinaryPrimitives.ReadInt32LittleEndian(stepExchange.FinalResponse.Data);
+                            var idx = positions.IndexOf(currentStep);
+                            if (idx >= 0)
+                            {
+                                cellChangerPosition = idx + 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!confirmedDisconnect)
+            {
+                updated = new PhoenixInstrumentTelemetrySnapshot(
+                    WavelengthNm: wavelengthNm,
+                    SampleAdc: sampleAdc,
+                    ReferenceAdc: referenceAdc,
+                    SlitWidthNm: slitWidthNm,
+                    UvLampOn: uvLampOn,
+                    VisibleLampOn: visibleLampOn,
+                    CellChangerPosition: cellChangerPosition,
+                    CellChangerModel: cellChangerModel,
+                    MeasurementMode: _lastMeasurementMode,
+                    ObservedAtUtc: _timeProvider.GetUtcNow());
+                Interlocked.Exchange(ref _lastTelemetry, updated);
+            }
+        }
+        finally
+        {
+            _serialChannel.Release();
+        }
+
+        if (confirmedDisconnect)
+        {
+            ClearTelemetryCache(notify: true);
+            await HandleDetectedDisconnectAsync(wasIdleObservation: true, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+
+        if (updated is not null)
+        {
+            NotifyTelemetryChanged();
+        }
+
+        return updated;
     }
 
     public async Task<PassiveScanDispatchOutcome> DispatchPassiveScanAsync(
@@ -1502,6 +1887,18 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             }
         }
 
+        if (_telemetryObservationTask is not null)
+        {
+            try
+            {
+                await _telemetryObservationTask.WaitAsync(budgetCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (budgetCts.IsCancellationRequested)
+            {
+                // The remaining shutdown steps share this same bounded budget.
+            }
+        }
+
         var activeOp = ActiveOperationId;
         Task? activeTask;
         lock (_activeOpSync)
@@ -1724,6 +2121,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         _lastObservedErrorCode = BinaryPrimitives.ReadUInt32LittleEndian(stateExchange.FinalResponse.Data.AsSpan(1, 4));
         _pollingTimeoutHold = false;
         _idleTimeoutHold = false;
+        ClearTelemetryCache(notify: false);
         await Journal.IncrementConnectionGenerationAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -1768,6 +2166,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
+        ClearTelemetryCache(notify: false);
         StartInProcessReconnectLoop();
     }
 
@@ -2187,6 +2586,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                                 nextChunkIndex++;
                                 nextPointIndex = decodedFinal.StartIndex + (uint)decodedFinal.Points.Count;
+                                PublishScanPointTelemetry(decodedFinal.Points[^1], force: true);
                             }
                             catch (Exception ex)
                             {
@@ -2330,6 +2730,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
                     nextChunkIndex++;
                     nextPointIndex = decoded.StartIndex + (uint)decoded.Points.Count;
+                    PublishScanPointTelemetry(decoded.Points[^1], force: false);
 
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
@@ -2484,6 +2885,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 _pollingTimeoutHold = false;
                 _idleTimeoutHold = false;
                 _hardwareIdentityMismatch = false;
+                ClearTelemetryCache(notify: true);
 
                 try
                 {
@@ -2674,6 +3076,7 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 Volatile.Write(ref _selectedTarget, target);
                 HardwareIdentity = null;
                 _hardwareIdentityMismatch = false;
+                ClearTelemetryCache(notify: true);
                 try
                 {
                     await ConnectLoginAndVerifyAsync(ct).ConfigureAwait(false);
@@ -3298,14 +3701,8 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
         }
 
         verifiedSlitPositionIndex = entPosIdx;
-        verifiedSlitBandwidthNm = entPosIdx switch
-        {
-            0 => 0.5,
-            1 => 1.0,
-            2 => 2.0,
-            3 => 4.0,
-            _ => null,
-        };
+        verifiedSlitBandwidthNm = MapSlitBandwidthNm(entPosIdx);
+        _lastMeasurementMode = optical.MeasurementMode;
         if (verifiedSlitBandwidthNm is null)
         {
             unverifiedFields.Add("slitBandwidthNm");
@@ -3424,6 +3821,13 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
 
         baselineOrReferenceVerified = true;
         stage = "ScanExecution";
+        PublishOpticalSetupTelemetry(
+            verifiedSlitBandwidthNm,
+            verifiedUvLampEnabled,
+            verifiedVisibleLampEnabled,
+            sampleAdc,
+            referenceAdc,
+            optical.MeasurementMode);
         var verifiedEvidence = BuildEvidence(null);
         await Journal.UpdateOperationOpticalEvidenceAsync(
             command.OperationId,

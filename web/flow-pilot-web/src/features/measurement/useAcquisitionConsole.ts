@@ -17,7 +17,7 @@ import {
   type ArtifactInfo,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
-import type { ConfirmRecoveryPayload, SystemStatusResponse } from './recoveryTypes';
+import type { ConfirmRecoveryPayload, InstrumentTelemetry, SystemStatusResponse } from './recoveryTypes';
 
 export interface AcquisitionClients {
   apiClient?: FlowPilotApiClient;
@@ -108,6 +108,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
   const [serverReachable, setServerReachable] = useState(true);
   const [realtimeState, setRealtimeState] = useState<SignalRConnectionState>('connecting');
   const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
+  const [instrumentTelemetry, setInstrumentTelemetry] = useState<InstrumentTelemetry | null>(null);
   const [registeredInstruments, setRegisteredInstruments] = useState<RegisteredInstrument[]>([]);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -227,11 +228,17 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       if (statusResult.status === 'fulfilled') {
         setServerReachable(true);
         setSystemStatus(statusResult.value);
+        setInstrumentTelemetry(
+          statusResult.value.deviceHostReadiness.instrumentLinkState === 'CONNECTED'
+            ? (statusResult.value.telemetry ?? null)
+            : null,
+        );
         setStatusError(null);
         instrumentIdRef.current = statusResult.value.instrumentId;
       } else {
         setServerReachable(statusResult.reason instanceof ApiError);
         setSystemStatus(null);
+        setInstrumentTelemetry(null);
         setStatusError(formatError(statusResult.reason));
       }
 
@@ -363,6 +370,15 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       }
     });
 
+    const unsubTelemetry = realtime.onInstrumentTelemetryUpdated?.((evt) => {
+      if (disposed) {
+        return;
+      }
+      if (!instrumentIdRef.current || evt.instrumentId === instrumentIdRef.current) {
+        setInstrumentTelemetry(evt.telemetry ?? null);
+      }
+    }) ?? (() => {});
+
     const unsubReconnecting = realtime.onReconnecting(() => {
       if (!disposed) {
         setRealtimeState('reconnecting');
@@ -423,6 +439,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
       unsubAcq();
       unsubChunk();
       unsubStatus();
+      unsubTelemetry();
       unsubReconnecting();
       unsubReconnected();
       unsubClose();
@@ -682,7 +699,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
   }
 
   return {
-    api, serverReachable, realtimeState, systemStatus, statusError, registeredInstruments, setRegisteredInstruments,
+    api, serverReachable, realtimeState, systemStatus, instrumentTelemetry, statusError, registeredInstruments, setRegisteredInstruments,
     acquisitions, totalCount, historyError, selectedDetail, spectrum, artifactInfo, isLivePreview,
     activeAcquisition, starting, stopping, actionError, actionNotice, pendingUnknownScan, reconcilingPendingScan,
     confirming, confirmError, rebuilding, rebuildError,

@@ -245,9 +245,9 @@
 
 /* In Wails only the blank caption area handles Windows drag hit testing. */
 .wb-top[data-desktop] { justify-content: flex-start; padding-inline-end: 0; app-region: no-drag; }
-.wb-desktop-drag { flex: 1; min-width: var(--wb-activity); align-self: stretch; user-select: none; app-region: drag; }
-.wb-desktop-menu, .wb-desktop-controls { display: flex; align-self: stretch; flex: none; app-region: no-drag; }
-.wb-desktop-menu .MuiButton-root { min-width: var(--wb-activity); white-space: nowrap; }
+.wb-desktop-drag { flex: 0 1 32px; min-width: 24px; align-self: stretch; user-select: none; app-region: drag; }
+.wb-telemetry-interactive, .wb-desktop-controls { app-region: no-drag; }
+.wb-desktop-controls { display: flex; align-self: stretch; flex: none; }
 .wb-desktop-controls .MuiIconButton-root { align-self: stretch; width: var(--wb-activity); border-radius: 0; }
 .wb-desktop-controls .MuiIconButton-root:last-child:hover { color: var(--wb-on-brand); background: var(--wb-danger); }
 .wb-desktop-controls .MuiIconButton-root svg { font-size: var(--wb-toolbar-icon); }

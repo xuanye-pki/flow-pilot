@@ -105,6 +105,15 @@ it('renders the brand logo image instead of an icon fallback in the workbench he
   expect(mark).not.toBeNull();
   const logo = mark?.querySelector('img');
   expect(logo).not.toBeNull();
-  expect(logo?.getAttribute('src')).toBeTruthy();
+  expect(mark?.querySelector('img')?.getAttribute('src')).toBeTruthy();
   expect(mark?.querySelector('svg')).toBeNull();
+});
+
+it('replaces the top desktop menu bar with the instrument status readout area', async () => {
+  render(<Workbench offlineWorkflow />);
+  await screen.findByRole('toolbar', { name: '工作流命令' }, { timeout: 5_000 });
+  const banner = document.querySelector<HTMLElement>('header.wb-top');
+  expect(banner).not.toBeNull();
+  expect(within(banner!).queryByRole('navigation', { name: '桌面菜单' })).not.toBeInTheDocument();
+  expect(within(banner!).getByRole('status', { name: '仪器状态' })).toBeInTheDocument();
 });

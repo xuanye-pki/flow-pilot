@@ -1272,6 +1272,66 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
         Assert.Equal(0u, record.ObservedPoints);
     }
 
+    [Fact]
+    public async Task ObserveIdleTelemetryAsyncReadsOpticalStateAndClearsOnDisconnect()
+    {
+        var sim = StartSimulator(
+            out var faults,
+            opts => opts.AttachedAccessory = AttachedAccessoryMode.LinearCellChanger);
+
+        sim.State.SetGratingWavelength(PhoenixGratingMotorType.Grating, 260.25f);
+        sim.State.MoveMotorPositionIndex(PhoenixMotorType.EntranceSlit, 1); // 1.0 nm
+        sim.State.SetLampState(PhoenixLampType.Deuterium, PhoenixSwitchState.On);
+        sim.State.SetLampState(PhoenixLampType.Tungsten, PhoenixSwitchState.Off);
+        Assert.True(sim.State.TryMoveLinearAccessoryPositionIndex(2)); // Position 3 (1-based)
+
+        var dbPath = Path.Combine(_tempDir, "idle-telemetry.db");
+        using var heldLock = AcquireTempLock(dbPath);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                Host = "127.0.0.1",
+                Port = sim.Port,
+                ExpectedSerialNumber = "SIM-L35-001",
+                ExpectedModel = "GA",
+                CommandTimeout = TimeSpan.FromMilliseconds(500),
+                IdleObservationInterval = TimeSpan.FromSeconds(30),
+            });
+
+        var telemetryChangedCount = 0;
+        session.TelemetryChanged += () => Interlocked.Increment(ref telemetryChangedCount);
+
+        var telemetry = await session.ObserveIdleTelemetryAsync();
+        Assert.NotNull(telemetry);
+        Assert.Equal(260.25, telemetry!.WavelengthNm);
+        Assert.NotNull(telemetry.SampleAdc);
+        Assert.NotNull(telemetry.ReferenceAdc);
+        Assert.Equal(1.0, telemetry.SlitWidthNm);
+        Assert.True(telemetry.UvLampOn);
+        Assert.False(telemetry.VisibleLampOn);
+        Assert.Equal(3, telemetry.CellChangerPosition);
+        Assert.NotNull(telemetry.CellChangerModel);
+        Assert.Equal(1, telemetryChangedCount);
+
+        // Single optical command timeout must NOT trigger PollingTimeoutHold or disconnect TCP.
+        faults.InjectCommandFault(PhoenixCommandIds.GetLampState, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
+        var partialTelemetry = await session.ObserveIdleTelemetryAsync();
+        Assert.NotNull(partialTelemetry);
+        Assert.Null(partialTelemetry!.UvLampOn);
+        Assert.Null(partialTelemetry.VisibleLampOn);
+        Assert.Equal(260.25, partialTelemetry.WavelengthNm);
+        Assert.True(session.IsConnected);
+        Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
+
+        // Simulated disconnect during idle observation clears cached telemetry.
+        faults.InjectCommandFault(PhoenixCommandIds.GetSysState, new CommandFaultRule(DisconnectAfterAck: true, RemainingCount: 1));
+        var disconnectedObs = await session.ObserveIdleSystemStateAsync();
+        Assert.False(disconnectedObs.Succeeded);
+        Assert.Null(session.LastTelemetry);
+    }
+
     private sealed class PausingJournalDecorator(
         ICommandJournal inner,
         TaskCompletionSource entered,

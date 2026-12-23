@@ -1,6 +1,9 @@
 import type { components } from '../../infrastructure/http/generated/schema';
 
 export type DeviceHardwareIdentity = components['schemas']['DeviceHardwareIdentity'];
+export type InstrumentCellChangerTelemetry = components['schemas']['InstrumentCellChangerTelemetryDto'];
+export type InstrumentTelemetryAccessories = components['schemas']['InstrumentTelemetryAccessoriesDto'];
+export type InstrumentTelemetry = components['schemas']['InstrumentTelemetryDto'];
 
 export type InstrumentLinkState =
   | 'UNSPECIFIED'

@@ -17,6 +17,7 @@ public static class AcquisitionHubEvents
     public const string AcquisitionUpdated = "AcquisitionUpdated";
     public const string SpectrumChunkStaged = "SpectrumChunkStaged";
     public const string SystemStatusChanged = "SystemStatusChanged";
+    public const string InstrumentTelemetryUpdated = "InstrumentTelemetryUpdated";
 }
 
 public sealed record AcquisitionUpdatedHubEvent(
@@ -50,6 +51,31 @@ public sealed record SystemStatusChangedHubEvent(
     string GateState,
     string? Reason,
     DateTimeOffset TimestampUtc);
+
+public sealed record InstrumentTelemetryUpdatedHubEvent(
+    string InstrumentId,
+    InstrumentTelemetryDto? Telemetry,
+    DateTimeOffset TimestampUtc);
+
+public sealed record InstrumentCellChangerTelemetryDto(
+    int? Position,
+    string? Model);
+
+public sealed record InstrumentTelemetryAccessoriesDto(
+    InstrumentCellChangerTelemetryDto? CellChanger = null);
+
+public sealed record InstrumentTelemetryDto(
+    double? WavelengthNm,
+    double? MeasurementValue,
+    string OrdinateUnit,
+    int? SampleAdc,
+    int? ReferenceAdc,
+    double? SlitWidthNm,
+    string SlitUnit,
+    bool? UvLampOn,
+    bool? VisibleLampOn,
+    InstrumentTelemetryAccessoriesDto? Accessories = null,
+    DateTimeOffset? ObservedAtUtc = null);
 
 /// <summary>
 /// Non-authoritative real-time SignalR hub (WebSocket transport) for acquisition progress,
