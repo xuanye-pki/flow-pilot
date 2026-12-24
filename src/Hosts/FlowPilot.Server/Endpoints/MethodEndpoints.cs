@@ -27,6 +27,7 @@ public static class MethodEndpoints
         group.MapProcessingPreview();
         group.MapEquationPreview();
         MapArchive(group);
+        MapLifecycle(group);
 
         group.MapGet("/capabilities/lambda35-peak", (HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
@@ -546,6 +547,72 @@ public static class MethodEndpoints
             .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
     }
 
+    private static void MapLifecycle(RouteGroupBuilder group)
+    {
+        group.MapPost("/{methodId:guid}/lifecycle", async (
+            Guid methodId,
+            MethodLifecycleTransitionRequest request,
+            HttpContext context,
+            [FromServices] IWavelengthScanMethods methods,
+            CancellationToken ct) =>
+        {
+            var principal = VerifiedPrincipal(context);
+            if (principal is null && HasAuthenticatedIdentity(context))
+                return CommandIdentityRequired();
+
+            var result = await methods.TransitionLifecycleAsync(
+                methodId,
+                request,
+                ct,
+                AuthenticatedActor(context),
+                principal);
+
+            if (result.NotFound)
+                return MethodNotFound();
+            if (result.Archived)
+                return Results.Conflict(new ApiErrorResponse("MethodArchived", "已归档的方法不能执行生命周期操作。"));
+            if (result.RequestConflict)
+                return Results.Conflict(new MethodLifecycleConflict("MethodLifecycleRequestConflict", "此请求标识已用于不同的生命周期操作。"));
+            if (result.VersionConflict && result.CurrentMethod is { } stale)
+                return Results.Conflict(new MethodLifecycleConflict(
+                    "MethodLifecycleVersionConflict",
+                    "方法版本或草稿版本已变更，请刷新后重试。",
+                    stale.MethodVersion,
+                    stale.DraftVersion,
+                    stale.LifecycleStatus,
+                    stale));
+            if (result.InvalidTransition && result.CurrentMethod is { } current)
+                return Results.Conflict(new MethodLifecycleConflict(
+                    "MethodLifecycleInvalidTransition",
+                    "当前方法状态不支持此生命周期操作。",
+                    current.MethodVersion,
+                    current.DraftVersion,
+                    current.LifecycleStatus,
+                    current));
+            if (result.Method is { } method && result.Event is { } auditEvent)
+                return Results.Ok(new MethodLifecycleTransitionResponse(method, auditEvent));
+
+            return Results.BadRequest(new MethodValidationError("InvalidMethodLifecycleTransition", result.Issues ?? []));
+        })
+            .WithName("TransitionMethodLifecycle")
+            .Produces<MethodLifecycleTransitionResponse>()
+            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<MethodLifecycleConflict>(StatusCodes.Status409Conflict);
+
+        group.MapGet("/{methodId:guid}/lifecycle-events", async (
+            Guid methodId,
+            [FromServices] IWavelengthScanMethods methods,
+            CancellationToken ct) =>
+            await methods.ListLifecycleEventsAsync(methodId, ct) is { } events
+                ? Results.Ok(events)
+                : MethodNotFound())
+            .WithName("ListMethodLifecycleEvents")
+            .Produces<IReadOnlyList<MethodLifecycleEvent>>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+    }
+
     private static ClaimsIdentity? MethodFolderAdministrator(ClaimsPrincipal principal) =>
         principal.Identities.FirstOrDefault(identity =>
             identity.IsAuthenticated && identity.HasClaim(identity.RoleClaimType, MethodFolderAdministratorRole));
@@ -627,4 +694,16 @@ public static class MethodEndpoints
         string Code,
         long CurrentDraftVersion,
         WavelengthScanMethodDetail CurrentDraft);
+
+    public sealed record MethodLifecycleConflict(
+        string Code,
+        string Message,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? CurrentMethodVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        long? CurrentDraftVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? CurrentLifecycleStatus = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        WavelengthScanMethodDetail? CurrentMethod = null);
 }

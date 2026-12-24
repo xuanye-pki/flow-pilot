@@ -384,4 +384,11 @@ public interface IWavelengthScanMethods
     Task<MethodLibraryResult<MethodArchiveSource>> GetArchiveSourceAsync(Guid methodId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodArchiveReceipt>> ArchiveMethodAsync(Guid methodId, MethodArchiveVersion expected, string actor, CancellationToken ct = default);
     Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<MethodLifecycleTransitionResult> TransitionLifecycleAsync(
+        Guid methodId,
+        MethodLifecycleTransitionRequest request,
+        CancellationToken ct = default,
+        string? authenticatedActorName = null,
+        MethodVerifiedPrincipal? principal = null);
+    Task<IReadOnlyList<MethodLifecycleEvent>?> ListLifecycleEventsAsync(Guid methodId, CancellationToken ct = default);
 }

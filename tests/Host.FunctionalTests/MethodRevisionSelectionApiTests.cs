@@ -1067,7 +1067,7 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0033_method_lifecycle.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0033_method_lifecycle.sql", "0034_method_lifecycle_audit.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
@@ -1381,6 +1381,9 @@ public sealed class MethodRevisionSelectionApiTests
             return Task.FromResult(new DeviceCommandDispatchResult(
                 request.OperationId, request.DeviceCommandId, DeviceCommandStatus.Accepted, 1, 1, DeviceOperationState.InFlight, 0, null));
         }
+
+        public Task<DeviceCommandDispatchResult> DispatchAutoZeroAsync(AutoZeroCommandRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

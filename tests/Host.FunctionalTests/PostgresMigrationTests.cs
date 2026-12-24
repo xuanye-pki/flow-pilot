@@ -65,6 +65,20 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
+    public void EmbeddedMigrationsInclude0034MethodLifecycleAudit()
+    {
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0034_method_lifecycle_audit.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Contains("methods.method_lifecycle_events", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ux_method_lifecycle_events_request_id", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("action IN ('lock', 'unlock', 'review', 'approve')", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task MigrationsRejectNonServerLock()
     {
         var hostLockOptions = new SingleInstanceLockOptions
@@ -131,6 +145,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0031_method_concurrency_receipts.sql",
             "0032_method_library_examples.sql",
             "0033_method_lifecycle.sql",
+            "0034_method_lifecycle_audit.sql",
         ];
 
         // First run applies all migrations.

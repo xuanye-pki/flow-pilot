@@ -43,6 +43,8 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/instruments/selection", "put", "200");
             AssertEndpointOperation(paths, "/api/instruments/selection", "delete", "200");
             AssertEndpointOperation(paths, "/api/instruments/test-connection", "post", "200");
+            AssertEndpointOperation(paths, "/api/instruments/autozero", "post", "200");
+            AssertEndpointOperation(paths, "/api/instruments/autozero", "post", "409");
             AssertEndpointOperation(paths, "/api/instruments/{instrumentId}/default", "put", "200");
             AssertEndpointOperation(paths, "/api/instruments/{instrumentId}", "delete", "204");
             AssertEndpointOperation(paths, "/api/workflows/chianti/draft", "get", "200");
@@ -68,6 +70,9 @@ public sealed class OpenApiContractTests
             AssertEndpointOperation(paths, "/api/methods/{methodId}/draft", "put", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/validate", "post", "200");
             AssertEndpointOperation(paths, "/api/methods/{methodId}/revisions", "post", "201");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/lifecycle", "post", "200");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/lifecycle", "post", "409");
+            AssertEndpointOperation(paths, "/api/methods/{methodId}/lifecycle-events", "get", "200");
             AssertEndpointOperation(paths, "/api/methods/revisions", "get", "200");
             AssertEndpointOperation(paths, "/api/scientific-calculations/configs", "get", "200");
             AssertEndpointOperation(paths, "/api/scientific-calculations", "post", "403");

@@ -1,3 +1,4 @@
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Methods.Domain;
 
 namespace Methods.Tests;
@@ -302,5 +303,75 @@ public sealed class MethodLifecycleTests
         Assert.Equal(new MethodLifecycle("unlocked", 4), unlockedV4);
 
         Assert.Equal(new MethodLifecycle("draft", 1), draft);
+    }
+
+    [Fact]
+    public void ValidateTransitionRequest_AcceptsPreSecurityAndVerifiedIdentities()
+    {
+        var req = new MethodLifecycleTransitionRequest(
+            Action: " lock ",
+            ExpectedMethodVersion: 1,
+            ExpectedDraftVersion: 2,
+            Reason: " Ready for review ",
+            ActorName: " Alice ",
+            RequestId: Guid.NewGuid());
+
+        var preSecurity = MethodLifecycle.ValidateTransitionRequest(req, null, null);
+        Assert.Empty(preSecurity.Issues);
+        Assert.Equal("lock", preSecurity.Action);
+        Assert.Equal("Alice", preSecurity.ActorName);
+        Assert.Equal("Ready for review", preSecurity.Reason);
+        Assert.Equal(MethodLifecycleConstants.PreSecurityAuthMode, preSecurity.AuthMode);
+
+        var principal = new MethodVerifiedPrincipal("https://idp.example", "user-123");
+        var omittedActor = MethodLifecycle.ValidateTransitionRequest(req with { ActorName = null }, "Alice Verified", principal);
+        Assert.Empty(omittedActor.Issues);
+        Assert.Equal("Alice Verified", omittedActor.ActorName);
+        Assert.Equal(MethodLifecycleConstants.VerifiedAuthMode, omittedActor.AuthMode);
+
+        var mismatch = MethodLifecycle.ValidateTransitionRequest(req with { ActorName = "Bob" }, "Alice Verified", principal);
+        Assert.Contains(mismatch.Issues, i => i.Code == "ActorIdentityMismatch");
+    }
+
+    [Fact]
+    public void ValidateTransitionRequest_RejectsInvalidInputs()
+    {
+        var invalid = new MethodLifecycleTransitionRequest(
+            Action: "archive",
+            ExpectedMethodVersion: 0,
+            ExpectedDraftVersion: 0,
+            Reason: "   ",
+            ActorName: "",
+            RequestId: Guid.Empty);
+
+        var (_, _, _, _, issues) = MethodLifecycle.ValidateTransitionRequest(invalid, null, null);
+        Assert.Contains(issues, i => i.Code == "InvalidLifecycleAction");
+        Assert.Contains(issues, i => i.Code == "InvalidExpectedMethodVersion");
+        Assert.Contains(issues, i => i.Code == "InvalidExpectedDraftVersion");
+        Assert.Contains(issues, i => i.Code == "MissingReason");
+        Assert.Contains(issues, i => i.Code == "MissingActorName");
+        Assert.Contains(issues, i => i.Code == "InvalidRequestId");
+
+        var overlong = new MethodLifecycleTransitionRequest(
+            Action: "lock",
+            ExpectedMethodVersion: 1,
+            ExpectedDraftVersion: 1,
+            Reason: new string('r', MethodLifecycleConstants.MaxReasonLength + 1),
+            ActorName: new string('a', MethodLifecycleConstants.MaxActorNameLength + 1));
+
+        var (_, _, _, _, lengthIssues) = MethodLifecycle.ValidateTransitionRequest(overlong, null, null);
+        Assert.Contains(lengthIssues, i => i.Code == "InvalidReason");
+        Assert.Contains(lengthIssues, i => i.Code == "InvalidActorName");
+
+        var nul = new MethodLifecycleTransitionRequest(
+            Action: "lock",
+            ExpectedMethodVersion: 1,
+            ExpectedDraftVersion: 1,
+            Reason: "bad\0reason",
+            ActorName: "bad\nactor");
+
+        var (_, _, _, _, controlIssues) = MethodLifecycle.ValidateTransitionRequest(nul, null, null);
+        Assert.Contains(controlIssues, i => i.Code == "InvalidReason");
+        Assert.Contains(controlIssues, i => i.Code == "InvalidActorName");
     }
 }

@@ -134,6 +134,25 @@ public sealed record PassiveScanDispatchCommand(
     OpticalSetupOptions? OpticalSetup = null,
     string? SampleLabel = null);
 
+public sealed record AutoZeroDispatchCommand(
+    string OperationId,
+    string DeviceCommandId,
+    string ActionType,
+    string ActionVersion,
+    string SemanticDigest,
+    PhoenixAutoZeroMode Mode,
+    string? ExpectedConnectionSessionId = null,
+    FrozenScanPermit? FrozenPermit = null);
+
+public sealed record AutoZeroDispatchOutcome(
+    PreInvokeJournalOutcome JournalOutcome,
+    CommandJournalRecord? Record,
+    bool InstrumentBusy,
+    bool InstrumentDisconnected,
+    string? Detail,
+    bool GateRejected = false,
+    bool StalePermit = false);
+
 public sealed record PassiveScanDispatchOutcome(
     PreInvokeJournalOutcome JournalOutcome,
     CommandJournalRecord? Record,
@@ -319,17 +338,43 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
     private bool TryValidateScanPermit(
         PassiveScanDispatchCommand command,
         bool requireOpenAcceptanceGate,
+        out string staleDetail) =>
+        TryValidateCommandPermit(
+            command.ExpectedConnectionSessionId,
+            command.FrozenPermit,
+            requireOpenAcceptanceGate,
+            out staleDetail);
+
+    private bool TryValidateCommandPermit(
+        string? expectedConnectionSessionId,
+        FrozenScanPermit? frozenPermit,
+        bool requireOpenAcceptanceGate,
         out string staleDetail)
     {
         lock (_permitInvokeSync)
         {
-            return TryValidateScanPermitLocked(command, requireOpenAcceptanceGate, out staleDetail);
+            return TryValidatePermitLocked(
+                expectedConnectionSessionId,
+                frozenPermit,
+                requireOpenAcceptanceGate,
+                out staleDetail);
         }
     }
 
     // Arbitrates revocation, disconnect, rebuild, and shutdown atomically against entering the physical wire write window (ADR-0002 / #27).
     private bool TryEnterPhysicalInvokeWindow(
         PassiveScanDispatchCommand command,
+        out bool disconnected,
+        out string rejectionDetail) =>
+        TryEnterPhysicalInvokeWindow(
+            command.ExpectedConnectionSessionId,
+            command.FrozenPermit,
+            out disconnected,
+            out rejectionDetail);
+
+    private bool TryEnterPhysicalInvokeWindow(
+        string? expectedConnectionSessionId,
+        FrozenScanPermit? frozenPermit,
         out bool disconnected,
         out string rejectionDetail)
     {
@@ -355,19 +400,21 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                 return false;
             }
 
-            return TryValidateScanPermitLocked(
-                command,
-                requireOpenAcceptanceGate: command.FrozenPermit is not null,
+            return TryValidatePermitLocked(
+                expectedConnectionSessionId,
+                frozenPermit,
+                requireOpenAcceptanceGate: frozenPermit is not null,
                 out rejectionDetail);
         }
     }
 
-    private bool TryValidateScanPermitLocked(
-        PassiveScanDispatchCommand command,
+    private bool TryValidatePermitLocked(
+        string? expectedConnectionSessionId,
+        FrozenScanPermit? frozenPermit,
         bool requireOpenAcceptanceGate,
         out string staleDetail)
     {
-        if (command.FrozenPermit is { } permit)
+        if (frozenPermit is { } permit)
         {
             if (!string.Equals(permit.HostSessionId, Store.HostSessionId, StringComparison.Ordinal))
             {
@@ -405,10 +452,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             return true;
         }
 
-        if (command.ExpectedConnectionSessionId is not null &&
-            !string.Equals(command.ExpectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
+        if (expectedConnectionSessionId is not null &&
+            !string.Equals(expectedConnectionSessionId, Store.ConnectionSessionId, StringComparison.Ordinal))
         {
-            staleDetail = $"Stale ConnectionSessionId '{command.ExpectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.";
+            staleDetail = $"Stale ConnectionSessionId '{expectedConnectionSessionId}'; active session is '{Store.ConnectionSessionId}'.";
             return false;
         }
 
@@ -1377,6 +1424,348 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
             InstrumentDisconnected: false,
             Detail: "Accepted",
             CompletionTask: completionTask);
+    }
+
+    public async Task<AutoZeroDispatchOutcome> DispatchAutoZeroAsync(
+        AutoZeroDispatchCommand command,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        if (command.Mode is not (PhoenixAutoZeroMode.Sample or PhoenixAutoZeroMode.Percent100 or PhoenixAutoZeroMode.Percent0))
+        {
+            return new AutoZeroDispatchOutcome(
+                PreInvokeJournalOutcome.JournalWriteFailed,
+                null,
+                InstrumentBusy: false,
+                InstrumentDisconnected: false,
+                Detail: $"Unsupported AutoZero mode '{command.Mode}'.",
+                GateRejected: true);
+        }
+
+        if (_shuttingDown)
+        {
+            return new AutoZeroDispatchOutcome(
+                PreInvokeJournalOutcome.JournalWriteFailed,
+                null,
+                InstrumentBusy: false,
+                InstrumentDisconnected: false,
+                Detail: "DeviceHost is shutting down and no longer accepts new work.");
+        }
+
+        if (!IsConnected)
+        {
+            return new AutoZeroDispatchOutcome(
+                PreInvokeJournalOutcome.JournalWriteFailed,
+                null,
+                InstrumentBusy: false,
+                InstrumentDisconnected: true,
+                Detail: "Instrument is disconnected.");
+        }
+
+        var existingCmd = await Journal.GetCommandAsync(command.DeviceCommandId, cancellationToken).ConfigureAwait(false);
+        if (existingCmd is null)
+        {
+            lock (_activeOpSync)
+            {
+                if (_rebuildingSession)
+                {
+                    return new AutoZeroDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: false,
+                        Detail: "Instrument session rebuild is in progress.",
+                        GateRejected: true);
+                }
+            }
+
+            if (!TryValidateCommandPermit(
+                command.ExpectedConnectionSessionId,
+                command.FrozenPermit,
+                requireOpenAcceptanceGate: false,
+                out var preEvalStaleDetail))
+            {
+                return new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: preEvalStaleDetail,
+                    StalePermit: true);
+            }
+
+            var (eligibility, _) = await EvaluateStatusAndSpoolAsync(expectedPointCount: 1, cancellationToken).ConfigureAwait(false);
+            if (!eligibility.CanExecuteNewScan)
+            {
+                var hasShutdown = eligibility.BlockingReasons.Any(r => r.Code == HostBlockingReasonCode.ShuttingDown);
+                if (hasShutdown)
+                {
+                    return new AutoZeroDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: false,
+                        Detail: eligibility.BlockingReasons[0].Summary);
+                }
+
+                var hasDisconnected = eligibility.BlockingReasons.Any(r => r.Code is
+                    HostBlockingReasonCode.InstrumentOffline or
+                    HostBlockingReasonCode.InstrumentReconnecting or
+                    HostBlockingReasonCode.HardwareIdentityMismatch);
+                if (hasDisconnected)
+                {
+                    return new AutoZeroDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: false,
+                        InstrumentDisconnected: true,
+                        Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)));
+                }
+
+                var hasActiveOp = eligibility.BlockingReasons.Any(r => r.Code == HostBlockingReasonCode.ActiveOperationInProgress);
+                if (hasActiveOp)
+                {
+                    return new AutoZeroDispatchOutcome(
+                        PreInvokeJournalOutcome.JournalWriteFailed,
+                        null,
+                        InstrumentBusy: true,
+                        InstrumentDisconnected: false,
+                        Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)));
+                }
+
+                return new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.JournalWriteFailed,
+                    null,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: string.Join(" ", eligibility.BlockingReasons.Select(r => r.Summary)),
+                    GateRejected: true);
+            }
+        }
+
+        // Pre-invoke Command Journal MUST succeed BEFORE touching instrument socket (never auto-retry uncertain commands).
+        var journalResult = await Journal.TryJournalPreInvokeAsync(
+            command.OperationId,
+            command.DeviceCommandId,
+            command.ActionType,
+            command.ActionVersion,
+            command.SemanticDigest,
+            expectedHostGeneration: null,
+            cancellationToken).ConfigureAwait(false);
+
+        if (journalResult.Outcome != PreInvokeJournalOutcome.Journaled)
+        {
+            return new AutoZeroDispatchOutcome(
+                journalResult.Outcome,
+                journalResult.Record,
+                InstrumentBusy: false,
+                InstrumentDisconnected: false,
+                Detail: journalResult.ErrorDetail);
+        }
+
+        string? preLaunchRejectionDetail = null;
+        AutoZeroDispatchOutcome? preLaunchRejectedOutcome = null;
+
+        lock (_activeOpSync)
+        {
+            if (_shuttingDown)
+            {
+                preLaunchRejectionDetail = "DeviceHost entered shutdown before invoking AutoZero.";
+                preLaunchRejectedOutcome = new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: "DeviceHost is shutting down.");
+            }
+            else if (_rebuildingSession)
+            {
+                preLaunchRejectionDetail = "Instrument session rebuild is in progress before AutoZero invoke.";
+                preLaunchRejectedOutcome = new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: "Instrument session rebuild is in progress.",
+                    GateRejected: true);
+            }
+            else if (!IsConnected)
+            {
+                preLaunchRejectionDetail = "Instrument disconnected before AutoZero invoke.";
+                preLaunchRejectedOutcome = new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: true,
+                    Detail: "Instrument is disconnected.");
+            }
+            else if (!TryValidateCommandPermit(
+                command.ExpectedConnectionSessionId,
+                command.FrozenPermit,
+                requireOpenAcceptanceGate: command.FrozenPermit is not null,
+                out var lockStaleDetail))
+            {
+                preLaunchRejectionDetail = lockStaleDetail;
+                preLaunchRejectedOutcome = new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: false,
+                    InstrumentDisconnected: false,
+                    Detail: lockStaleDetail,
+                    StalePermit: true);
+            }
+            else if (_activeOperationId is not null)
+            {
+                preLaunchRejectionDetail = $"Instrument busy with active operation '{_activeOperationId}'.";
+                preLaunchRejectedOutcome = new AutoZeroDispatchOutcome(
+                    PreInvokeJournalOutcome.Journaled,
+                    journalResult.Record,
+                    InstrumentBusy: true,
+                    InstrumentDisconnected: false,
+                    Detail: preLaunchRejectionDetail);
+            }
+            else
+            {
+                _activeOperationId = command.OperationId;
+                _stopRequested = false;
+            }
+        }
+
+        if (preLaunchRejectedOutcome is not null)
+        {
+            await Journal.TransitionOperationStateAsync(
+                command.OperationId,
+                JournalExecutionState.NotExecuted,
+                detail: preLaunchRejectionDetail,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            var rejectedRecord = await Journal.GetOperationAsync(command.OperationId, CancellationToken.None).ConfigureAwait(false);
+            return preLaunchRejectedOutcome with { Record = rejectedRecord ?? preLaunchRejectedOutcome.Record };
+        }
+
+        NotifyStatusSnapshotChanged();
+
+        var shouldStartReconnect = false;
+        var instrumentDisconnected = false;
+        var gateRejected = false;
+        var stalePermit = false;
+        string? detail = null;
+
+        await _serialChannel.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (!TryEnterPhysicalInvokeWindow(
+                command.ExpectedConnectionSessionId,
+                command.FrozenPermit,
+                out var preInvokeDisconnected,
+                out var preInvokeDetail))
+            {
+                instrumentDisconnected = preInvokeDisconnected;
+                stalePermit = !preInvokeDisconnected && !_shuttingDown && !_rebuildingSession;
+                gateRejected = !preInvokeDisconnected && !stalePermit;
+                detail = preInvokeDetail;
+                await Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.NotExecuted,
+                    detail: preInvokeDetail,
+                    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await Journal.TransitionOperationStateAsync(
+                    command.OperationId,
+                    JournalExecutionState.InFlight,
+                    detail: $"Sending SetAutoZeroMode({command.Mode}).",
+                    cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+                byte[] payload = [(byte)command.Mode];
+                var exchange = await _transport.SendSingleResponseAsync(
+                    PhoenixCommandIds.SetAutoZeroMode,
+                    payload,
+                    _options.CommandTimeout,
+                    CancellationToken.None).ConfigureAwait(false);
+
+                if (exchange.TimedOut || exchange.Disconnected)
+                {
+                    if (exchange.TimedOut && IsConnected)
+                    {
+                        _pollingTimeoutHold = true;
+                        _canAcceptNewOrdinaryWork = false;
+                    }
+
+                    if (exchange.Disconnected || !IsConnected)
+                    {
+                        _canAcceptNewOrdinaryWork = false;
+                        instrumentDisconnected = true;
+                        shouldStartReconnect = true;
+                        HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, 0, exchange.ErrorDetail);
+                    }
+
+                    detail = $"AutoZero outcome uncertain ({(exchange.TimedOut ? "timeout" : "disconnect")}): {exchange.ErrorDetail ?? "no response"}. Do not retry before reconciling instrument state.";
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.Unknown,
+                        evidenceGap: true,
+                        detail: detail,
+                        cancellationToken: CancellationToken.None,
+                        requiresRecoveryConfirmation: true).ConfigureAwait(false);
+                    await BestEffortMarkRecoveryConfirmationAsync(detail, CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (exchange.Succeeded && exchange.FinalResponse?.ResponseType == PhoenixResponseType.Success)
+                {
+                    detail = $"AutoZero mode '{command.Mode}' applied.";
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.Completed,
+                        observedPoints: 0,
+                        evidenceGap: false,
+                        detail: detail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    var responseCode = exchange.FinalResponse?.ResponseType.ToString() ?? "NoResponse";
+                    detail = $"SetAutoZeroMode rejected: {exchange.ErrorDetail ?? responseCode}";
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.Failed,
+                        observedPoints: 0,
+                        evidenceGap: false,
+                        detail: detail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            lock (_activeOpSync)
+            {
+                if (string.Equals(_activeOperationId, command.OperationId, StringComparison.Ordinal))
+                {
+                    _activeOperationId = null;
+                }
+            }
+
+            _serialChannel.Release();
+        }
+
+        if (shouldStartReconnect)
+        {
+            StartInProcessReconnectLoop();
+        }
+
+        NotifyStatusSnapshotChanged();
+
+        var finalRecord = await Journal.GetOperationAsync(command.OperationId, CancellationToken.None).ConfigureAwait(false);
+        return new AutoZeroDispatchOutcome(
+            PreInvokeJournalOutcome.Journaled,
+            finalRecord,
+            InstrumentBusy: false,
+            InstrumentDisconnected: instrumentDisconnected,
+            Detail: detail,
+            GateRejected: gateRejected,
+            StalePermit: stalePermit);
     }
 
     public Task<StopExecutionResult> DispatchStopAsync(

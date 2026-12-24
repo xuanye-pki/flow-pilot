@@ -75,10 +75,13 @@ internal static class MethodConfigurationRules
                 if (scan.Use0Baseline)
                     issues.Add(new("use0Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 0%T 基线。"));
             }
+            MethodDraftMetadataRules.Validate(scan, mode, issues);
             var cyclesValid = ScanCycleRules.Validate(scan.Cycles, issues);
             var combined = issues.Count == 0 ? result : result with { IsValid = false, Issues = [.. result.Issues, .. issues] };
             return combined with { ScanPreview = ScanCycleRules.Estimate(scan, combined, cyclesValid) };
         }
+
+        MethodDraftMetadataRules.Validate(configuration, scanMeasurementMode: null, issues);
 
         void Check(bool condition, string field, string message)
         {

@@ -1230,6 +1230,101 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             resp.HasDetail ? resp.Detail : null);
     }
 
+    public async Task<Contracts.DeviceCommandDispatchResult> DispatchAutoZeroAsync(
+        Contracts.AutoZeroCommandRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        ControlStreamHandle control;
+        string hostSessionId;
+        string connectionSessionId;
+        string accessSessionId;
+        long authorityEpoch;
+
+        lock (_stateLock)
+        {
+            if (_activeControl is null || _activeSpectrum is null || !_canAcceptNewOrdinaryWork)
+            {
+                return new Contracts.DeviceCommandDispatchResult(
+                    request.OperationId,
+                    request.DeviceCommandId,
+                    Contracts.DeviceCommandStatus.Rejected,
+                    _boundHostGeneration,
+                    _boundConnectionGeneration,
+                    Contracts.DeviceOperationState.NotExecuted,
+                    0,
+                    _lastGateReason ?? "New ordinary acceptance is currently closed.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(_activeOperationId))
+            {
+                return new Contracts.DeviceCommandDispatchResult(
+                    request.OperationId,
+                    request.DeviceCommandId,
+                    Contracts.DeviceCommandStatus.InstrumentBusy,
+                    _boundHostGeneration,
+                    _boundConnectionGeneration,
+                    Contracts.DeviceOperationState.NotExecuted,
+                    0,
+                    $"Instrument is busy with active operation '{_activeOperationId}'.");
+            }
+
+            control = _activeControl;
+            hostSessionId = _boundHostSessionId ?? string.Empty;
+            connectionSessionId = string.IsNullOrWhiteSpace(request.ExpectedConnectionSessionId)
+                ? _boundConnectionSessionId ?? string.Empty
+                : request.ExpectedConnectionSessionId;
+            accessSessionId = string.IsNullOrWhiteSpace(request.ExpectedAccessSessionId)
+                ? _boundAccessSessionId ?? string.Empty
+                : request.ExpectedAccessSessionId;
+            authorityEpoch = request.AuthorityEpoch is > 0
+                ? request.AuthorityEpoch.Value
+                : _syncedAuthorityEpoch;
+        }
+
+        var protoMode = request.Mode switch
+        {
+            Contracts.DeviceAutoZeroMode.Sample => AutoZeroMode.Sample,
+            Contracts.DeviceAutoZeroMode.Percent100 => AutoZeroMode.Percent100,
+            Contracts.DeviceAutoZeroMode.Percent0 => AutoZeroMode.Percent0,
+            _ => throw new ArgumentOutOfRangeException(nameof(request), $"Unsupported AutoZero mode '{request.Mode}'."),
+        };
+
+        var correlationId = Guid.NewGuid().ToString("N");
+        var message = new ControlServerMessage
+        {
+            CorrelationId = correlationId,
+            DispatchCommand = new DispatchCommandRequest
+            {
+                OperationId = request.OperationId,
+                DeviceCommandId = request.DeviceCommandId,
+                ActionType = request.ActionType,
+                ActionVersion = request.ActionVersion,
+                SemanticDigest = request.SemanticDigest,
+                ExpectedHostSessionId = hostSessionId,
+                ExpectedConnectionSessionId = connectionSessionId,
+                ExpectedConnectionGeneration = 0,
+                ExpectedAccessGeneration = 0,
+                ExpectedAccessSessionId = accessSessionId,
+                AuthorityEpoch = authorityEpoch,
+                AutoZero = new AutoZeroParameters { Mode = protoMode },
+            },
+        };
+
+        var reply = await SendControlRequestAsync(control, correlationId, message, isUrgentStop: false, cancellationToken).ConfigureAwait(false);
+        var resp = reply.CommandResponse;
+        return new Contracts.DeviceCommandDispatchResult(
+            resp.OperationId,
+            resp.DeviceCommandId,
+            (Contracts.DeviceCommandStatus)resp.Status,
+            resp.HostGeneration,
+            resp.ConnectionGeneration,
+            (Contracts.DeviceOperationState)resp.ExecutionState,
+            resp.ObservedPoints,
+            resp.HasDetail ? resp.Detail : null);
+    }
+
     public async Task<Contracts.DeviceStopResult> DispatchStopAsync(
         Contracts.DeviceStopRequest request,
         CancellationToken cancellationToken = default)

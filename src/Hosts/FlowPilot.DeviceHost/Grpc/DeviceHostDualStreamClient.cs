@@ -355,6 +355,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             StatusSnapshot = initialStatusSnapshot,
         };
         hello.Capabilities.Add("PassiveScan.v1");
+        hello.Capabilities.Add("AutoZero.v1");
         foreach (var opId in _session.Store.RecoveredUnknownOperationIds)
         {
             hello.PendingOperationIds.Add(opId);
@@ -859,6 +860,80 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             execState = OperationExecutionState.NotExecuted;
             detail = "Stale scan permit: HostSessionId, ConnectionSessionId, AccessSessionId, or AuthorityEpoch does not match active binding.";
         }
+        else if (req.AutoZero is not null && req.PassiveScan is not null)
+        {
+            status = CommandDispatchStatus.Rejected;
+            detail = "DispatchCommandRequest cannot contain both AutoZero and PassiveScan parameters.";
+        }
+        else if (req.AutoZero is not null)
+        {
+            if (!string.Equals(req.ActionType, "AutoZero", StringComparison.Ordinal))
+            {
+                status = CommandDispatchStatus.Rejected;
+                detail = $"ActionType '{req.ActionType}' does not match AutoZero payload.";
+            }
+            else if (TryMapAutoZeroMode(req.AutoZero.Mode) is not { } autoZeroMode)
+            {
+                status = CommandDispatchStatus.Rejected;
+                detail = $"Unsupported AutoZeroMode '{req.AutoZero.Mode}'.";
+            }
+            else
+            {
+                var frozenPermit = new FrozenScanPermit(
+                    req.ExpectedHostSessionId,
+                    req.ExpectedConnectionSessionId,
+                    req.ExpectedAccessSessionId,
+                    req.AuthorityEpoch);
+                var outcome = await _session.DispatchAutoZeroAsync(
+                    new AutoZeroDispatchCommand(
+                        req.OperationId,
+                        req.DeviceCommandId,
+                        req.ActionType,
+                        req.ActionVersion,
+                        req.SemanticDigest,
+                        autoZeroMode,
+                        ExpectedConnectionSessionId: req.ExpectedConnectionSessionId,
+                        FrozenPermit: frozenPermit),
+                    ct).ConfigureAwait(false);
+
+                detail = outcome.Detail;
+                observedPoints = outcome.Record?.ObservedPoints ?? 0;
+                execState = outcome.Record is not null
+                    ? (OperationExecutionState)outcome.Record.State
+                    : OperationExecutionState.NotExecuted;
+
+                if (outcome.StalePermit)
+                {
+                    status = CommandDispatchStatus.StalePermit;
+                    execState = OperationExecutionState.NotExecuted;
+                }
+                else if (outcome.InstrumentDisconnected && execState != OperationExecutionState.Unknown)
+                {
+                    status = CommandDispatchStatus.InstrumentDisconnected;
+                }
+                else if (outcome.GateRejected)
+                {
+                    status = CommandDispatchStatus.Rejected;
+                    execState = OperationExecutionState.NotExecuted;
+                }
+                else if (outcome.InstrumentBusy)
+                {
+                    status = CommandDispatchStatus.InstrumentBusy;
+                }
+                else
+                {
+                    status = outcome.JournalOutcome switch
+                    {
+                        PreInvokeJournalOutcome.Journaled => CommandDispatchStatus.Accepted,
+                        PreInvokeJournalOutcome.IdempotentReplay => CommandDispatchStatus.IdempotentReplay,
+                        PreInvokeJournalOutcome.SemanticConflict => CommandDispatchStatus.SemanticConflict,
+                        PreInvokeJournalOutcome.StaleGeneration => CommandDispatchStatus.StaleGeneration,
+                        PreInvokeJournalOutcome.JournalWriteFailed => CommandDispatchStatus.JournalWriteFailed,
+                        _ => CommandDispatchStatus.Rejected,
+                    };
+                }
+            }
+        }
         else if (req.PassiveScan is null)
         {
             status = CommandDispatchStatus.Rejected;
@@ -960,6 +1035,14 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             }, ct).ConfigureAwait(false);
         }
     }
+
+    private static PhoenixAutoZeroMode? TryMapAutoZeroMode(AutoZeroMode mode) => mode switch
+    {
+        AutoZeroMode.Sample => PhoenixAutoZeroMode.Sample,
+        AutoZeroMode.Percent100 => PhoenixAutoZeroMode.Percent100,
+        AutoZeroMode.Percent0 => PhoenixAutoZeroMode.Percent0,
+        _ => null,
+    };
 
     private async Task HandleQueryOperationAsync(string correlationId, QueryOperationRequest req, CancellationToken ct)
     {

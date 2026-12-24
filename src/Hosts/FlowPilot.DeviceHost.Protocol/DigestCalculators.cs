@@ -28,6 +28,22 @@ public static class SemanticDigestCalculator
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
+    public static string ComputeAutoZeroDigest(
+        string actionType,
+        string actionVersion,
+        string mode)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actionType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actionVersion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(mode);
+
+        var canonical = string.Create(
+            CultureInfo.InvariantCulture,
+            $"v1|{actionType.Trim()}|{actionVersion.Trim()}|{mode.Trim()}");
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
     private static string FormatCanonicalDouble(double value) =>
         (value == 0.0 ? 0.0 : value).ToString("G17", CultureInfo.InvariantCulture);
 }

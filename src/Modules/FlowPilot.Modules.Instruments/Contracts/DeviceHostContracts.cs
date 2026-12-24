@@ -216,6 +216,24 @@ public sealed record DeviceOpticalVerificationEvidence(
     IReadOnlyList<string> UnverifiedFields,
     DateTimeOffset? ObservedAtUtc);
 
+public enum DeviceAutoZeroMode
+{
+    Sample = 0,
+    Percent100 = 1,
+    Percent0 = 2,
+}
+
+public sealed record AutoZeroCommandRequest(
+    string OperationId,
+    string DeviceCommandId,
+    string ActionType,
+    string ActionVersion,
+    string SemanticDigest,
+    DeviceAutoZeroMode Mode = DeviceAutoZeroMode.Percent100,
+    string? ExpectedConnectionSessionId = null,
+    string? ExpectedAccessSessionId = null,
+    long? AuthorityEpoch = null);
+
 public sealed record PassiveScanCommandRequest(
     string OperationId,
     string DeviceCommandId,
@@ -328,6 +346,10 @@ public interface IDeviceHostGateway
 
     Task<DeviceCommandDispatchResult> DispatchPassiveScanAsync(
         PassiveScanCommandRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<DeviceCommandDispatchResult> DispatchAutoZeroAsync(
+        AutoZeroCommandRequest request,
         CancellationToken cancellationToken = default);
 
     Task<DeviceStopResult> DispatchStopAsync(

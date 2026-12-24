@@ -22,6 +22,14 @@ public abstract record MethodConfiguration(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MethodAccessories? Accessories { get; init; }
 
+    /// <summary>Draft-only output/report options; not yet wired into execution or report generation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOutputOptionsSettings? OutputOptions { get; init; }
+
+    /// <summary>Draft-only SOP title/content metadata; not yet wired into execution or report generation.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodSopSettings? Sop { get; init; }
+
     [JsonIgnore]
     public string Type => this switch
     {
@@ -42,7 +50,34 @@ public sealed record ScanMethodConfiguration(int SchemaVersion, string Instrumen
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use100Baseline = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use0Baseline = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanCycleSettings? Cycles = null)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    /// <summary>Draft-only baseline collection mode and expiration policy; not yet wired into execution.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodBaselineCorrectionSettings? BaselineCorrection { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodBaselineCorrectionSettings(
+    [property: JsonRequired] string CollectionType,
+    [property: JsonRequired] bool NeverExpire,
+    [property: JsonRequired] string ExpireUnit,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExpireTime = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodOutputOptionsSettings(
+    [property: JsonRequired] string ReportTemplate,
+    [property: JsonRequired] string PrintFreq,
+    [property: JsonRequired] bool SaveToDb,
+    [property: JsonRequired] string PrecisionMode,
+    [property: JsonRequired] int DecimalPlaces,
+    [property: JsonRequired] int SigFigs,
+    [property: JsonRequired] bool LinearInterpolation);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodSopSettings(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Content = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanCycleSettings(

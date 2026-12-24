@@ -76,6 +76,125 @@ public sealed partial class MethodApiTests
     }
 
     [FolderDeleteAcceptanceFact]
+    public async Task MethodLifecycleTransitionsRecordAuditEventsAndEnforceConcurrencyAndIdempotency()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var id = await CreateTestFolderMethod(client, null);
+        var url = $"{MethodsUrl}/{id}";
+
+        // Missing actorName in pre-security mode is rejected.
+        using var missingActor = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "lock",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Initial lock",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, missingActor.StatusCode);
+
+        // Illegal transition draft -> approve is rejected with conflict.
+        using var illegal = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "approve",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Skip lock",
+            actorName = "Alice",
+        });
+        Assert.Equal(HttpStatusCode.Conflict, illegal.StatusCode);
+        Assert.Contains("MethodLifecycleInvalidTransition", await illegal.Content.ReadAsStringAsync());
+
+        // Lock with requestId and replay idempotently.
+        var lockReqId = Guid.NewGuid();
+        var lockBody = new
+        {
+            action = "lock",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Ready for review",
+            actorName = "Alice",
+            requestId = lockReqId,
+        };
+        using var lockResp = await client.PostAsJsonAsync(url + "/lifecycle", lockBody);
+        Assert.Equal(HttpStatusCode.OK, lockResp.StatusCode);
+        var locked = await lockResp.Content.ReadFromJsonAsync<MethodLifecycleTransitionResponse>();
+        Assert.Equal("locked", locked!.Method.LifecycleStatus);
+        Assert.Equal(1, locked.Method.MethodVersion);
+        Assert.Equal("pre_security", locked.Event.AuthMode);
+        Assert.Equal("Alice", locked.Event.ActorName);
+
+        using var replayResp = await client.PostAsJsonAsync(url + "/lifecycle", lockBody);
+        Assert.Equal(HttpStatusCode.OK, replayResp.StatusCode);
+        var replayed = await replayResp.Content.ReadFromJsonAsync<MethodLifecycleTransitionResponse>();
+        Assert.Equal(locked.Event.EventId, replayed!.Event.EventId);
+
+        using var conflictResp = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "lock",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Different reason",
+            actorName = "Alice",
+            requestId = lockReqId,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, conflictResp.StatusCode);
+        Assert.Contains("MethodLifecycleRequestConflict", await conflictResp.Content.ReadAsStringAsync());
+
+        // Review -> Approve -> Unlock (version increments to 2).
+        using var reviewResp = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "review",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Reviewed parameters",
+            actorName = "Bob",
+        });
+        Assert.Equal(HttpStatusCode.OK, reviewResp.StatusCode);
+
+        using var approveResp = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "approve",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Approved for QC",
+            actorName = "Carol",
+        });
+        Assert.Equal(HttpStatusCode.OK, approveResp.StatusCode);
+
+        using var staleUnlock = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "unlock",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 99,
+            reason = "Wrong draft version",
+            actorName = "Carol",
+        });
+        Assert.Equal(HttpStatusCode.Conflict, staleUnlock.StatusCode);
+        Assert.Contains("MethodLifecycleVersionConflict", await staleUnlock.Content.ReadAsStringAsync());
+
+        using var unlockResp = await client.PostAsJsonAsync(url + "/lifecycle", new
+        {
+            action = "unlock",
+            expectedMethodVersion = 1,
+            expectedDraftVersion = 1,
+            reason = "Need interval change",
+            actorName = "Carol",
+        });
+        Assert.Equal(HttpStatusCode.OK, unlockResp.StatusCode);
+        var unlocked = await unlockResp.Content.ReadFromJsonAsync<MethodLifecycleTransitionResponse>();
+        Assert.Equal("unlocked", unlocked!.Method.LifecycleStatus);
+        Assert.Equal(2, unlocked.Method.MethodVersion);
+
+        var events = await client.GetFromJsonAsync<IReadOnlyList<MethodLifecycleEvent>>(url + "/lifecycle-events");
+        Assert.Equal(4, events!.Count);
+        Assert.Equal(["unlock", "approve", "review", "lock"], events.Select(e => e.Action).ToArray());
+
+        using var missingEvents = await client.GetAsync($"{MethodsUrl}/{Guid.NewGuid()}/lifecycle-events");
+        Assert.Equal(HttpStatusCode.NotFound, missingEvents.StatusCode);
+    }
+
+    [FolderDeleteAcceptanceFact]
     public async Task ScanCopyCanKeepOrOmitBaselineSwitchesWithoutChangingSourceOrEnablingCorrectionExecution()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
@@ -1818,7 +1937,7 @@ public sealed partial class MethodApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql", "0033_method_lifecycle.sql" })
+                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql", "0033_method_lifecycle.sql", "0034_method_lifecycle_audit.sql" })
                 {
                     if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
                     {

@@ -1987,6 +1987,73 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         public Task<T> WaitNextWrittenAsync(CancellationToken ct) => _written.Reader.ReadAsync(ct).AsTask();
     }
 
+    [Fact]
+    public async Task AutoZeroDispatchesOverControlStreamToSimulatorAndRespectsIdempotency()
+    {
+        var sim = StartSimulator(out _);
+        var autoZeroCalls = 0;
+        sim.CommandReceived += id =>
+        {
+            if (id == PhoenixCommandIds.SetAutoZeroMode)
+            {
+                Interlocked.Increment(ref autoZeroCalls);
+            }
+        };
+
+        var session = await StartPhoenixSessionAsync(sim.Port, "grpc-autozero.db");
+        var socketPath = Path.Combine(_tempDir, "grpc-autozero.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = socketPath },
+            new DeviceHostRegistration("host-1"));
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = socketPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        var connect = await client.ConnectAsync();
+        Assert.True(connect.ControlAccepted);
+        Assert.True(connect.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
+
+        var opId = Guid.NewGuid().ToString("D");
+        var cmdId = $"autozero-{opId}";
+        var digest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent100));
+        var req = new Contracts.AutoZeroCommandRequest(
+            OperationId: opId,
+            DeviceCommandId: cmdId,
+            ActionType: "AutoZero",
+            ActionVersion: "v1",
+            SemanticDigest: digest,
+            Mode: Contracts.DeviceAutoZeroMode.Percent100);
+
+        var first = await coordinator.DispatchAutoZeroAsync(req);
+        Assert.Equal(Contracts.DeviceCommandStatus.Accepted, first.Status);
+        Assert.Equal(Contracts.DeviceOperationState.Completed, first.ExecutionState);
+        Assert.Equal(opId, first.OperationId);
+        Assert.Equal(PhoenixAutoZeroMode.Percent100, sim.State.GetAutoZeroMode());
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+
+        var replay = await coordinator.DispatchAutoZeroAsync(req);
+        Assert.Equal(Contracts.DeviceCommandStatus.IdempotentReplay, replay.Status);
+        Assert.Equal(Contracts.DeviceOperationState.Completed, replay.ExecutionState);
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+
+        var conflictDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent0));
+        var conflict = await coordinator.DispatchAutoZeroAsync(req with
+        {
+            Mode = Contracts.DeviceAutoZeroMode.Percent0,
+            SemanticDigest = conflictDigest,
+        });
+        Assert.Equal(Contracts.DeviceCommandStatus.SemanticConflict, conflict.Status);
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+    }
+
     private sealed class EnvVarCleanup(string name) : IDisposable
     {
         public void Dispose() => Environment.SetEnvironmentVariable(name, null);

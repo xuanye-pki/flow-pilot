@@ -1026,6 +1026,65 @@
         }
       }
     },
+    "/api/instruments/autozero": {
+      "post": {
+        "tags": [
+          "InstrumentEndpoints"
+        ],
+        "operationId": "AutoZeroInstrument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoZeroInstrumentHttpRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoZeroInstrumentHttpResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoZeroInstrumentHttpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoZeroInstrumentHttpResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/instruments/{instrumentId}/default": {
       "put": {
         "tags": [
@@ -2627,6 +2686,131 @@
           },
           "409": {
             "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/lifecycle": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "TransitionMethodLifecycle",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MethodLifecycleTransitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodLifecycleTransitionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MethodLifecycleConflict"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/lifecycle-events": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "ListMethodLifecycleEvents",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MethodLifecycleEvent"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -4543,6 +4727,75 @@
           }
         },
         "additionalProperties": false
+      },
+      "AutoZeroInstrumentHttpRequest": {
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "mode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "idempotencyKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "AutoZeroInstrumentHttpResponse": {
+        "required": [
+          "operationId",
+          "deviceCommandId",
+          "mode",
+          "status",
+          "executionState",
+          "detail"
+        ],
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "deviceCommandId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "executionState": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
       },
       "BeginScanRequest": {
         "required": [
@@ -7216,6 +7469,33 @@
           }
         }
       },
+      "MethodBaselineCorrectionSettings": {
+        "required": [
+          "collectionType",
+          "neverExpire",
+          "expireUnit"
+        ],
+        "type": "object",
+        "properties": {
+          "collectionType": {
+            "type": "string"
+          },
+          "neverExpire": {
+            "type": "boolean"
+          },
+          "expireUnit": {
+            "type": "string"
+          },
+          "expireTime": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodCalibrationCoordinate": {
         "required": [
           "concentration",
@@ -7592,6 +7872,16 @@
               }
             ]
           },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -7626,6 +7916,26 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
               }
             ]
           }
@@ -7710,6 +8020,26 @@
                 "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -7773,6 +8103,26 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
               }
             ]
           }
@@ -7864,6 +8214,26 @@
                 "$ref": "#/components/schemas/MethodAccessories"
               }
             ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -7922,6 +8292,26 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
               }
             ]
           }
@@ -8007,6 +8397,26 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "outputOptions": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOutputOptionsSettings"
+              }
+            ]
+          },
+          "sop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSopSettings"
               }
             ]
           }
@@ -8347,6 +8757,220 @@
             ]
           }
         }
+      },
+      "MethodLifecycleConflict": {
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "currentMethodVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "currentDraftVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "currentLifecycleStatus": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "currentMethod": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+              }
+            ]
+          }
+        }
+      },
+      "MethodLifecycleEvent": {
+        "required": [
+          "eventId",
+          "methodId",
+          "action",
+          "fromStatus",
+          "toStatus",
+          "fromVersion",
+          "toVersion",
+          "draftVersion",
+          "revisionId",
+          "actorName",
+          "authMode",
+          "reason",
+          "requestId",
+          "createdAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "fromStatus": {
+            "type": "string"
+          },
+          "toStatus": {
+            "type": "string"
+          },
+          "fromVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "toVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "draftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "actorName": {
+            "type": "string"
+          },
+          "authMode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MethodLifecycleTransitionRequest": {
+        "required": [
+          "action",
+          "expectedMethodVersion",
+          "expectedDraftVersion",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "expectedMethodVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedDraftVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "actorName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "requestId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodLifecycleTransitionResponse": {
+        "required": [
+          "method",
+          "event"
+        ],
+        "type": "object",
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/WavelengthScanMethodDetail"
+          },
+          "event": {
+            "$ref": "#/components/schemas/MethodLifecycleEvent"
+          }
+        }
+      },
+      "MethodOutputOptionsSettings": {
+        "required": [
+          "reportTemplate",
+          "printFreq",
+          "saveToDb",
+          "precisionMode",
+          "decimalPlaces",
+          "sigFigs",
+          "linearInterpolation"
+        ],
+        "type": "object",
+        "properties": {
+          "reportTemplate": {
+            "type": "string"
+          },
+          "printFreq": {
+            "type": "string"
+          },
+          "saveToDb": {
+            "type": "boolean"
+          },
+          "precisionMode": {
+            "type": "string"
+          },
+          "decimalPlaces": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sigFigs": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "linearInterpolation": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "MethodPeltierSettings": {
         "required": [
@@ -9424,6 +10048,24 @@
             "format": "double"
           },
           "description": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodSopSettings": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "content": {
             "type": [
               "null",
               "string"
