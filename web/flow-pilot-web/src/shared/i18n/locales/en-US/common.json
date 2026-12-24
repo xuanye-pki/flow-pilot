@@ -5,6 +5,7 @@
     "invalid": "Enter a valid number using . as the decimal point.",
     "notation": "Scientific notation is not accepted in this field.",
     "negative": "Enter a non-negative number.",
+    "positive": "Enter a value greater than 0.",
     "integer": "Enter an integer.",
     "representation": "Value is outside the supported magnitude range.",
     "min": "Enter a value greater than or equal to {{min}}.",
@@ -52,5 +53,32 @@
     "collapseNamed": "Collapse {{name}}",
     "expandNamed": "Expand {{name}}",
     "parametersFallback": "parameter section"
+  },
+  "form": {
+    "unitLabel": "{{label}} unit",
+    "aboutLabel": "About {{label}}"
+  },
+  "panelToggle": {
+    "hide": "Hide {{name}}",
+    "show": "Show {{name}}"
+  },
+  "methodStatus": {
+    "draft": "Draft",
+    "unlocked": "Unlocked",
+    "locked": "Locked",
+    "reviewed": "Reviewed",
+    "approved": "Approved"
+  },
+  "chart": {
+    "wavelengthNm": "Wavelength (nm)",
+    "ordinateAxis": {
+      "Absorbance": "Absorbance (A)",
+      "Transmittance": "Transmittance (%T)",
+      "Reflectance": "Reflectance (%R)",
+      "E1": "Energy (E1)",
+      "E2": "Energy (E2)"
+    },
+    "switchLabel": "Switch {{wavelength}} nm",
+    "referenceSpectrum": "Reference Spectrum"
   }
 }

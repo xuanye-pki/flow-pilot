@@ -72,11 +72,17 @@ export const colors = {
   },
   series: {
     teal: '#167C80',
+    tealDark: '#2CA6AA',
     amber: '#C47518',
+    amberDark: '#E59B3E',
     blue: '#3971C1',
+    blueDark: '#6BA0E8',
     violet: '#8057B8',
+    violetDark: '#B38CE6',
     rose: '#C24170',
+    roseDark: '#E66B98',
     slate: '#64748B',
+    slateDark: '#94A3B8',
   },
 } as const;
 
@@ -93,6 +99,7 @@ export const typography = {
   bodyComfortable: { fontFamily, fontSize: 14, fontWeight: 400, lineHeight: '20px' },
   labelMd: { fontFamily, fontSize: 13, fontWeight: 500, lineHeight: '18px' },
   labelSm: { fontFamily, fontSize: 12, fontWeight: 500, lineHeight: '16px' },
+  badgeSm: { fontFamily, fontSize: 10, fontWeight: 500, lineHeight: '14px' },
   tableCell: { fontFamily, fontSize: 12, fontWeight: 400, lineHeight: '18px', fontFeatureSettings },
   scientificNumber: { fontFamily, fontSize: 13, fontWeight: 400, lineHeight: '18px', fontFeatureSettings },
   chartLabel: { fontFamily, fontSize: 12, fontWeight: 400, lineHeight: '16px', fontFeatureSettings },

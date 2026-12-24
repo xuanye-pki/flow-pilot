@@ -30,6 +30,14 @@ export type MethodFolderPermissions = Schemas['MethodFolderPermissions'];
 export type MethodFolderDeleteImpact = Schemas['MethodFolderDeleteImpact'];
 export type MethodArchivePreview = Schemas['MethodArchivePreview'];
 export type ArchiveMethodRequest = Schemas['ArchiveMethodRequest'];
+export type MethodLifecycleAction = 'lock' | 'unlock' | 'review' | 'approve';
+export type MethodLifecycleEvent = Schemas['MethodLifecycleEvent'];
+export type MethodLifecycleTransitionRequest = Schemas['MethodLifecycleTransitionRequest'];
+export type MethodLifecycleTransitionResponse = Schemas['MethodLifecycleTransitionResponse'];
+export type MethodLifecycleConflict = Schemas['MethodLifecycleConflict'];
+export type MethodBaselineCorrectionSettings = Schemas['MethodBaselineCorrectionSettings'];
+export type MethodOutputOptionsSettings = Schemas['MethodOutputOptionsSettings'];
+export type MethodSopSettings = Schemas['MethodSopSettings'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -98,11 +106,13 @@ async function runMethodCommand<T>(
       if (error.status === 409 && typeof extensions?.currentDraftVersion === 'number') {
         const currentDraft = isRecord(extensions.currentDraft)
           ? (extensions.currentDraft as unknown as WavelengthScanMethodDetail)
-          : undefined;
+          : isRecord(extensions.currentMethod)
+            ? (extensions.currentMethod as unknown as WavelengthScanMethodDetail)
+            : undefined;
         throw new MethodCommandError(
           error.status,
           error.code,
-          i18n.t('methods:api.draftVersionConflict', { version: extensions.currentDraftVersion }),
+          error.problem?.message ?? i18n.t('methods:api.draftVersionConflict', { version: extensions.currentDraftVersion }),
           [],
           extensions.currentDraftVersion,
           currentDraft,
@@ -263,9 +273,21 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       });
       return requireData(data);
     },
+    transitionLifecycle: async (
+      methodId: string,
+      payload: MethodLifecycleTransitionRequest,
+    ): Promise<MethodLifecycleTransitionResponse> =>
+      runMethodCommand(http.POST('/api/methods/{methodId}/lifecycle', {
+        params: { path: { methodId } },
+        body: payload,
+      })),
+    listLifecycleEvents: async (methodId: string): Promise<MethodLifecycleEvent[]> =>
+      runMethodCommand(http.GET('/api/methods/{methodId}/lifecycle-events', {
+        params: { path: { methodId } },
+      })),
   };
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration';
+type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration' | 'transitionLifecycle' | 'listLifecycleEvents';
 export type MethodApiClient = Omit<FullMethodApiClient, OptionalMethodCommands> & Partial<Pick<FullMethodApiClient, OptionalMethodCommands>>;

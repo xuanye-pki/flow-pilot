@@ -1,10 +1,16 @@
 import { useId, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
-import { ValidationSummary, type FormIssue } from '../../shared/ui/forms/ValidationSummary';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import type { FormIssue } from '../../shared/ui/forms/ValidationSummary';
+import { FormInput } from '../../shared/ui/form';
+import type { MethodSopSettings } from './methodApi';
 import type { ChainKey } from './processing/processingChains';
 
 export interface MethodEditorIssue extends FormIssue {
@@ -69,58 +75,240 @@ export function methodIssueAnchor(issue: Pick<MethodEditorIssue, 'target' | 'pat
   return target ? JSON.stringify([target.kind, target.id, target.field]) : issue.path;
 }
 
-export type SampleDockTab = 'preview' | 'inspector' | 'issues';
+export type SampleDockTab = 'preview' | 'inspector' | 'sop' | 'issues';
+
+export interface MethodIssuesInspectorProps {
+  issues: readonly MethodEditorIssue[];
+  onLocate: (issue: MethodEditorIssue) => void;
+  canLocate: (issue: MethodEditorIssue) => boolean;
+  preview?: ReactNode;
+  fallbackPreview?: ReactNode;
+  tab: SampleDockTab;
+  onTabChange: (tab: SampleDockTab) => void;
+  inspectorRef?: Ref<HTMLDivElement>;
+  inspectorActive?: boolean;
+  inspectorFallback?: ReactNode;
+  processingPreviewRef?: Ref<HTMLDivElement>;
+  processingPreviewActive?: boolean;
+  sop?: MethodSopSettings | null;
+  onSopChange?: (next: MethodSopSettings | null) => void;
+  readOnly?: boolean;
+  /** Back-compat optional wrapper used by callers passing sample-specific dock state. */
+  samples?: { tab: SampleDockTab; onTabChange: (tab: SampleDockTab) => void; inspectorRef: Ref<HTMLDivElement> };
+}
 
 export function MethodIssuesInspector({
   issues,
   onLocate,
   canLocate,
   preview,
+  fallbackPreview,
+  tab,
+  onTabChange,
+  inspectorRef,
+  inspectorActive = false,
+  inspectorFallback,
+  processingPreviewRef,
+  processingPreviewActive = false,
+  sop,
+  onSopChange,
+  readOnly = false,
   samples,
-}: {
-  issues: readonly MethodEditorIssue[];
-  onLocate: (issue: MethodEditorIssue) => void;
-  canLocate: (issue: MethodEditorIssue) => boolean;
-  preview?: ReactNode;
-  samples?: { tab: SampleDockTab; onTabChange: (tab: SampleDockTab) => void; inspectorRef: Ref<HTMLDivElement> };
-}) {
+}: MethodIssuesInspectorProps) {
   const { t } = useTranslation('methods');
   const id = useId();
-  const issuesLabel = t('issues.label', { count: issues.length });
-  const issueList = issues.length === 0
-    ? <Typography variant="body2" color="text.secondary">{t('issues.none')}</Typography>
-    : <ValidationSummary issues={issues} onLocate={onLocate} canLocate={canLocate} />;
+  const activeTab = samples?.tab ?? tab;
+  const handleTabChange = samples?.onTabChange ?? onTabChange;
+  const portalRef = samples?.inspectorRef ?? inspectorRef;
+  const isSamplesInspector = Boolean(samples) || inspectorActive;
+  const issuesLabel = t('rightDock.tabs.issues', { count: issues.length });
+
+  const sopTitle = sop?.title ?? '';
+  const sopContent = sop?.content ?? '';
+
+  const updateSop = (patch: Partial<MethodSopSettings>) => {
+    if (!onSopChange) return;
+    const nextTitle = patch.title !== undefined ? patch.title : sopTitle;
+    const nextContent = patch.content !== undefined ? patch.content : sopContent;
+    if (!nextTitle && !nextContent) {
+      onSopChange(null);
+      return;
+    }
+    onSopChange({
+      title: nextTitle || null,
+      content: nextContent || null,
+    });
+  };
+
+  const issueList = (
+    <Stack spacing={1.25}>
+      <Typography variant="subtitle2">
+        {t('rightDock.validation.heading', { count: issues.length })}
+      </Typography>
+      {issues.length === 0 ? (
+        <Alert icon={<CheckCircle2 size={16} />} severity="success">
+          {t('rightDock.validation.allPassed')}
+        </Alert>
+      ) : (
+        issues.map((issue, idx) => {
+          const locatable = canLocate(issue);
+          const isWarning = issue.severity === 'warning' || issue.severity === 'info';
+          const accentColor = isWarning ? 'var(--wb-warning)' : 'var(--wb-danger)';
+          const bgColor = isWarning ? 'var(--wb-warning-bg)' : 'var(--wb-danger-bg)';
+          return (
+            <Paper
+              key={`${issue.path}_${idx}`}
+              variant="outlined"
+              component={locatable ? 'button' : 'div'}
+              type={locatable ? 'button' : undefined}
+              onClick={locatable ? () => onLocate(issue) : undefined}
+              sx={{
+                p: 'var(--wb-inset)',
+                width: '100%',
+                cursor: locatable ? 'pointer' : 'default',
+                textAlign: 'left',
+                borderColor: accentColor,
+                bgcolor: bgColor,
+                font: 'inherit',
+                '&:hover': locatable ? { borderColor: accentColor } : undefined,
+              }}
+            >
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'flex-start' }}>
+                <AlertCircle
+                  size={15}
+                  style={{ color: accentColor, marginTop: 2, flexShrink: 0 }}
+                  aria-hidden="true"
+                />
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ color: accentColor, fontWeight: 500, overflowWrap: 'anywhere' }}>
+                    {issue.message}
+                  </Typography>
+                  {locatable && (
+                    <Typography variant="caption" color="text.secondary">
+                      {t('rightDock.validation.jumpToField')}
+                    </Typography>
+                  )}
+                </Box>
+              </Stack>
+            </Paper>
+          );
+        })
+      )}
+    </Stack>
+  );
 
   return (
-    <Box component="aside" aria-label={t('issues.inspectorLabel')} sx={{
-      width: { xs: '100%', sm: 260, lg: 300 }, flexShrink: 0, minHeight: 0, overflow: samples ? 'hidden' : 'auto',
-      borderInlineStart: { sm: '1px solid var(--wb-rule)' }, borderTop: { xs: '1px solid var(--wb-rule)', sm: 0 },
-      bgcolor: 'var(--wb-subtle)',
-      ...(samples ? { display: 'flex', flexDirection: 'column' } : { p: 'var(--wb-inset)' }),
-    }}>
-      {samples ? <>
-        <Tabs aria-label={t('issues.sampleTabsLabel')} value={samples.tab} variant="fullWidth"
-          onChange={(_, tab: SampleDockTab) => samples.onTabChange(tab)}
-          sx={{ flexShrink: 0, minHeight: 36, borderBottom: '1px solid var(--wb-rule)',
-            '& .MuiTab-root': { minHeight: 36, minWidth: 0, px: 1 } }}>
-          <Tab id={`${id}-preview-tab`} aria-controls={`${id}-preview`} value="preview" label={t('issues.previewTab')} />
-          <Tab id={`${id}-inspect-tab`} aria-controls={`${id}-inspect`} value="inspector" label={t('issues.inspectorTab')} />
+    <Box
+      component="aside"
+      aria-label={t('issues.inspectorLabel')}
+      sx={{
+        height: '100%',
+        width: '100%',
+        minHeight: 0,
+        bgcolor: 'var(--wb-surface)',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
+      <Box sx={{ borderBottom: '1px solid var(--wb-rule-header)', bgcolor: 'var(--wb-subtle)', px: 0.25, flexShrink: 0 }}>
+        <Tabs
+          aria-label={t('issues.sampleTabsLabel')}
+          value={activeTab}
+          onChange={(_, next: SampleDockTab) => handleTabChange(next)}
+          variant="fullWidth"
+          sx={{
+            minHeight: 36,
+            '& .MuiTab-root': { minHeight: 36, minWidth: 0, px: 0.75, py: 0.5, fontSize: 12 },
+          }}
+        >
+          <Tab id={`${id}-preview-tab`} aria-controls={`${id}-preview`} value="preview" label={t('rightDock.tabs.preview')} />
+          <Tab id={`${id}-inspect-tab`} aria-controls={`${id}-inspect`} value="inspector" label={t('rightDock.tabs.inspector')} />
+          <Tab id={`${id}-sop-tab`} aria-controls={`${id}-sop`} value="sop" label={t('rightDock.tabs.sop')} />
           <Tab id={`${id}-issues-tab`} aria-controls={`${id}-issues`} value="issues" label={issuesLabel} />
         </Tabs>
-        <Box sx={{ minHeight: 0, flex: '1 1 auto', overflow: 'auto', p: 'var(--wb-inset)' }}>
-          <div id={`${id}-preview`} role="tabpanel" aria-labelledby={`${id}-preview-tab`} hidden={samples.tab !== 'preview'} tabIndex={0}>
-            {samples.tab === 'preview' && (preview ?? <Typography variant="body2" color="text.secondary">{t('issues.noPreview')}</Typography>)}
-          </div>
-          <div id={`${id}-inspect`} role="tabpanel" aria-labelledby={`${id}-inspect-tab`}
-            hidden={samples.tab !== 'inspector'} ref={samples.inspectorRef} />
-          <div id={`${id}-issues`} role="tabpanel" aria-labelledby={`${id}-issues-tab`}
-            hidden={samples.tab !== 'issues'}>{issueList}</div>
-        </Box>
-      </> : <>
-        {preview}
-        <Typography component="h2" variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{issuesLabel}</Typography>
-        {issueList}
-      </>}
+      </Box>
+
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 'var(--wb-inset)' }}>
+        <div
+          id={`${id}-preview`}
+          role="tabpanel"
+          aria-labelledby={`${id}-preview-tab`}
+          hidden={activeTab !== 'preview'}
+          tabIndex={0}
+        >
+          <div ref={processingPreviewRef} hidden={!processingPreviewActive} />
+          {activeTab === 'preview' && !processingPreviewActive && (
+            preview ?? fallbackPreview ?? (
+              <Typography variant="body2" color="text.secondary">
+                {t('issues.noPreview')}
+              </Typography>
+            )
+          )}
+        </div>
+
+        <div
+          id={`${id}-inspect`}
+          role="tabpanel"
+          aria-labelledby={`${id}-inspect-tab`}
+          hidden={activeTab !== 'inspector'}
+        >
+          <div ref={portalRef} hidden={!isSamplesInspector} />
+          {!isSamplesInspector && activeTab === 'inspector' && (
+            <Stack spacing={1.25}>
+              <Typography variant="h3">{t('rightDock.sampleInspector.heading')}</Typography>
+              {inspectorFallback ?? (
+                <Typography variant="body2" color="text.secondary">
+                  {t('rightDock.sampleInspector.selectInSampleInfo')}
+                </Typography>
+              )}
+            </Stack>
+          )}
+        </div>
+
+        <div
+          id={`${id}-sop`}
+          role="tabpanel"
+          aria-labelledby={`${id}-sop-tab`}
+          hidden={activeTab !== 'sop'}
+        >
+          {activeTab === 'sop' && (
+            <Stack spacing={1.5}>
+              <Typography variant="h3">{t('rightDock.sop.heading')}</Typography>
+              <FormInput
+                label={t('rightDock.sop.titleLabel')}
+                name="sopTitle"
+                value={sopTitle}
+                disabled={readOnly || !onSopChange}
+                maxLength={200}
+                onChange={(event) => updateSop({ title: event.target.value })}
+              />
+              <FormInput
+                label={t('rightDock.sop.contentLabel')}
+                name="sopContent"
+                value={sopContent}
+                disabled={readOnly || !onSopChange}
+                multiline
+                minRows={6}
+                maxRows={16}
+                onChange={(event) => updateSop({ content: event.target.value })}
+              />
+              <Typography variant="caption" color="text.secondary">
+                {t('rightDock.sop.draftOnlyNote')}
+              </Typography>
+            </Stack>
+          )}
+        </div>
+
+        <div
+          id={`${id}-issues`}
+          role="tabpanel"
+          aria-labelledby={`${id}-issues-tab`}
+          hidden={activeTab !== 'issues'}
+        >
+          {activeTab === 'issues' && issueList}
+        </div>
+      </Box>
     </Box>
   );
 }

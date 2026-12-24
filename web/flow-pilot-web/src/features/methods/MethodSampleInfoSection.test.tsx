@@ -180,8 +180,8 @@ describe('Method sample group count', () => {
     const apply = vi.fn().mockReturnValue(true);
     render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" onChange={vi.fn()}
       resize={{ editSeq: 4, apply }} />);
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
-    expect(count).toHaveValue(2);
+    const count = screen.getByRole('textbox', { name: 'Sample groups' });
+    expect(count).toHaveValue('2');
     await user.clear(count);
     await user.type(count, '3');
     await user.keyboard('{Enter}');
@@ -200,19 +200,19 @@ describe('Method sample group count', () => {
           resize={{ editSeq: 1, apply }} />
       </div>
     </>);
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
+    const count = screen.getByRole('textbox', { name: 'Sample groups' });
     expect(count).not.toHaveAttribute('data-document-shortcuts');
     await user.clear(count);
     await user.type(count, '1');
     expect(count).toHaveAttribute('data-document-shortcuts', 'local');
     expect(screen.getByText('Enter to confirm, Esc to cancel.')).toBeVisible();
     await user.keyboard('{Escape}');
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(count).not.toHaveAttribute('data-document-shortcuts');
     await user.clear(count);
     await user.type(count, '1');
     await user.click(screen.getByRole('button', { name: '另一份文档' }));
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
   });
@@ -226,8 +226,8 @@ describe('Method sample group count', () => {
       <MethodSampleInfoSection value={template} methodType="Scan" active={active} onChange={change}
         resize={{ editSeq, blockedReason, apply }} />;
     const ui = render(view(4));
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
-    expect(count).toHaveValue(2);
+    const count = screen.getByRole('textbox', { name: 'Sample groups' });
+    expect(count).toHaveValue('2');
     const resize = async (text: string) => {
       await user.clear(count);
       await user.type(count, text);
@@ -244,7 +244,7 @@ describe('Method sample group count', () => {
     expect(apply).not.toHaveBeenCalled();
     await user.click(within(confirm()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(count).toHaveFocus());
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(apply).not.toHaveBeenCalled();
 
     await resize('1');
@@ -671,12 +671,11 @@ describe('Method Sample Info', () => {
     expect(order.getByRole('button', { name: 'Move sample group up' })).toBeDisabled();
     expect(order.getByRole('button', { name: 'Remove sample row' })).toBeDisabled();
     const settings = within(screen.getByRole('group', { name: 'Sample table settings' }));
-    const formatButton = settings.getByRole('button', { name: 'Format Table' });
+    const formatButton = screen.getByRole('button', { name: 'Format Table' });
     formatButton.focus();
     await user.keyboard('{Enter}');
     expect(format).toHaveBeenCalledOnce();
-    await user.tab();
-    expect(settings.getByRole('button', { name: 'Add custom column' })).toHaveFocus();
+    expect(settings.getByRole('button', { name: 'Add custom column' })).toBeEnabled();
   });
 
   it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
@@ -838,7 +837,7 @@ describe('Method Sample Info', () => {
     expect(source).toHaveValue(text);
     expect(source).toHaveAttribute('readonly');
     expect(dialog.queryByRole('button', { name: /^Paste$/ })).not.toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    await user.click(dialog.getAllByRole('button', { name: 'Close' }).at(-1)!);
     expect(screen.getByText('1 rows · Optional default samples')).toBeInTheDocument();
   });
 

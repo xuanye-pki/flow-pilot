@@ -9,7 +9,7 @@ import {
   Divider, InputAdornment, ListSubheader, Snackbar, TextField, Typography,
 } from '@mui/material';
 import {
-  ArrowDownToLine, Check, CheckCircle2, FilePenLine, Lock, LockOpen, ShieldCheck, ChevronDown, ChevronRight, FolderCheck, ChevronsDownUp, ChevronsUpDown, Copy, Ellipsis, Folder, FolderInput, FolderOpen,
+  ArrowDownToLine, Check, CheckCircle2, ChevronDown, ChevronRight, FolderCheck, ChevronsDownUp, ChevronsUpDown, Copy, Ellipsis, Folder, FolderInput, FolderOpen,
   FolderPlus, GripVertical, PanelLeft, PanelRight, Plus, RotateCcw, Search, SearchX, Star, X, type LucideIcon,
 } from 'lucide-react';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
@@ -28,6 +28,7 @@ import { MethodArchiveDialog, type ArchiveSessionState } from './MethodArchiveDi
 import { folderChain, folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
 import { rememberFolder, type FolderId } from './methodFolderPreferences';
 import { MethodLibraryGrid, type LibraryEntry, type LibrarySort, type MethodGridRow, type SortKey } from './MethodLibraryGrid';
+import { isMethodLifecycleStatus, METHOD_STATUS_KEYS, MethodStatusBadge } from './MethodStatusBadge';
 
 export const methodsListKey = ['methods', 'list'] as const;
 const pageSize = 25;
@@ -40,26 +41,6 @@ function readTabFavorites(): string[] {
   } catch {
     return [];
   }
-}
-const methodStatuses = {
-  draft: { icon: FilePenLine, tone: 'warning' },
-  unlocked: { icon: LockOpen, tone: 'info' },
-  locked: { icon: Lock, tone: 'neutral' },
-  reviewed: { icon: CheckCircle2, tone: 'info' },
-  approved: { icon: ShieldCheck, tone: 'good' },
-} as const;
-
-function MethodStatusBadge({ status = 'draft' }: { status?: string }) {
-  const { t } = useTranslation('methods');
-  if (!Object.hasOwn(methodStatuses, status)) return <span>{status}</span>;
-  const key = status as keyof typeof methodStatuses;
-  const { icon: Icon, tone } = methodStatuses[key];
-  return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: '4px', px: '6px',
-    height: 20, borderRadius: 'var(--wb-radius)', bgcolor: `var(--wb-${tone}-bg)`, color: `var(--wb-${tone})`,
-    border: '1px solid color-mix(in srgb, currentColor 28%, transparent)', fontSize: 12, lineHeight: '16px',
-    fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
-    <Icon size={12} aria-hidden="true" />{t(`library.status.${key}`)}
-  </Box>;
 }
 const toastButton = {
   minHeight: 24, height: 24, px: 1, fontSize: 12, fontWeight: 600,
@@ -324,7 +305,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
     Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
     IncludeDescendants: !global && folderId != null ? true : undefined,
-    LifecycleStatus: Object.hasOwn(methodStatuses, status) ? status : undefined,
+    LifecycleStatus: isMethodLifecycleStatus(status) ? status : undefined,
     Status: status === 'unpublished' ? 'draft' : status === 'published' || status === 'modified' ? status : undefined,
     MethodType: type || undefined, FavoritesOnly: onlyFavorites,
     Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
@@ -977,7 +958,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.statusFilter') } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
                   <MenuItem value="">{t('library.allStatuses')}</MenuItem>
                   <ListSubheader>{t('library.methodStatus')}</ListSubheader>
-                  {(Object.keys(methodStatuses) as (keyof typeof methodStatuses)[]).map(value =>
+                  {METHOD_STATUS_KEYS.map(value =>
                     <MenuItem key={value} value={value}><MethodStatusBadge status={value} /></MenuItem>)}
                   <ListSubheader>{t('library.publication')}</ListSubheader>
                   <MenuItem value="unpublished">{t('library.unpublished')}</MenuItem>

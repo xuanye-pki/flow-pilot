@@ -1,15 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import ViewSidebarOutlinedIcon from '@mui/icons-material/ViewSidebarOutlined';
+import { ArrowDown, ArrowUp, ClipboardPaste, Copy, PanelRight, Plus, Settings2, Trash2, TriangleAlert, X } from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
+import Divider from '@mui/material/Divider';
+import IconButton from '@mui/material/IconButton';
 import Pagination from '@mui/material/Pagination';
+import Paper from '@mui/material/Paper';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -25,6 +26,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { FormNumberInput, resolveNumberDraftError } from '../../shared/ui/form';
 import {
   addSampleRow, exceedsReplicateCapacity, changeSampleGroup, changeSampleRole, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
@@ -93,6 +95,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const [rowId, setRowId] = useState<string>();
   const [columnId, setColumnId] = useState<string>();
   const resizeTitleId = useId();
+  const sampleCountInputId = useId();
+  const sampleCountStatusId = useId();
   const sampleCountInput = useRef<HTMLInputElement>(null);
   const [countDraft, setCountDraft] = useState<string>();
   const [countError, setCountError] = useState<string>();
@@ -106,6 +110,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const count = resize ? countSampleGroups(template) : 0;
   const canResize = active && !readOnly && !!resize && !resize.blockedReason;
   const canConfirmResize = canResize && !!resizePending && resizePending.base === value && resizePending.editSeq === resize.editSeq;
+  const countLiveError = countDraft !== undefined && canResize
+    ? resolveNumberDraftError(countDraft, { integer: true, min: 1, max: MAX_SAMPLE_GROUP_COUNT }, { editing: true, visited: false })
+    : undefined;
+  const countDisplayError = countError ?? resize?.blockedReason ?? countLiveError;
+  const countStatusText = countDisplayError ?? (countDraft !== undefined ? t('sampleInfo.countHint') : undefined);
   useLayoutEffect(() => {
     setCountDraft(undefined);
     setCountError(undefined);
@@ -457,82 +466,182 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
 
   return (
     <Box ref={ref} tabIndex={-1} aria-label={readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.editorLabel')} sx={{ outline: 0 }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', mb: 1 }}>
-        <Typography variant="h2">{readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.title')}</Typography>
-        <Typography variant="body2" color="text.secondary">{t('sampleInfo.rowCountMeta', { count: rows.length })}</Typography>
-        {readOnly && onOpenFormat &&
-          <Button ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>{t('sampleInfo.formatTable')}</Button>}
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+        <Stack direction="row" sx={{ alignItems: 'baseline', gap: 1 }}>
+          <Typography variant="h2">{readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.title')}</Typography>
+          <Typography variant="caption" color="text.secondary" className="tabular-nums">
+            {t('sampleInfo.rowCountMeta', { count: rows.length })}
+          </Typography>
+        </Stack>
+        <Stack direction="row" spacing={1}>
+          {!readOnly && inspectorDock && (
+            <Button
+              variant="outlined"
+              color="inherit"
+              startIcon={<PanelRight size={14} />}
+              onClick={inspectorDock.open}
+            >
+              {t('sampleInfo.inspector')}
+            </Button>
+          )}
+          {onOpenFormat && (
+            <Button
+              data-sample-preparation-format
+              ref={formatButtonRef}
+              variant="outlined"
+              color="inherit"
+              startIcon={<Settings2 size={14} />}
+              onClick={() => onOpenFormat()}
+            >
+              {t('sampleInfo.formatTable')}
+            </Button>
+          )}
+        </Stack>
       </Stack>
       <Box sx={{
         display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
         ...(!inspectorDock && { '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' } }),
       }}>
         <Stack spacing={1.25} sx={{ minWidth: 0 }}>
-          {!readOnly && <Stack sx={{ gap: 0.75 }}>
-            <Stack direction="row" role="group" aria-label={t('sampleInfo.addImportGroup')} sx={{ gap: 0.75, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              {resize && <TextField
-                inputRef={sampleCountInput} type="number" label={t('sampleInfo.sampleGroupsCount')} size="small"
-                value={countDraft ?? count} disabled={!canResize} error={!!countError}
-                helperText={countError ?? resize.blockedReason ?? (countDraft !== undefined ? t('sampleInfo.countHint') : undefined)}
-                onChange={(event) => { setCountDraft(event.target.value); setCountError(undefined); }}
-                onBlur={(event) => {
-                  if (countDraft === undefined) return;
-                  const pane = event.currentTarget.closest('[role="tabpanel"]');
-                  if (pane && event.relatedTarget && !pane.contains(event.relatedTarget)) {
-                    setCountDraft(undefined); // Moving to another document does not apply a quantity.
-                    return;
-                  }
-                  commitSampleCount(countDraft);
+          {!readOnly && (
+            <Stack spacing={0.5}>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 1,
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 1,
+                  borderColor: 'divider',
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
-                  if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
-                }}
-                slotProps={{ htmlInput: {
-                  min: 1, max: MAX_SAMPLE_GROUP_COUNT, step: 1,
-                  // Do not run document Save/Save As/Undo while this text still needs Enter or Escape.
-                  ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}),
-                } }}
-                sx={{ width: countError || resize.blockedReason ? 200 : 105 }} />}
-              <Button size="small" variant="contained" onClick={addRow}>{t('sampleInfo.addSampleRow')}</Button>
-              {groupAppend && <Button size="small" variant="outlined"
-                title={groupAppend.blockedReason ?? t('sampleInfo.addGroupMemberTitle')}
-                disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
-                onClick={() => {
-                  const selected = rows[selectedIndex];
-                  if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
-                  const added = groupAppend.apply(template, selected);
-                  if (added) selectRow(added.id);
-                  else setAppendError(true);
-                }}>{t('sampleInfo.addGroupMember')}</Button>}
-              <Button size="small" variant="outlined" disabled={!row} onClick={duplicate}>{t('common.copy')}</Button>
-              <Button size="small" variant="outlined" disabled={dissolved} onClick={() => void pasteFromClipboard()}>{t('sampleInfo.pasteButton')}</Button>
+              >
+                <Stack direction="row" role="group" aria-label={t('sampleInfo.addImportGroup')} spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                  {resize && (
+                    <>
+                      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                        <Box component="label" htmlFor={sampleCountInputId} className="wb-field-label">
+                          {t('sampleInfo.sampleGroupsCount')}
+                        </Box>
+                        <FormNumberInput
+                          id={sampleCountInputId}
+                          inputRef={sampleCountInput}
+                          integer
+                          min={1}
+                          max={MAX_SAMPLE_GROUP_COUNT}
+                          hideErrorText
+                          error={Boolean(countDisplayError)}
+                          ariaDescribedBy={countStatusText ? sampleCountStatusId : undefined}
+                          value={countDraft ?? String(count)}
+                          disabled={!canResize}
+                          onValueChange={(raw) => { setCountDraft(raw); setCountError(undefined); }}
+                          onBlur={(event) => {
+                            if (countDraft === undefined) return;
+                            const pane = event.currentTarget.closest('[role="tabpanel"]');
+                            if (pane && event.relatedTarget && !pane.contains(event.relatedTarget)) {
+                              setCountDraft(undefined); // Moving to another document does not apply a quantity.
+                              return;
+                            }
+                            commitSampleCount(countDraft);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
+                            if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
+                          }}
+                          htmlInputProps={countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : undefined}
+                          sx={{ width: countDisplayError ? 110 : 68 }}
+                        />
+                      </Stack>
+                      <Divider orientation="vertical" flexItem />
+                    </>
+                  )}
+                  <Button variant="contained" startIcon={<Plus size={14} />} onClick={addRow}>
+                    {t('sampleInfo.addSampleRow')}
+                  </Button>
+                  {groupAppend && (
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      title={groupAppend.blockedReason ?? t('sampleInfo.addGroupMemberTitle')}
+                      disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
+                      onClick={() => {
+                        const selected = rows[selectedIndex];
+                        if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
+                        const added = groupAppend.apply(template, selected);
+                        if (added) selectRow(added.id);
+                        else setAppendError(true);
+                      }}
+                    >
+                      {t('sampleInfo.addGroupMember')}
+                    </Button>
+                  )}
+                  <Button variant="outlined" color="inherit" startIcon={<Copy size={13} />} disabled={!row} onClick={duplicate}>
+                    {t('common.copy')}
+                  </Button>
+                  <Button variant="outlined" color="inherit" startIcon={<ClipboardPaste size={13} />} disabled={dissolved} onClick={() => void pasteFromClipboard()}>
+                    {t('sampleInfo.pasteButton')}
+                  </Button>
+                </Stack>
+                <Stack direction="row" role="group" aria-label={t('sampleInfo.orderRemoveGroup')} spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    aria-label={t('sampleInfo.moveGroupUp')}
+                    title={t('sampleInfo.moveGroupUp')}
+                    sx={{ minWidth: 32, px: 0.75 }}
+                    disabled={!row || selectedGroupIndex < 1}
+                    onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}
+                  >
+                    <ArrowUp size={14} />
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    aria-label={t('sampleInfo.moveGroupDown')}
+                    title={t('sampleInfo.moveGroupDown')}
+                    sx={{ minWidth: 32, px: 0.75 }}
+                    disabled={!row || selectedGroupIndex >= groupIds.length - 1}
+                    onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}
+                  >
+                    <ArrowDown size={14} />
+                  </Button>
+                  <Button variant="outlined" color="error" startIcon={<Trash2 size={13} />} disabled={!row} onClick={remove}>
+                    {groupMembers.length > 1 ? t('sampleInfo.removeGroup', { count: groupMembers.length }) : t('sampleInfo.removeRow')}
+                  </Button>
+                </Stack>
+                <Stack direction="row" role="group" aria-label={t('sampleInfo.tableSettingsGroup')} spacing={0.75} sx={{ alignItems: 'center', ml: 'auto' }}>
+                  <Button variant="outlined" color="inherit" startIcon={<Plus size={13} />} onClick={addColumn}>
+                    {t('sampleInfo.addCustomColumn')}
+                  </Button>
+                </Stack>
+              </Paper>
+              {countStatusText && (
+                <Typography
+                  id={sampleCountStatusId}
+                  variant="caption"
+                  role={countError || countLiveError ? 'alert' : undefined}
+                  color={countError || countLiveError ? 'error' : 'text.secondary'}
+                >
+                  {countStatusText}
+                </Typography>
+              )}
             </Stack>
-            <Stack direction="row" role="group" aria-label={t('sampleInfo.orderRemoveGroup')} sx={{ gap: 0.75, flexWrap: 'wrap' }}>
-              <Button size="small" variant="outlined" aria-label={t('sampleInfo.moveGroupUp')} title={t('sampleInfo.moveGroupUp')} sx={{ minWidth: 34 }}
-                disabled={!row || selectedGroupIndex < 1}
-                onClick={() => { if (row) move(row, groupIds[selectedGroupIndex - 1]!); }}><ArrowUpwardIcon fontSize="small" /></Button>
-              <Button size="small" variant="outlined" aria-label={t('sampleInfo.moveGroupDown')} title={t('sampleInfo.moveGroupDown')} sx={{ minWidth: 34 }}
-                disabled={!row || selectedGroupIndex >= groupIds.length - 1}
-                onClick={() => { if (row) move(row, groupIds[selectedGroupIndex + 1]!); }}><ArrowDownwardIcon fontSize="small" /></Button>
-              <Button size="small" variant="outlined" color="error" disabled={!row} onClick={remove}>
-                {groupMembers.length > 1 ? t('sampleInfo.removeGroup', { count: groupMembers.length }) : t('sampleInfo.removeRow')}
-              </Button>
-            </Stack>
-            <Stack direction="row" role="group" aria-label={t('sampleInfo.tableSettingsGroup')} sx={{ gap: 0.75, flexWrap: 'wrap' }}>
-              {inspectorDock && <Button size="small" variant="outlined" color="inherit"
-                startIcon={<ViewSidebarOutlinedIcon />} onClick={inspectorDock.open}>{t('sampleInfo.inspector')}</Button>}
-              {onOpenFormat && <Button data-sample-preparation-format ref={formatButtonRef} size="small" variant="outlined" onClick={() => onOpenFormat()}>{t('sampleInfo.formatTable')}</Button>}
-              <Button size="small" variant="outlined" onClick={addColumn}>{t('sampleInfo.addCustomColumn')}</Button>
-            </Stack>
-          </Stack>}
+          )}
           {roleChangeError && <Alert severity="warning">{t('sampleInfo.roleChangeError')}</Alert>}
           {appendError && <Alert severity="warning">{t('sampleInfo.appendError')}</Alert>}
           {dissolved && <Typography variant="caption" color="text.secondary">
             {t('sampleInfo.dissolvedHint')}
           </Typography>}
           {rows.length > 2_000 && (
-            <Alert severity="warning" role="status">{t('sampleInfo.largeTableWarning', { count: rows.length.toLocaleString('en-US') })}</Alert>
+            <Stack role="status" direction="row" sx={{
+              alignItems: 'center', gap: 1, px: 'var(--wb-inset)', py: 0.75,
+              bgcolor: 'var(--wb-warning-bg)', color: 'var(--wb-warning)', borderRadius: 'var(--wb-radius)',
+            }}>
+              <TriangleAlert size={16} aria-hidden="true" />
+              <Typography variant="body2">
+                {t('sampleInfo.largeTableWarning', { count: rows.length.toLocaleString('en-US') })}
+              </Typography>
+            </Stack>
           )}
           {!readOnly && pasteOutcome && (
             <Alert severity={pasteOutcome.fatal ? 'error' : pasteOutcome.issues.length ? 'warning' : 'info'}
@@ -782,18 +891,28 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       <Dialog open={!!canConfirmResize} onClose={() => setResizePending(undefined)}
         aria-labelledby={resizeTitleId} maxWidth="xs" fullWidth
         slotProps={{ transition: { onExited: () => { if (canResize) sampleCountInput.current?.focus(); } } }}>
-        <DialogTitle id={resizeTitleId}>{t('sampleInfo.resizeDialogTitle')}</DialogTitle>
-        <DialogContent>
-          <Typography>{t('sampleInfo.resizeDialogBody', { groups: resizePending?.plan.removedGroups, rows: resizePending?.plan.removedRows })}</Typography>
-          <Typography color="text.secondary">{t('sampleInfo.resizeDialogHint')}</Typography>
+        <DialogTitle id={resizeTitleId} sx={{ py: 1.25, px: 2, borderBottom: '1px solid var(--wb-rule)' }}>
+          <Typography variant="h3" component="span">{t('sampleInfo.resizeDialogTitle')}</Typography>
+        </DialogTitle>
+        <DialogContent sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Typography variant="body2">{t('sampleInfo.resizeDialogBody', { groups: resizePending?.plan.removedGroups, rows: resizePending?.plan.removedRows })}</Typography>
+          <Typography variant="caption" color="text.secondary">{t('sampleInfo.resizeDialogHint')}</Typography>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setResizePending(undefined)} autoFocus>{t('common.cancel')}</Button>
+        <DialogActions sx={{ px: 2, py: 1.25, borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+          <Button variant="outlined" color="inherit" onClick={() => setResizePending(undefined)} autoFocus>{t('common.cancel')}</Button>
           <Button onClick={confirmSampleResize} disabled={!canConfirmResize} color="error" variant="contained">{t('sampleInfo.removeGroups')}</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={active && !!pasteDialog} onClose={closePasteDialog} aria-labelledby="sample-paste-title" maxWidth="sm" fullWidth>
-        <DialogTitle id="sample-paste-title">{t(pasteReview ? 'sampleInfo.pasteDialogReviewTitle' : 'sampleInfo.pasteDialogTitle')}</DialogTitle>
+        <DialogTitle id="sample-paste-title" sx={{ py: 1.5, px: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid', borderColor: 'divider' }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <ClipboardPaste size={16} style={{ color: 'var(--wb-accent)' }} aria-hidden="true" />
+            <Typography variant="h6" component="span">{t(pasteReview ? 'sampleInfo.pasteDialogReviewTitle' : 'sampleInfo.pasteDialogTitle')}</Typography>
+          </Stack>
+          <IconButton onClick={closePasteDialog} aria-label={t('common.close')}>
+            <X size={16} />
+          </IconButton>
+        </DialogTitle>
         <Box component="form" onSubmit={(event) => {
           event.preventDefault();
           if (!pasteDialog || pasteReview || !pasteDraft.trim()) return;
@@ -809,7 +928,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
           if (outcome.fatal) setManualError(outcome.fatal);
           else closePasteDialog();
         }}>
-          <DialogContent>
+          <DialogContent sx={{ p: 2.5 }}>
             {manualError && <Alert severity="error" sx={{ mb: 1 }}>{manualError}</Alert>}
             {pasteReview && <Alert severity="info" sx={{ mb: 1 }}>
               {t('sampleInfo.pasteReviewNotice')}
@@ -818,8 +937,8 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               value={pasteDraft} onChange={(event) => { setPasteDraft(event.target.value); setManualError(undefined); }}
               slotProps={{ input: { readOnly: pasteReview }, htmlInput: { maxLength: SAMPLE_PASTE_MAX_CHARS + 1 } }} />
           </DialogContent>
-          <DialogActions>
-            <Button onClick={closePasteDialog}>{t(pasteReview ? 'common.close' : 'common.cancel')}</Button>
+          <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+            <Button variant="outlined" color="inherit" onClick={closePasteDialog}>{t(pasteReview ? 'common.close' : 'common.cancel')}</Button>
             {!pasteReview && <Button type="submit" variant="contained" disabled={!pasteDraft.trim()}>{t('sampleInfo.pasteSubmit')}</Button>}
           </DialogActions>
         </Box>

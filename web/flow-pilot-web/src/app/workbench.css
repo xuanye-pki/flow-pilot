@@ -251,3 +251,221 @@
 .wb-desktop-controls .MuiIconButton-root { align-self: stretch; width: var(--wb-activity); border-radius: 0; }
 .wb-desktop-controls .MuiIconButton-root:last-child:hover { color: var(--wb-on-brand); background: var(--wb-danger); }
 .wb-desktop-controls .MuiIconButton-root svg { font-size: var(--wb-toolbar-icon); }
+
+/* ResizeGroup expands the pointer target without reserving space between panels. */
+.uv-resize-handle {
+  width: var(--wb-splitter);
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  background: var(--wb-rule);
+  cursor: col-resize;
+}
+
+.uv-resize-handle:is(:hover, :focus-visible, [data-separator='hover'], [data-separator='active'])::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  background: var(--wb-selection-border);
+}
+
+.uv-resize-handle:is(:focus-visible, [data-separator='active'])::before {
+  background: var(--wb-accent);
+}
+
+/* Precision Form System primitives (aligned with spectrum-uv) */
+.wb-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wb-label-gap, 4px);
+  min-width: 0;
+}
+
+.wb-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--wb-muted);
+  transition: color 100ms ease-out;
+  user-select: none;
+  cursor: pointer;
+}
+
+.wb-field:focus-within .wb-field-label:not(.is-error) {
+  color: var(--wb-text);
+}
+
+.wb-field-label.is-error {
+  color: var(--wb-danger);
+}
+
+.wb-field-label.is-disabled {
+  cursor: default;
+}
+
+/* Integrated flush unit suffix & prefix slots */
+.wb-unit-slot,
+.wb-prefix-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: calc(var(--wb-control, 30px) - 2px);
+  padding-inline: 8px;
+  background: var(--wb-subtle);
+  color: var(--wb-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+  transition: border-color 100ms ease-out, color 100ms ease-out;
+}
+
+.wb-unit-slot {
+  border-inline-start: 1px solid var(--wb-rule);
+  border-start-end-radius: calc(var(--wb-radius, 4px) - 1px);
+  border-end-end-radius: calc(var(--wb-radius, 4px) - 1px);
+}
+
+.wb-prefix-slot {
+  border-inline-end: 1px solid var(--wb-rule);
+  border-start-start-radius: calc(var(--wb-radius, 4px) - 1px);
+  border-end-start-radius: calc(var(--wb-radius, 4px) - 1px);
+}
+
+.MuiOutlinedInput-root.Mui-focused .wb-unit-slot,
+.MuiOutlinedInput-root.Mui-focused .wb-prefix-slot {
+  border-color: var(--wb-selection-border);
+  color: var(--wb-text);
+}
+
+.MuiOutlinedInput-root.Mui-error .wb-unit-slot,
+.MuiOutlinedInput-root.Mui-error .wb-prefix-slot {
+  border-color: color-mix(in srgb, var(--wb-danger) 45%, var(--wb-rule));
+  color: var(--wb-danger);
+}
+
+/* Compound value + unit select group */
+.wb-compound-group {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.wb-compound-group .wb-compound-primary .MuiOutlinedInput-root {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.wb-compound-group .wb-compound-primary .MuiOutlinedInput-root.Mui-focused {
+  position: relative;
+  z-index: 2;
+}
+
+.wb-compound-group .wb-compound-addon .MuiOutlinedInput-root {
+  margin-inline-start: -1px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  background-color: var(--wb-subtle);
+}
+
+.wb-compound-group .wb-compound-addon .MuiOutlinedInput-root.Mui-focused {
+  position: relative;
+  z-index: 2;
+  background-color: var(--wb-surface);
+}
+
+/* Hide browser default number spinners while preserving ArrowUp/ArrowDown stepping */
+input[type='number']::-webkit-outer-spin-button,
+input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+@keyframes pulseErrorRing {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-danger, #b42318) 55%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.pulse-error,
+.MuiOutlinedInput-root:has(.pulse-error) {
+  animation: pulseErrorRing 850ms ease-out 2;
+}
+
+@keyframes wbDropSuccessPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--wb-good) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--wb-good) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes wbDropBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wb-folder-drop-success {
+  animation: wbDropSuccessPulse 800ms ease-out 1;
+}
+
+.wb-drop-badge-pop {
+  animation: wbDropBadgePop 220ms ease-out both;
+  animation: wbDropBadgePop 320ms linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1) both;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-field-label,
+  .wb-unit-slot,
+  .wb-prefix-slot {
+    transition: none;
+  }
+
+  .wb-folder-drop-success,
+  .wb-drop-badge-pop {
+    animation: none;
+  }
+
+  .pulse-error,
+  .MuiOutlinedInput-root:has(.pulse-error) {
+    animation: none;
+    outline: 2px solid var(--wb-danger);
+    outline-offset: 2px;
+  }
+}

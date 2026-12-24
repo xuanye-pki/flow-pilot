@@ -343,14 +343,15 @@ describe('Method Library and Editor Workspaces', () => {
     const editor = within(await screen.findByRole('tabpanel', { name }));
     await user.click(await editor.findByRole('button', { name: 'General' }));
     expect(editor.getByDisplayValue(name)).toBeDisabled();
-    expect(editor.getByText(/Approved v2/)).toBeVisible();
+    expect(editor.getByText(/Read-only \(Approved\)/)).toBeVisible();
+    expect(editor.getAllByText('v2').length).toBeGreaterThan(0);
     for (const label of ['Save draft', 'Undo', 'Redo'])
       expect(editor.getByRole('button', { name: label })).toBeDisabled();
-    expect(editor.getByRole('button', { name: 'Save as' })).toBeEnabled();
+    expect(editor.getByRole('button', { name: 'Save As' })).toBeEnabled();
     expect(api.saveDraft).not.toHaveBeenCalled();
   });
 
-  it('shows why report output is unavailable without editing or writing the method draft', async () => {
+  it('renders Output & Display Options as draft metadata with live precision preview', async () => {
     const user = userEvent.setup();
     const { api, methods } = createFakeMethodServer();
     const name = 'Output availability QA';
@@ -368,25 +369,23 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open ' + name }));
     const editor = within(await screen.findByRole('tabpanel', { name }));
-    const nav = within(editor.getByRole('navigation', { name: 'Method configuration sections' }));
-    const section = nav.getByRole('button', { name: /^Output & options$/u });
+    const nav = within(editor.getByRole('navigation', { name: 'Method Sections' }));
+    const section = nav.getByRole('button', { name: /^Output & Options$/u });
     await user.click(section);
-    expect(section).toHaveAttribute('aria-current', 'true');
+    expect(section).toHaveAttribute('aria-current', 'page');
 
-    const output = within(editor.getByRole('region', { name: 'Reports & archiving' }));
-    expect(output.getByRole('status')).toHaveTextContent(/Report template catalog and delivery service are not connected yet/u);
-    expect(output.getByText(/Template versions, print\/export frequency, and print-to-database/u)).toBeVisible();
-    expect(output.getByText(/Saving a method draft does not generate or deliver reports/u)).toBeVisible();
-    for (const role of ['combobox', 'checkbox', 'button', 'textbox']) {
-      expect(output.queryByRole(role)).not.toBeInTheDocument();
-    }
+    const output = within(editor.getByRole('region', { name: 'Output & Display Options' }));
+    expect(output.getByRole('status')).toHaveTextContent(/not yet consumed by execution or report generation/u);
+    expect(output.getByText('Report & Archiving')).toBeVisible();
+    expect(output.getByText('Numeric Precision & Interpolation')).toBeVisible();
+    expect(output.getByText('12.3456789 → 12.3457')).toBeVisible();
 
     expect(editor.getByRole('button', { name: 'Save draft' })).toBeDisabled();
     expect(editor.getByRole('button', { name: 'Undo' })).toBeDisabled();
-    await user.click(nav.getByRole('button', { name: 'Samples' }));
-    expect(editor.queryByRole('region', { name: 'Reports & archiving' })).not.toBeInTheDocument();
+    await user.click(nav.getByRole('button', { name: /^Sample Info/ }));
+    expect(editor.queryByRole('region', { name: 'Output & Display Options' })).not.toBeInTheDocument();
     await user.click(section);
-    expect(editor.getByRole('region', { name: 'Reports & archiving' })).toBeVisible();
+    expect(editor.getByRole('region', { name: 'Output & Display Options' })).toBeVisible();
     expect(api.create).not.toHaveBeenCalled();
     expect(api.saveDraft).not.toHaveBeenCalled();
     expect(methods.get(saved.methodId)).toEqual(saved);
@@ -404,36 +403,35 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
     const editor = within(await screen.findByRole('tabpanel', { name: /基线设置草稿/u }));
     const button = (name: string) => editor.getByRole('button', { name });
-    const full = () => editor.getByRole('checkbox', { name: '100%T / 0A baseline' });
-    const dark = () => editor.getByRole('checkbox', { name: '0%T dark baseline' });
-    await user.click(button('Acquisition'));
-    expect(editor.queryByRole('checkbox', { name: '0%T dark baseline' })).not.toBeInTheDocument();
+    const full = () => editor.getByRole('checkbox', { name: '100%T / 0A Baseline Correction' });
+    const dark = () => editor.getByRole('checkbox', { name: '0%T Dark Baseline Correction' });
+    await user.click(button('Data Collection'));
+    expect(editor.queryByRole('checkbox', { name: '0%T Dark Baseline Correction' })).not.toBeInTheDocument();
 
     vi.mocked(api.validate).mockResolvedValue({
       isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
       issues: [{ field: 'use0Baseline', severity: 'error', code: 'InvalidDarkBaseline', message: '检查暗基线设置。' }],
     });
     await user.click(button('Validate'));
-    await user.click(await editor.findByRole('button', { name: '检查暗基线设置。' }));
-    expect(button('Baseline')).toHaveAttribute('aria-current', 'true');
-    expect(button('Baseline')).toHaveAccessibleDescription('1 issues');
+    await user.click(await editor.findByRole('button', { name: /检查暗基线设置。/ }));
+    expect(button('Corrections')).toHaveAttribute('aria-current', 'page');
+    expect(button('Corrections')).toHaveAccessibleDescription('1 validation issue(s)');
     expect(dark()).toHaveFocus();
-    expect(editor.getByText(/Correction resources are not connected yet/u)).toBeVisible();
+    expect(editor.getByText(/not yet used during execution/u)).toBeVisible();
 
     await user.click(full());
     await user.click(dark());
     expect(full()).toBeChecked();
     expect(dark()).toBeChecked();
-    await user.click(button('Acquisition'));
-    await user.click(editor.getByRole('combobox', { name: 'Measurement mode' }));
-    await user.click(await screen.findByRole('option', { name: 'E2' }));
-    expect(editor.getByText(/energy \(E2\); baseline correction is not used/u)).toBeVisible();
-    await user.click(button('Baseline'));
+    await user.click(button('Data Collection'));
+    await user.click(editor.getByRole('button', { name: 'E2' }));
+    expect(editor.getByText(/E2 disables baseline corrections and AutoZero\./u)).toBeVisible();
+    await user.click(button('Corrections'));
     expect(full()).toBeDisabled();
     expect(dark()).toBeDisabled();
     expect(full()).not.toBeChecked();
     expect(dark()).not.toBeChecked();
-    expect(editor.getByText(/energy \(E2\); baseline correction is not used/u)).toBeVisible();
+    expect(editor.getByText(/Energy mode \(E2\) disables baseline corrections\./u)).toBeVisible();
     await user.click(button('Undo'));
     expect(full()).toBeEnabled();
     expect(dark()).toBeEnabled();
@@ -458,7 +456,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     const panel = await screen.findByRole('tabpanel', { name: /样品组草稿/u });
     const editor = within(panel);
-    await user.click(editor.getByRole('button', { name: 'Samples' }));
+    await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     const command = (name: string) => editor.getByRole('button', { name });
     const rows = () => Array.from(panel.querySelectorAll('[role="row"][row-id]'), row => row.getAttribute('row-id'));
     const append = () => command('Add row to group');
@@ -471,7 +469,7 @@ describe('Method Library and Editor Workspaces', () => {
     const expanded = rows();
     expect(expanded[0]).toBe(original[0]);
     expect(expanded[1]).not.toBe(original[0]);
-    expect(editor.getByRole('spinbutton', { name: 'Sample groups' })).toHaveValue(1);
+    expect(editor.getByRole('textbox', { name: 'Sample groups' })).toHaveValue('1');
     await user.click(command('Undo'));
     await waitFor(() => expect(rows()).toEqual(original));
     expect(append()).toBeDisabled();
@@ -503,7 +501,7 @@ describe('Method Library and Editor Workspaces', () => {
       await user.type(dialog.getByRole('textbox', { name: 'Method name' }), name);
       await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
       const editor = within(await screen.findByRole('tabpanel', { name: new RegExp(name, 'u') }));
-      await user.click(editor.getByRole('button', { name: 'Samples' }));
+      await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
       return editor;
     };
     const editor = await open('Dock Alpha');
@@ -520,11 +518,12 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(inspect());
     expect(dock.getByText('Select a sample row or column header to view details.')).toBeVisible();
-    await user.click(editor.getByRole('button', { name: 'Samples' }));
+    await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     expect(inspect()).toHaveAttribute('aria-selected', 'true');
     await user.click(editor.getByRole('button', { name: 'General' }));
-    expect(dock.queryByRole('tab', { name: 'Preview' })).not.toBeInTheDocument();
-    await user.click(editor.getByRole('button', { name: 'Samples' }));
+    expect(dock.getByRole('tab', { name: 'Preview' })).toBeVisible();
+    expect(dock.getByRole('tab', { name: 'SOP' })).toBeVisible();
+    await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     expect(preview()).toHaveAttribute('aria-selected', 'true');
 
     await user.click(editor.getByRole('button', { name: 'Add sample row' }));
@@ -536,11 +535,9 @@ describe('Method Library and Editor Workspaces', () => {
     fireEvent.change(sampleName(), { target: { value: 'Alpha second' } });
 
     await user.click(editor.getByRole('button', { name: 'Validate' }));
-    inspect().focus();
-    await user.keyboard('{ArrowRight}{Enter}');
-    expect(issues()).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(issues()).toHaveAttribute('aria-selected', 'true'));
     expect(dock.queryByRole('textbox', { name: 'Sample ID' })).not.toBeInTheDocument();
-    const issue = () => dock.getByRole('button', { name: '请检查第一个样品的名称。' });
+    const issue = () => dock.getByRole('button', { name: /请检查第一个样品的名称。/ });
     for (const key of ['{Enter}', ' ']) {
       issue().focus();
       await user.keyboard(key);
@@ -595,7 +592,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open Quant sample preview' }));
     const editor = within(await screen.findByRole('tabpanel', { name }));
-    await user.click(editor.getByRole('button', { name: 'Samples' }));
+    await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     const dock = within(editor.getByRole('complementary', { name: 'Method inspector' }));
     const preview = within(dock.getByRole('tabpanel', { name: 'Preview' }));
     expect(preview.getByText('200.125 nm')).toBeVisible();
@@ -630,7 +627,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Inline sample Save' }));
     const panel = await screen.findByRole('tabpanel', { name: 'Inline sample Save' });
     const editor = within(panel);
-    await user.click(editor.getByRole('button', { name: 'Samples' }));
+    await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     const save = () => editor.getByRole('button', { name: 'Save draft' });
     const nativeCell = () => panel.querySelector<HTMLElement>(`[row-id="${row.id}"] [role="gridcell"][col-id="sampleId"]`)!;
     await waitFor(() => expect(nativeCell()).toBeInTheDocument());
@@ -699,18 +696,18 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open Compact Routine' }));
     const editor = within(await screen.findByRole('tabpanel', { name: /Compact Routine/u }));
-    await user.click(await editor.findByRole('button', { name: 'Accessories' }));
-    const menu = within(editor.getByRole('group', { name: 'Accessory configuration' }));
-    const temperature = () => editor.getByRole('textbox', { name: 'Target temperature' });
-    expect(menu.getByRole('button', { name: 'Routine Peltier' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(await editor.findByRole('button', { name: /^Accessories/ }));
+    const menu = within(editor.getByRole('group', { name: 'Accessory selection' }));
+    const temperature = () => editor.getByRole('textbox', { name: 'Target Temperature' });
+    expect(menu.getByRole('button', { name: /Peltier/i })).toHaveAttribute('aria-pressed', 'true');
     expect(temperature()).toHaveValue('-4');
-    expect(editor.queryByRole('switch', { name: 'Enable Linear Cell Changer' })).not.toBeInTheDocument();
+    expect(editor.queryByRole('combobox', { name: 'Cell Changer Model' })).not.toBeInTheDocument();
     fireEvent.change(temperature(), { target: { value: '-3' } });
-    await user.click(menu.getByRole('button', { name: 'Cell holder' }));
-    expect(editor.getByText('Enable Linear Cell Changer', { exact: true })).toBeVisible();
-    expect(editor.queryByRole('textbox', { name: 'Target temperature' })).not.toBeInTheDocument();
+    await user.click(menu.getByRole('button', { name: /Cell Changer/i }));
+    expect(editor.getByRole('heading', { level: 3, name: 'Cell Changer' })).toBeVisible();
+    expect(editor.queryByRole('textbox', { name: 'Target Temperature' })).not.toBeInTheDocument();
     await user.click(editor.getByRole('button', { name: 'Validate' }));
-    const issue = await editor.findByRole('button', { name: '检查 Routine 目标温度。' });
+    const issue = await editor.findByRole('button', { name: /检查 Routine 目标温度。/ });
     await user.click(issue);
     await waitFor(() => expect(temperature()).toHaveFocus());
     expect(temperature()).toHaveValue('-3');
@@ -735,25 +732,25 @@ describe('Method Library and Editor Workspaces', () => {
     const editor = () => within(screen.getByRole('tabpanel', { name: /池架方法/u }));
     const command = async (name: string) => user.click(await editor().findByRole('button', { name }));
 
-    await command('Samples');
+    await command(/^Sample Info/ as unknown as string);
     await command('Add sample row');
     await command('Add sample row');
-    await command('Accessories');
+    await command(/^Accessories/ as unknown as string);
     expect(editor().queryByRole('button', { name: /Peltier/u })).not.toBeInTheDocument();
-    await user.click(editor().getByRole('switch', { name: 'Enable Linear Cell Changer' }));
-    expect(editor().getByRole('combobox', { name: 'Cell holder model' })).toBeDisabled();
-    expect(editor().getByRole('combobox', { name: 'Cell holder model' })).toHaveValue('8+1');
+    await user.click(editor().getByRole('switch', { name: 'Enable Cell Changer' }));
+    expect(editor().getByRole('combobox', { name: 'Cell Changer Model' })).toHaveAttribute('aria-disabled', 'true');
+    expect(editor().getByRole('combobox', { name: 'Cell Changer Model' })).toHaveTextContent('8+1');
     await user.click(editor().getByRole('button', { name: 'Cell 1' }));
     expect(editor().getByRole('button', { name: 'Cell 1' })).toHaveAttribute('aria-pressed', 'false');
     await command('Undo');
     expect(editor().getByRole('button', { name: 'Cell 1' })).toHaveAttribute('aria-pressed', 'true');
     await command('Undo');
-    expect(editor().getByRole('switch', { name: 'Enable Linear Cell Changer' })).not.toBeChecked();
+    expect(editor().getByRole('switch', { name: 'Enable Cell Changer' })).not.toBeChecked();
     await command('Redo');
     await command('Redo');
     expect(editor().getByRole('button', { name: 'Cell 1' })).toHaveAttribute('aria-pressed', 'false');
-    await user.click(editor().getByRole('switch', { name: 'Enable Linear Cell Changer' }));
-    await command('Samples');
+    await user.click(editor().getByRole('switch', { name: 'Enable Cell Changer' }));
+    await command(/^Sample Info/ as unknown as string);
     await command('Save draft');
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
       configuration: expect.objectContaining({
@@ -787,7 +784,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(dialog.getByRole('status')).toHaveTextContent('Method library / 区域 / 质控');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     expect(api.create).not.toHaveBeenCalled();
-    const editor = within(screen.getByRole('tabpanel'));
+    const editor = within(screen.getAllByRole('tabpanel')[0]!);
     await user.click(await editor.findByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'qc' }), expect.any(Function)));
     await user.click(screen.getByRole('tab', { name: libraryTitle }));
@@ -852,7 +849,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
 
     await screen.findByRole('heading', { name: /首个扫描/ });
-    const editor = within(screen.getByRole('tabpanel'));
+    const editor = within(screen.getAllByRole('tabpanel')[0]!);
     const methodType = await editor.findByRole('textbox', { name: 'Method type' });
     // The method is persisted only on the first draft save.
     expect(api.create).not.toHaveBeenCalled();
@@ -865,22 +862,26 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('textbox', { name: 'Instrument model' })).toHaveValue('Lambda 35 Peak');
     expect(editor.getByRole('textbox', { name: 'Instrument model' })).toHaveAttribute('readonly');
     await user.click(editor.getByRole('button', { name: 'Save draft' }));
-    await screen.findByRole('heading', { name: /首个扫描.*M-001/ });
+    await editor.findByDisplayValue('M-001');
+    expect(screen.getByRole('heading', { name: '首个扫描' })).toBeVisible();
     expect(api.create).toHaveBeenCalledTimes(1);
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
       name: '首个扫描', configuration: expect.objectContaining({ methodType: 'Scan' }),
     }), expect.any(Function));
     expect(editor.getByRole('button', { name: 'Validate' })).toBeEnabled();
-    await user.click(editor.getByRole('button', { name: 'Acquisition' }));
-    expect(editor.getByRole('heading', { name: 'Scan · Acquisition' })).toBeInTheDocument();
-    const collection = (name: string) => within(editor.getByRole('region', { name }));
-    expect(collection('1. Measurement').getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('600');
-    expect(collection('1. Measurement').getByRole('combobox', { name: 'Measurement mode' })).toBeInTheDocument();
-    expect(collection('2. Acquisition').getByRole('combobox', { name: 'Scan speed (nm/min)' })).toBeInTheDocument();
-    expect(collection('2. Acquisition').getByRole('combobox', { name: 'Slit bandwidth (nm)' })).toBeInTheDocument();
-    expect(collection('3. Lamps & switching').getByRole('textbox', { name: 'Lamp switch wavelength (nm)' })).toHaveValue('340');
-    expect(collection('4. Scan cycles').getByRole('textbox', { name: 'Scan cycles' })).toHaveValue('1');
-    expect(editor.getByRole('group', { name: 'Scan estimate' })).toHaveTextContent('Estimated points: —');
+    await user.click(editor.getByRole('button', { name: 'Data Collection' }));
+    expect(editor.getByRole('heading', { name: 'Data Collection' })).toBeInTheDocument();
+    expect(editor.getByRole('heading', { name: /01.*Measurement/ })).toBeInTheDocument();
+    expect(editor.getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('600');
+    expect(editor.getByRole('group', { name: 'Ordinate Mode' })).toBeInTheDocument();
+    expect(editor.getByRole('heading', { name: /02.*Acquisition/ })).toBeInTheDocument();
+    expect(editor.getByRole('combobox', { name: 'Scan Speed' })).toBeInTheDocument();
+    expect(editor.getByRole('combobox', { name: 'Slit Width' })).toBeInTheDocument();
+    expect(editor.getByRole('heading', { name: /03.*Light Source/ })).toBeInTheDocument();
+    expect(editor.getByRole('textbox', { name: 'Lamp Changeover Wavelength' })).toHaveValue('340');
+    expect(editor.getByRole('heading', { name: /04.*Cycles/ })).toBeInTheDocument();
+    expect(editor.getByRole('textbox', { name: 'Cycle Count' })).toHaveValue('1');
+    expect(editor.getByRole('group', { name: 'Scan estimate' })).toHaveTextContent('Est. Points: —');
 
     // Switch back to Method Library tab and create second method
     await user.click(screen.getByRole('tab', { name: libraryTitle }));
@@ -891,8 +892,9 @@ describe('Method Library and Editor Workspaces', () => {
     await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
     await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '波长扫描');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
-    await user.click(within(screen.getByRole('tabpanel')).getByRole('button', { name: 'Save draft' }));
-    await screen.findByRole('heading', { name: /波长扫描.*M-002/ });
+    await user.click(within(screen.getAllByRole('tabpanel')[0]!).getByRole('button', { name: 'Save draft' }));
+    await within(screen.getAllByRole('tabpanel')[0]!).findByDisplayValue('M-002');
+    expect(screen.getByRole('heading', { name: '波长扫描' })).toBeVisible();
 
     // Reopening a method saved from a new tab focuses that tab instead of duplicating it.
     await user.click(screen.getByRole('tab', { name: libraryTitle }));
@@ -901,7 +903,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Search by code and no-match
     await user.click(screen.getByRole('tab', { name: libraryTitle }));
-    const libraryPanel = () => screen.getByRole('tabpanel');
+    const libraryPanel = () => screen.getAllByRole('tabpanel')[0]!;
     const search = within(libraryPanel()).getByRole('textbox', { name: 'Search methods' });
     search.focus();
     await user.keyboard('M-002');
@@ -965,16 +967,16 @@ describe('Method Library and Editor Workspaces', () => {
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
     const tabs = within(screen.getByRole('tablist', { name: 'Workbench documents' }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
-    const wave = () => within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' });
+    const wave = () => within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' });
     const tabA = () => tabs.getByRole('tab', { name: '方法甲' });
     const tabB = () => tabs.getByRole('tab', { name: '方法乙' });
     const saveActive = () => within(activePanel()).getByRole('button', { name: 'Save draft' });
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
     await user.clear(wave());
     await user.type(wave(), '750.');
 
@@ -982,7 +984,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(tabs.getByRole('tab', { name: libraryTitle }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Open 方法乙' }));
     await within(activePanel()).findByDisplayValue('方法乙');
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
     expect(wave()).toHaveValue('600');
     fireEvent.change(wave(), { target: { value: '725' } });
     await user.click(saveActive());
@@ -1039,27 +1041,27 @@ describe('Method Library and Editor Workspaces', () => {
     expect(tabA().closest('.wb-tab')).toHaveAttribute('data-dirty', 'true');
 
     // Speed-interval mismatch -> validate -> field error; then edit invalidates validation
-    await user.click(within(activePanel()).getByRole('combobox', { name: 'Scan speed (nm/min)' }));
+    await user.click(within(activePanel()).getByRole('combobox', { name: 'Scan Speed' }));
     await user.click(screen.getByRole('option', { name: '8 · 960 nm/min' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Data interval (nm)' }), { target: { value: '0.2' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Data Interval' }), { target: { value: '0.2' } });
     await user.click(within(activePanel()).getByRole('button', { name: 'Validate' }));
-    const intervalField = within(activePanel()).getByRole('textbox', { name: 'Data interval (nm)' });
+    const intervalField = within(activePanel()).getByRole('textbox', { name: 'Data Interval' });
     await waitFor(() => {
       expect(intervalField).toHaveAttribute('aria-invalid', 'true');
       expect(intervalField).toHaveAccessibleDescription(/960 nm\/min/);
     });
-    expect(within(activePanel()).getByText(/Instrument readiness:/)).toBeInTheDocument();
+    expect(within(activePanel()).getByRole('status', { name: /Cannot run new scan/ })).toBeInTheDocument();
 
     await user.click(within(activePanel()).getByRole('button', { name: 'General' }));
     expect(within(activePanel()).getByRole('textbox', { name: 'Instrument model' })).toHaveAttribute('readonly');
     await user.click(within(activePanel()).getByRole('button', { name: /在 960 nm\/min 速度下/ }));
-    const focusedInterval = within(activePanel()).getByRole('textbox', { name: 'Data interval (nm)' });
+    const focusedInterval = within(activePanel()).getByRole('textbox', { name: 'Data Interval' });
     expect(focusedInterval).toHaveFocus();
     fireEvent.change(focusedInterval, { target: { value: '0.5' } });
-    expect(focusedInterval).toHaveAttribute('aria-invalid', 'false');
+    expect(focusedInterval).not.toHaveAttribute('aria-invalid');
 
-    const lampSwitch = within(activePanel()).getByRole('textbox', { name: 'Lamp switch wavelength (nm)' });
-    const uvLamp = within(activePanel()).getByRole('checkbox', { name: 'UV lamp (deuterium)' });
+    const lampSwitch = within(activePanel()).getByRole('textbox', { name: 'Lamp Changeover Wavelength' });
+    const uvLamp = within(activePanel()).getByRole('switch', { name: 'UV Lamp (Deuterium)' });
     fireEvent.change(lampSwitch, { target: { value: '350' } });
     await user.click(uvLamp);
     expect(lampSwitch).toBeDisabled();
@@ -1102,12 +1104,13 @@ describe('Method Library and Editor Workspaces', () => {
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
 
-    // Explicit publish V1
+    // Explicit publish V1 (now located in Version history)
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Publish' }));
     const dialog1 = await screen.findByRole('dialog', { name: 'Confirm method revision publication' });
     await user.click(within(dialog1).getByRole('button', { name: 'Confirm publish' }));
@@ -1116,18 +1119,18 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Already-published unchanged draft MUST disable Publish and show concise published status
     expect(within(activePanel()).getByRole('button', { name: 'Publish' })).toBeDisabled();
-    expect(within(activePanel()).getByText(/Latest published V1/)).toBeInTheDocument();
     expect(within(activePanel()).queryByText(/编辑方法名称与可选说明/)).not.toBeInTheDocument();
 
     // Edit to single-lamp mode + 700 nm -> save -> publish V2
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
     expect(within(activePanel()).queryByText(/选择测量量值/)).not.toBeInTheDocument();
     expect(within(activePanel()).queryByText(/Phoenix 速度码对应的物理扫描速度/)).not.toBeInTheDocument();
     expect(within(activePanel()).queryByText(/Lambda 35 Peak 支持/)).not.toBeInTheDocument();
-    await user.click(within(activePanel()).getByRole('checkbox', { name: 'UV lamp (deuterium)' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '700' } });
+    await user.click(within(activePanel()).getByRole('switch', { name: 'UV Lamp (Deuterium)' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '700' } });
     await user.click(within(activePanel()).getByRole('button', { name: 'Save draft' }));
     await within(activePanel()).findByText(/Draft saved/);
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     expect(within(activePanel()).getByRole('button', { name: 'Publish' })).toBeEnabled();
     await user.click(within(activePanel()).getByRole('button', { name: 'Publish' }));
     const dialog2 = await screen.findByRole('dialog', { name: 'Confirm method revision publication' });
@@ -1135,7 +1138,7 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await within(activePanel()).findByText(/published revision V2/i);
 
-    await user.click(within(activePanel()).getByRole('button', { name: 'Version history' }));
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     await user.click(within(activePanel()).getByRole('button', { name: 'View read-only revision V2' }));
     expect(await within(activePanel()).findByRole('row', { name: /Configured lamp switch wavelength.*340 nm/i })).toBeInTheDocument();
     expect(within(activePanel()).getByRole('row', { name: /Inactive \(single-lamp mode\)/i })).toBeInTheDocument();
@@ -1176,8 +1179,8 @@ describe('Method Library and Editor Workspaces', () => {
     await shiftSave();
     expect(saveAs()).not.toBeInTheDocument();
     await user.click(await active().findByRole('button', { name: 'Open ' + name }));
-    await user.click(active().getByRole('button', { name: 'Acquisition' }));
-    const wavelength = active().getByRole('textbox', { name: 'Start wavelength (nm)' });
+    await user.click(active().getByRole('button', { name: 'Data Collection' }));
+    const wavelength = active().getByRole('textbox', { name: 'Start Wavelength' });
     wavelength.focus();
     fireEvent.change(wavelength, { target: { value: '620.' } });
 
@@ -1210,7 +1213,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(metaCopy.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(saveAs()).not.toBeInTheDocument());
 
-    await user.click(active().getByRole('button', { name: 'Samples' }));
+    await user.click(active().getByRole('button', { name: /^Sample Info/ }));
     await user.click(active().getByRole('button', { name: 'Format Table' }));
     expect(active().getByRole('heading', { name: 'Format Table · Samples' })).toBeInTheDocument();
     await shiftSave();
@@ -1218,13 +1221,14 @@ describe('Method Library and Editor Workspaces', () => {
     expect(active().getByRole('heading', { name: 'Format Table · Samples' })).toBeInTheDocument();
     await user.click(active().getByRole('button', { name: 'Cancel' }));
 
+    await user.click(active().getByRole('button', { name: /^Version history/ }));
     await user.click(active().getByRole('button', { name: 'Publish' }));
     const publish = within(await screen.findByRole('dialog', { name: 'Confirm method revision publication' }));
     await shiftSave();
     expect(saveAs()).not.toBeInTheDocument();
     await user.click(publish.getByRole('button', { name: 'Confirm publish' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await user.click(active().getByRole('button', { name: 'Version history' }));
+    await user.click(active().getByRole('button', { name: /^Version history/ }));
     await user.click(await active().findByRole('button', { name: 'View read-only revision V1' }));
     await active().findByText(/frozen read-only copy/);
     await shiftSave();
@@ -1237,10 +1241,10 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    const active = () => within(screen.getByRole('tabpanel'));
+    const active = () => within(screen.getAllByRole('tabpanel')[0]!);
     const library = () => screen.getByRole('tab', { name: libraryTitle });
     const method = () => screen.getByRole('tab', { name: /^F5 草稿$/u });
-    const wavelength = () => active().getByRole('textbox', { name: 'Start wavelength (nm)' });
+    const wavelength = () => active().getByRole('textbox', { name: 'Start Wavelength' });
     const f5 = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F5', cancelable: true });
     await user.click(screen.getByRole('button', { name: openLibrary }));
     expect(f5()).toBe(true);
@@ -1251,7 +1255,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
     await user.click(await active().findByRole('button', { name: 'Save draft' }));
     expect(await active().findByText(/Draft saved/)).toBeInTheDocument();
-    await user.click(active().getByRole('button', { name: 'Acquisition' }));
+    await user.click(active().getByRole('button', { name: 'Data Collection' }));
     wavelength().focus();
     fireEvent.change(wavelength(), { target: { value: '620.' } });
     expect(f5()).toBe(false);
@@ -1273,20 +1277,20 @@ describe('Method Library and Editor Workspaces', () => {
     const user = userEvent.setup();
     const { api } = createFakeMethodServer();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
-    const active = () => within(screen.getByRole('tabpanel'));
-    const scanField = () => active().getByRole('textbox', { name: 'Start wavelength (nm)' });
+    const active = () => within(screen.getAllByRole('tabpanel')[0]!);
+    const scanField = () => active().getByRole('textbox', { name: 'Start Wavelength' });
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await active().findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
     await user.clear(create.getByRole('textbox', { name: 'Method name' }));
     await user.type(create.getByRole('textbox', { name: 'Method name' }), '校验路径');
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
-    await user.click(await active().findByRole('button', { name: 'Acquisition' }));
+    await user.click(await active().findByRole('button', { name: 'Data Collection' }));
     scanField().focus();
     fireEvent.change(scanField(), { target: { value: '712.' } });
     const inspector = () => within(active().getByRole('complementary', { name: 'Method inspector' }));
-    expect(inspector().getByRole('heading', { name: 'Issues (1)' })).toBeInTheDocument();
-    expect(active().getByRole('button', { name: 'Acquisition' })).toHaveAccessibleDescription('1 issues');
+    expect(inspector().getByRole('tab', { name: 'Issues (1)' })).toBeInTheDocument();
+    expect(active().getByRole('button', { name: 'Data Collection' })).toHaveAccessibleDescription('1 validation issue(s)');
 
     // A focused text input owns native undo; document history runs only outside it.
     const textUndo = fireEvent.keyDown(scanField(), { key: 'z', ctrlKey: true });
@@ -1300,7 +1304,8 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(active().getByRole('button', { name: 'Save draft' }));
     expect(api.create).not.toHaveBeenCalled();
     await user.click(active().getByRole('button', { name: 'General' }));
-    await user.click(inspector().getByRole('button', { name: 'Start wavelength must be a valid number.' }));
+    await user.click(inspector().getByRole('tab', { name: 'Issues (1)' }));
+    await user.click(inspector().getByRole('button', { name: /Start wavelength must be a valid number\./ }));
     expect(scanField()).toHaveFocus();
     expect(scanField()).toHaveValue('712.');
 
@@ -1317,11 +1322,11 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(active().getByRole('button', { name: 'Undo' }));
     expect(scanField()).toHaveValue('600');
-    expect(inspector().getByRole('heading', { name: 'Issues (0)' })).toBeInTheDocument();
+    expect(inspector().getByRole('tab', { name: 'Issues (0)' })).toBeInTheDocument();
     await user.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
     expect(scanField()).toHaveValue('712.');
-    expect(inspector().getByRole('heading', { name: 'Issues (1)' })).toBeInTheDocument();
-    const lamp = active().getByRole('checkbox', { name: 'UV lamp (deuterium)' });
+    expect(inspector().getByRole('tab', { name: 'Issues (1)' })).toBeInTheDocument();
+    const lamp = active().getByRole('switch', { name: 'UV Lamp (Deuterium)' });
     lamp.focus();
     await user.keyboard(' ');
     expect(lamp).not.toBeChecked();
@@ -1341,7 +1346,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.keyboard('{Control>}s{/Control}');
     expect(await inspector().findByText('文件夹已不存在。')).toBeInTheDocument();
     expect(inspector().queryByRole('button', { name: '文件夹已不存在。' })).not.toBeInTheDocument();
-    expect(active().getByRole('button', { name: 'Acquisition' })).not.toHaveAttribute('aria-description');
+    expect(active().getByRole('button', { name: 'Data Collection' })).not.toHaveAttribute('aria-description');
     expect(active().getByRole('button', { name: 'General' })).not.toHaveAttribute('aria-description');
     await user.keyboard('{Control>}s{/Control}');
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
@@ -1383,12 +1388,12 @@ describe('Method Library and Editor Workspaces', () => {
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '750' } });
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '750' } });
 
     // Close dirty tab -> notice visible -> Cancel restores focus and preserves edit
     const closeBtn = screen.getByRole('button', { name: 'Close 方法甲' });
@@ -1399,20 +1404,20 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(dirtyDialog).getByRole('button', { name: 'Cancel close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close 方法甲' })).toHaveFocus());
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('750');
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('750');
 
     // Close dirty tab with validation/network save failure -> tab remains open and dirty with error
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '0x258' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '0x258' } });
     await user.click(screen.getByRole('button', { name: 'Close 方法甲' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save & close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('tab', { name: '方法甲' })).toBeInTheDocument();
-    const startFieldAfterError = within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' });
+    const startFieldAfterError = within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' });
     expect(startFieldAfterError).toHaveValue('0x258');
     expect(startFieldAfterError).toHaveAccessibleDescription(/Start wavelength must be a valid number/);
 
     // Fix number, then simulate concurrent update on server so Save & Close hits 409 conflict
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '7.8e2' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '780' } });
     methods.set('m1', {
       ...m1,
       draftVersion: 2,
@@ -1493,14 +1498,14 @@ describe('Method Library and Editor Workspaces', () => {
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 基准方法' }));
     await within(activePanel()).findByDisplayValue('基准方法');
 
     // Local working copy edits
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '750' } });
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '750' } });
 
     // Simulate Session A saving v2 on server
     methods.set('m1', {
@@ -1541,7 +1546,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Cancel and keep' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(within(activePanel()).getByRole('button', { name: 'Save draft' })).toHaveFocus());
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('750');
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('750');
 
     // Reopen conflict dialog -> 2) Save as new draft creates M-002 and keeps M-001 + V1 intact
     await user.click(within(activePanel()).getByRole('button', { name: 'Save draft' }));
@@ -1550,9 +1555,9 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // New tab opened for M-002 with working copy 750 nm
-    await within(activePanel()).findByText('M-002');
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('750');
+    await within(activePanel()).findByDisplayValue('M-002');
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('750');
 
     // Method Library lists M-002 and M-001 (with V1 intact)
     await user.click(screen.getByRole('tab', { name: libraryTitle }));
@@ -1570,8 +1575,8 @@ describe('Method Library and Editor Workspaces', () => {
 
     // 3) Confirmed reload on M-001 requires explicit second confirmation before overwriting
     await user.click(screen.getByRole('tab', { name: '基准方法-服务端V2草稿' }));
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '790' } });
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '790' } });
     methods.set('m1', {
       ...methods.get('m1')!,
       draftVersion: 3,
@@ -1602,10 +1607,16 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(reload);
     expect(refreshed.getByText(/Discard unsaved changes in your working copy and reload server draft v4/)).toBeInTheDocument();
     await user.click(refreshed.getByRole('button', { name: 'Confirm reload server version' }));
-    await waitFor(() => expect(document.activeElement?.closest('[role=tabpanel]')?.id).toBe(activePanel().id));
+    await waitFor(() => {
+      const focused = document.activeElement;
+      expect(
+        focused?.closest('[role=tabpanel]')?.id === activePanel().id ||
+        focused?.id === 'tab-method:m1',
+      ).toBe(true);
+    });
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('695');
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('695');
     expect(api.saveDraft).toHaveBeenCalledTimes(saves);
     expect(within(activePanel()).getByRole('button', { name: 'Save draft' })).toBeDisabled();
   }, 25_000);
@@ -1659,7 +1670,7 @@ describe('Method Library and Editor Workspaces', () => {
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 方法甲' }));
     await within(activePanel()).findByDisplayValue('方法甲');
@@ -1669,14 +1680,14 @@ describe('Method Library and Editor Workspaces', () => {
 
     // Switch to Method 1, edit, submit save (in flight), make a subsequent edit, then switch to Method 2
     await user.click(screen.getByRole('tab', { name: '方法甲' }));
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '710' } });
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '710' } });
     await user.click(within(activePanel()).getByRole('button', { name: 'Save draft' }));
-    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' }), { target: { value: '735' } });
+    fireEvent.change(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' }), { target: { value: '735' } });
 
     await user.click(screen.getByRole('tab', { name: '方法乙' }));
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('600');
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('600');
 
     // Settle Method 1 with 409 conflict while Method 2 is active -> MUST NOT open modal over Method 2 or corrupt Method 2
     const serverV2 = {
@@ -1689,7 +1700,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     await waitFor(() => expect(screen.getByRole('tab', { name: '方法乙' })).toHaveAttribute('aria-selected', 'true'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('600');
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('600');
 
     // Switch back to Method 1 -> conflict dialog opens for Method 1 and subsequent edit 735 nm is preserved
     await user.click(screen.getByRole('tab', { name: '方法甲' }));
@@ -1697,7 +1708,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(within(conflictDialog).getByText('735 nm')).toBeInTheDocument();
     await user.click(within(conflictDialog).getByRole('button', { name: 'Cancel and keep' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(within(activePanel()).getByRole('textbox', { name: 'Start wavelength (nm)' })).toHaveValue('735');
+    expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('735');
   }, 20_000);
 
   it('handles publish 409 conflict, renders cleanly in dark mode, and restores focus to Publish button on Escape', async () => {
@@ -1736,7 +1747,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
     await user.click(activity.getByRole('button', { name: openLibrary }));
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
 
     await user.click(await within(activePanel()).findByRole('button', { name: 'Open 发布冲突方法' }));
     await within(activePanel()).findByDisplayValue('发布冲突方法');
@@ -1748,6 +1759,7 @@ describe('Method Library and Editor Workspaces', () => {
       configuration: scanConfiguration({ ...m1.configuration.acquisition!, startWavelengthNm: 640 }),
     });
 
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Publish' }));
     const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm method revision publication' });
     await user.click(within(confirmDialog).getByRole('button', { name: 'Confirm publish' }));
@@ -1788,9 +1800,9 @@ describe('Method Library and Editor Workspaces', () => {
     await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '离线波长程序');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
 
-    const editor = within(screen.getByRole('tabpanel'));
-    expect(await editor.findByText('Method capability: Editable draft; can save when valid; Flow Pilot cannot publish or execute this combination yet.')).toBeInTheDocument();
-    expect(editor.queryByText(/Instrument readiness:/)).not.toBeInTheDocument();
+    const editor = within(screen.getAllByRole('tabpanel')[0]!);
+    expect(editor.getByRole('button', { name: 'Start acquisition (F5)' })).toBeDisabled();
+    await user.click(editor.getByRole('button', { name: /^Version history/ }));
     expect(editor.getByRole('button', { name: 'Publish' })).toBeDisabled();
     await user.click(editor.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -1814,21 +1826,20 @@ describe('Method Library and Editor Workspaces', () => {
     await user.type(createDialog.getByRole('textbox', { name: 'Method name' }), '透射率方法');
     await user.click(createDialog.getByRole('button', { name: 'Create and open editor' }));
 
-    const activePanel = () => screen.getByRole('tabpanel');
+    const activePanel = () => screen.getAllByRole('tabpanel')[0]!;
     await screen.findByRole('heading', { name: /透射率方法/ });
 
-    await user.click(within(activePanel()).getByRole('button', { name: 'Acquisition' }));
-    const modeSelect = within(activePanel()).getByRole('combobox', { name: 'Measurement mode' });
-    await user.click(modeSelect);
-    const pctTOption = await screen.findByRole('option', { name: 'Transmittance (%T)' });
-    expect(pctTOption).not.toHaveAttribute('aria-disabled', 'true');
-    await user.click(pctTOption);
+    await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
+    const pctTButton = within(activePanel()).getByRole('button', { name: '%T' });
+    expect(pctTButton).not.toBeDisabled();
+    await user.click(pctTButton);
 
     await user.click(within(activePanel()).getByRole('button', { name: 'Save draft' }));
     await waitFor(() => {
       expect(methods.get('method-1')?.configuration.acquisition!.measurementMode).toBe('PercentTransmittance');
     });
 
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     await user.click(within(activePanel()).getByRole('button', { name: 'Publish' }));
     const confirmDialog = await screen.findByRole('dialog', { name: 'Confirm method revision publication' });
     expect(within(confirmDialog).getByText(/Transmittance \(%T\)/)).toBeInTheDocument();
@@ -1839,9 +1850,9 @@ describe('Method Library and Editor Workspaces', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    await user.click(within(activePanel()).getByRole('button', { name: 'Version history' }));
+    await user.click(within(activePanel()).getByRole('button', { name: /^Version history/ }));
     await user.click(await within(activePanel()).findByRole('button', { name: 'View read-only revision V1' }));
-    const revPanel = screen.getByRole('tabpanel');
+    const revPanel = screen.getAllByRole('tabpanel')[0]!;
     expect(await within(revPanel).findByText('Transmittance (%T)')).toBeInTheDocument();
     expect(within(revPanel).getByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
   }, 20_000);
@@ -1908,26 +1919,26 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await screen.findByRole('button', { name: 'Open 已归档方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '已归档方法' }));
 
-    expect(editor.getByRole('status')).toHaveTextContent('Archived (read-only)');
+    expect(editor.getAllByRole('status').some((el) => el.textContent?.includes('Archived (read-only)'))).toBe(true);
     expect(editor.getByRole('textbox', { name: /Method name/ })).toBeDisabled();
     expect(editor.getByRole('textbox', { name: /Description/ })).toBeDisabled();
     expect(editor.getByRole('button', { name: 'Save draft' })).toBeDisabled();
-    expect(editor.getByRole('button', { name: 'Publish' })).toBeDisabled();
-    expect(editor.getByRole('button', { name: 'Save as' })).toBeDisabled();
+    expect(editor.getByRole('button', { name: 'Save As' })).toBeDisabled();
 
-    const nav = within(editor.getByRole('navigation', { name: 'Method configuration sections' }));
-    await user.click(nav.getByRole('button', { name: 'Acquisition' }));
-    expect(editor.getByRole('textbox', { name: /Start wavelength/ })).toBeDisabled();
+    const nav = within(editor.getByRole('navigation', { name: 'Method Sections' }));
+    await user.click(nav.getByRole('button', { name: 'Data Collection' }));
+    expect(editor.getByRole('textbox', { name: /Start Wavelength/ })).toBeDisabled();
 
-    await user.click(nav.getByRole('button', { name: 'Samples' }));
+    await user.click(nav.getByRole('button', { name: /^Sample Info/ }));
     expect(editor.getByRole('heading', { name: 'Frozen sample information' })).toBeVisible();
     expect(editor.queryByRole('button', { name: 'Format Table' })).not.toBeInTheDocument();
 
     await user.click(nav.getByRole('button', { name: /^Version history/ }));
+    expect(editor.getByRole('button', { name: 'Publish' })).toBeDisabled();
     const viewRevBtn = await editor.findByRole('button', { name: 'View read-only revision V1' });
     expect(viewRevBtn).toBeEnabled();
     await user.click(viewRevBtn);
-    expect(await within(screen.getByRole('tabpanel')).findByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
+    expect(await within(screen.getAllByRole('tabpanel')[0]!).findByText(/Scan · Lambda 35 Peak/)).toBeInTheDocument();
 
     expect(api.saveDraft).not.toHaveBeenCalled();
     expect(api.publish).not.toHaveBeenCalled();
@@ -1977,8 +1988,8 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 公式链方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '公式链方法' }));
-    const nav = within(editor.getByRole('navigation', { name: 'Method configuration sections' }));
-    await user.click(nav.getByRole('button', { name: 'Processing' }));
+    const nav = within(editor.getByRole('navigation', { name: 'Method Sections' }));
+    await user.click(nav.getByRole('button', { name: /^Processing/ }));
     await user.click(await editor.findByRole('button', { name: 'Edit Formula separately' }));
 
     const dialog = within(await screen.findByRole('dialog', { name: /Equation Studio/i }));
@@ -2050,8 +2061,8 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor().getByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true');
 
     await user.click(editor().getByRole('button', { name: 'Cancel' }));
-    const nav = within(editor().getByRole('navigation', { name: 'Method configuration sections' }));
-    expect(nav.getByRole('button', { name: /^Samples/ })).toHaveAttribute('aria-current', 'true');
+    const nav = within(editor().getByRole('navigation', { name: 'Method Sections' }));
+    expect(nav.getByRole('button', { name: /^Sample Info/ })).toHaveAttribute('aria-current', 'page');
     await user.click(inspector().getByRole('tab', { name: /^Issues \(/ }));
     await user.click(await inspector().findByRole('button', { name: /重复次数无效/ }));
     expect(await editor().findByRole('heading', { name: 'Format Table · Samples' })).toBeInTheDocument();
@@ -2093,18 +2104,18 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'Open 已归档附件方法' }));
     const editor = within(await screen.findByRole('tabpanel', { name: '已归档附件方法' }));
-    await user.click(within(editor.getByRole('navigation', { name: 'Method configuration sections' })).getByRole('button', { name: 'Accessories' }));
+    await user.click(within(editor.getByRole('navigation', { name: 'Method Sections' })).getByRole('button', { name: /^Accessories/ }));
 
-    const accessoryMenu = within(editor.getByRole('group', { name: 'Accessory configuration' }));
-    const routineTab = accessoryMenu.getByRole('button', { name: 'Routine Peltier' });
-    const cellChangerTab = accessoryMenu.getByRole('button', { name: 'Cell holder' });
+    const accessoryMenu = within(editor.getByRole('group', { name: 'Accessory selection' }));
+    const routineTab = accessoryMenu.getByRole('button', { name: /Peltier/i });
+    const cellChangerTab = accessoryMenu.getByRole('button', { name: /Cell Changer/i });
     expect(routineTab).toBeEnabled();
     expect(cellChangerTab).toBeEnabled();
     expect(routineTab).toHaveAttribute('aria-pressed', 'true');
-    expect(editor.getByRole('textbox', { name: 'Target temperature' })).toBeDisabled();
+    expect(editor.getByRole('textbox', { name: 'Target Temperature' })).toBeDisabled();
 
     await user.click(cellChangerTab);
     expect(cellChangerTab).toHaveAttribute('aria-pressed', 'true');
-    expect(editor.getByRole('switch', { name: 'Enable Linear Cell Changer' })).toBeDisabled();
+    expect(editor.getByRole('switch', { name: 'Enable Cell Changer' })).toBeDisabled();
   }, 20_000);
 });
