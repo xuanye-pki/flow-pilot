@@ -78,7 +78,18 @@ public sealed record MethodSampleTemplateRow(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetTemperatureCOverride = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleAutoSampler? AutoSampler = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodSampleSipper? Sipper = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDissolvedSolidInputs? DissolvedSolid = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodDissolvedSolidInputs? DissolvedSolid = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodPreparationOverrides? PreparationOverrides = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodPreparationOverrides(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WeightMg = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreparationVolumeMl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AliquotVolumeMl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FinalVolumeMl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubstrateConcentration = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StartingVolumeMl = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AddedVolumeMl = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodDissolvedSolidInputs(

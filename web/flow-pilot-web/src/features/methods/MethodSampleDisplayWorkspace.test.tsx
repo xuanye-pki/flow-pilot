@@ -907,7 +907,7 @@ describe('Format Table workspace', () => {
     localStorage.clear();
   });
 
-  it('confirms before overwriting existing dissolved-solid row volumes with a new default volume', async () => {
+  it('preserves existing dissolved-solid row volumes when the default changes', async () => {
     const user = userEvent.setup();
     const row = {
       ...fixture().template.rows[0]!,
@@ -929,15 +929,7 @@ describe('Format Table workspace', () => {
     const vol = screen.getByRole('textbox', { name: 'Preparation volume' });
     fireEvent.change(vol, { target: { value: '50' } });
     await user.click(screen.getByRole('button', { name: 'Apply format' }));
-    const confirm = screen.getByRole('dialog', { name: 'Confirm data changes?' });
-    expect(within(confirm).getByText(/Overwrites existing volume values on 1 row\(s\)/)).toBeVisible();
-    await user.click(within(confirm).getByRole('button', { name: 'Back' }));
-    expect(props.onApply).not.toHaveBeenCalled();
-    expect(template.rows[0]!.dissolvedSolid!.preparationVolumeMl).toBe('25');
-
-    await user.click(await screen.findByRole('button', { name: 'Apply format' }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Confirm data changes?' })).getByRole('button', { name: 'Confirm and apply' }));
     expect(props.onApply).toHaveBeenCalledOnce();
-    expect(props.onApply.mock.calls[0]?.[3].rows[0].dissolvedSolid.preparationVolumeMl).toBe('50');
+    expect(props.onApply.mock.calls[0]?.[3].rows[0].dissolvedSolid.preparationVolumeMl).toBe('25');
   });
 });

@@ -446,7 +446,42 @@ describe('Method Sample Info', () => {
     expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
   });
 
-  it('refreshes read-only dilution volumes when table defaults change without changing rows', async () => {
+  it('initializes new quantitative rows with the configured preparation volumes', () => {
+    const { row } = addSampleRow({
+      ...EMPTY_SAMPLE_TEMPLATE, preparationMode: 'DissolvedAndDilution',
+      formatSettings: { defaultVolumes: { preparationVolumeMl: 10, aliquotVolumeMl: 2, finalVolumeMl: 50 } },
+    }, 'ScanningQuant');
+    expect(row.dissolvedSolid).toEqual({
+      weightMg: null, preparationVolumeMl: '10', dilution: { aliquotVolumeMl: '2', finalVolumeMl: '50' },
+    });
+  });
+
+  it('keeps a grid override local when defaults change and restores inheritance on clear', async () => {
+    const { template } = addSampleRow(addSampleRow(EMPTY_SAMPLE_TEMPLATE).template);
+    const onChange = vi.fn();
+    const section = (rows: typeof template.rows, volume: number) =>
+      <MethodSampleInfoSection methodType="Scan" onChange={onChange} value={{ ...template, rows,
+        preparationMode: 'Dilution', formatSettings: { defaultVolumes: { finalVolumeMl: volume } },
+      }} />;
+    const ui = render(section(template.rows, 50));
+    const grid = getGridApi('.ag-root')!;
+    const colKey = 'finalVolumeMl';
+    const node = (index: number) => grid.getDisplayedRowAtIndex(index)!;
+    const cell = (index: number) => grid.getCellValue({ rowNode: node(index), colKey });
+    await waitFor(() => expect(cell(0)).toBe('50'));
+    expect(grid.getColumn(colKey)?.isCellEditable(node(0))).toBe(true);
+    node(0).setDataValue(colKey, '25.00');
+    await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+    ui.rerender(section(onChange.mock.calls[0][0].rows, 60));
+    await waitFor(() => expect(cell(0)).toBe('25.00'));
+    expect(cell(1)).toBe('60');
+    node(0).setDataValue(colKey, '');
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+    ui.rerender(section(onChange.mock.calls[1][0].rows, 60));
+    await waitFor(() => expect(cell(0)).toBe('60'));
+  });
+
+  it('refreshes inherited dilution volumes when table defaults change without changing rows', async () => {
     const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const value = { ...template, preparationMode: 'Dilution' };
     const ui = render(<MethodSampleInfoSection methodType="Scan" value={{ ...value,
@@ -469,14 +504,17 @@ describe('Method Sample Info', () => {
       }} onChange={onChange}
         locate={{ path: `${SAMPLE_PATH}.rows[0].sampleId`, target: { kind: 'row', id: template.rows[0]!.id, field: 'sampleId' } }} />;
     const ui = render(section('Scan', 'DissolvedSolid'));
-    expect(screen.getByRole('textbox', { name: 'Weight (mg)' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Weight (mg)' })).toBeEnabled();
     expect(screen.getByRole('textbox', { name: 'Preparation volume (mL)' })).toHaveValue('10.5');
     ui.rerender(section('TimeDrive', 'SubstrateConcentration'));
     expect(screen.queryByRole('textbox', { name: 'Weight (mg)' })).toBeNull();
-    expect(screen.getByRole('textbox', { name: 'Starting volume (mL)' })).toBeDisabled();
+    const starting = screen.getByRole('textbox', { name: 'Starting volume (mL)' });
     expect(screen.getByRole('textbox', { name: 'Starting volume (mL)' })).toHaveValue('2');
     expect(screen.getByRole('textbox', { name: 'Added volume (mL)' })).toHaveValue('0.25');
-    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(starting, { target: { value: '3.250' } });
+    expect(onChange.mock.calls[0][0].rows[0].preparationOverrides).toEqual({ startingVolumeMl: '3.250' });
+    expect(onChange.mock.calls[0][0].formatSettings.defaultVolumes.startingVolumeMl).toBe(2);
+    onChange.mockClear();
     ui.rerender(section('WavelengthQuant', 'DissolvedAndDilution'));
     fireEvent.change(screen.getByRole('textbox', { name: 'Weight (mg)' }), { target: { value: '1.230' } });
     expect(onChange.mock.calls[0][0].rows[0].dissolvedSolid.weightMg).toBe('1.230');

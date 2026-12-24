@@ -23,7 +23,7 @@ import { FormInput, FormNumberInput, FormSelect, resolveNumberDraftError } from 
 import {
   addSampleRow, exceedsReplicateCapacity, changeSampleGroup, changeSampleRole, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
-  SAMPLE_PATH, SAMPLE_TYPES, sampleDefaultVolume, sampleGroupId, sampleFactorVisible, sampleRoleRequiresConcentration, usesPreparedConcentration,
+  SAMPLE_PATH, SAMPLE_TYPES, samplePreparationValue, samplePreparationInputIds, withPreparationOverride, sampleGroupId, sampleFactorVisible, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
@@ -371,6 +371,11 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       if (samplerField === 'position' && !autoSampler.positions.includes(value)) return;
       if (samplerField === 'returnPosition' && value && !autoSampler.returns.includes(value)) return;
       onChange?.(editSampleRow(template, current, { autoSampler: withSamplerRowValue(current, samplerField, value) }));
+      return;
+    }
+    const preparationField = !quantified && samplePreparationInputIds(template.preparationMode).find(id => id === field);
+    if (preparationField) {
+      onChange?.(editSampleRow(template, current, { preparationOverrides: withPreparationOverride(current, preparationField, value) }));
       return;
     }
     switch (field) {
@@ -744,8 +749,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
             })}
             {!quantified && sampleColumns.filter(item => item.preparation).map(({ id, title, unit }) =>
-              input(unit ? `${title} (${unit})` : title, `${activeRowPath}.${id}`, {
-                value: sampleDefaultVolume(template, id), disabled: true, onChange: () => {},
+              input(unit ? `${title} (${unit})` : title, `${activeRowPath}.preparationOverrides.${id}`, {
+                numeric: true, value: samplePreparationValue(template, row, id),
+                onChange: (event) => editGridCell(row, id, event.target.value),
               }))}
             {quantified && (['weightMg', 'preparationVolumeMl'] as const).map(field => {
               const path = activeRowPath + '.dissolvedSolid.' + field;

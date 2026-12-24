@@ -15,7 +15,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleConcentrationMissing, sampleDefaultVolume, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, samplePreparationValue, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -177,7 +177,7 @@ export function MethodSampleGrid({
     // now must commit the text synchronously and cancel the corresponding grid write.
     flushing.current = true;
     try {
-      const oldValue = rowValue(node.data, cell.column.getColId());
+      const oldValue = api.getCellValue({ rowNode: node, colKey: cell.column });
       const raw = String(editor.getValue() ?? '');
       api.stopEditing(true);
       if (raw !== (oldValue ?? '')) onCellEdit?.(node.data, cell.column.getColId(), raw);
@@ -202,12 +202,12 @@ export function MethodSampleGrid({
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     const inspectable = preview ? configurableSampleColumn(definition) : custom;
     const field = custom ? `values.${key}` : definition.preparation
-      ? `dissolvedSolid.${key === 'aliquotVolumeMl' || key === 'finalVolumeMl' ? 'dilution.' : ''}${key}`
+      ? !quantified ? `preparationOverrides.${key}` : `dissolvedSolid.${key === 'aliquotVolumeMl' || key === 'finalVolumeMl' ? 'dilution.' : ''}${key}`
       : key;
     const needsConcentration = (row: SampleRow | undefined) =>
       key === 'concentration' && !dissolved && !!row && sampleConcentrationMissing(row);
     return {
-      colId: key, headerName, editable: canEdit && !effective && (!definition.preparation || quantified),
+      colId: key, headerName, editable: canEdit && !effective,
       headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
       headerTooltip: inspectable ? preview ? t('sampleGrid.headerTooltipPreview') : t('sampleGrid.headerTooltipInspect') : undefined,
       suppressHeaderKeyboardEvent: inspectable ? ({ event }) => {
@@ -217,7 +217,7 @@ export function MethodSampleGrid({
       } : undefined,
       valueGetter: ({ data }) => {
         if (effective) return data ? effectiveConcentrations?.[data.id] : undefined;
-        if (definition.preparation && !quantified) return sampleDefaultVolume(template, key);
+        if (definition.preparation && !quantified) return samplePreparationValue(template, data, key);
         return rowValue(data, key);
       },
       valueFormatter: ({ data, value }) => {

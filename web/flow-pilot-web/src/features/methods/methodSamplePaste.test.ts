@@ -22,6 +22,16 @@ function setup() {
   return { template, columns: samplePasteColumns(template, false, true), makeId: () => String(id++) };
 }
 
+it('pastes dilution overrides on the selected row and keeps the table defaults', () => {
+  const { template, makeId } = setup();
+  template.preparationMode = 'Dilution';
+  template.formatSettings = { defaultVolumes: { aliquotVolumeMl: 2, finalVolumeMl: 50 } };
+  const result = planSamplePaste(template, '3.400\t60', samplePasteColumns(template, false, true),
+    { rowId: 'existing', columnId: 'aliquotVolumeMl' }, makeId);
+  expect(result.template.rows[0]?.preparationOverrides).toEqual({ aliquotVolumeMl: '3.400', finalVolumeMl: '60' });
+  expect(result.template.formatSettings?.defaultVolumes).toEqual({ aliquotVolumeMl: 2, finalVolumeMl: 50 });
+});
+
 describe('explicit sample identity paste recovery', () => {
   const raw = 'Factor\tSample\nUnknown-01\tBlank';
   const anchor = { rowId: 'existing', columnId: 'sampleId' };

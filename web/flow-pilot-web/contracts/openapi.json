@@ -9021,6 +9021,54 @@
         },
         "additionalProperties": false
       },
+      "MethodPreparationOverrides": {
+        "type": "object",
+        "properties": {
+          "weightMg": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "preparationVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "aliquotVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "finalVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "substrateConcentration": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "startingVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "addedVolumeMl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodPreparedCalibrationEdit": {
         "required": [
           "rowId",
@@ -10065,6 +10113,16 @@
               },
               {
                 "$ref": "#/components/schemas/MethodDissolvedSolidInputs"
+              }
+            ]
+          },
+          "preparationOverrides": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodPreparationOverrides"
               }
             ]
           }

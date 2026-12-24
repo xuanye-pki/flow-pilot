@@ -46,10 +46,20 @@ export function defaultVolumeKeys(mode: string | null | undefined): SampleDefaul
   }
 }
 
-export function sampleDefaultVolume(template: SampleTemplate, columnId: string): string {
+export function samplePreparationValue(template: SampleTemplate, row: SampleRow | undefined, columnId: string): string {
+  const field = samplePreparationInputIds(template.preparationMode).find(id => id === columnId);
+  const override = field && row?.preparationOverrides?.[field];
+  if (override != null) return override;
   const key = defaultVolumeKeys(template.preparationMode).find(id => id === columnId);
   const value = key && template.formatSettings?.defaultVolumes?.[key];
   return value == null ? '' : String(value);
+}
+
+export function withPreparationOverride(row: SampleRow, field: SamplePreparationColumnId, value: string) {
+  const overrides = { ...row.preparationOverrides };
+  if (value) overrides[field] = value;
+  else delete overrides[field];
+  return Object.keys(overrides).length ? overrides : undefined;
 }
 
 export type SamplePreparationColumnId =
@@ -117,7 +127,6 @@ export function arrangeSampleRows(
     controlEveryRows: number | null;
     controlAtEnd: boolean;
     defaultVolumes?: SampleDefaultVolumes | null;
-    previousVolumes?: SampleDefaultVolumes | null;
     preparationMode?: string | null;
     applyRowVolumes?: boolean;
   },
@@ -127,7 +136,6 @@ export function arrangeSampleRows(
   added: number;
   removed: number;
   removedRowIds: string[];
-  overwrittenVolumeRows: string[];
 } {
   const groups = new Map<string, SampleRow[]>();
   const groupOrder: string[] = [];
@@ -228,47 +236,8 @@ export function arrangeSampleRows(
     result.push(makeControlRow('ctrl:end'));
   }
 
-  const volKeys = defaultVolumeKeys(options.preparationMode);
-  const overwrittenVolumeRows: string[] = [];
-  const nextVolumes = options.defaultVolumes ?? {};
-  const prevVolumes = options.previousVolumes ?? {};
-
-  const finalRows = options.applyRowVolumes && volKeys.length > 0
-    ? result.map((row) => {
-      let prep = row.dissolvedSolid;
-      let changed = false;
-      let overwritten = false;
-      for (const key of volKeys) {
-        const val = nextVolumes[key];
-        if (val == null || !Number.isFinite(val) || val <= 0) continue;
-        const text = String(val);
-        const prevDefault = prevVolumes[key];
-        if (key === 'preparationVolumeMl') {
-          const current = prep?.preparationVolumeMl;
-          if (!current || (prevDefault !== val && current !== text)) {
-            if (current && current !== text) overwritten = true;
-            prep = { weightMg: prep?.weightMg ?? null, preparationVolumeMl: text, ...(prep?.dilution ? { dilution: prep.dilution } : {}) };
-            changed = true;
-          }
-        } else if (key === 'aliquotVolumeMl' || key === 'finalVolumeMl') {
-          const current = prep?.dilution?.[key];
-          if (!current || (prevDefault !== val && current !== text)) {
-            if (current && current !== text) overwritten = true;
-            prep = {
-              weightMg: prep?.weightMg ?? null,
-              preparationVolumeMl: prep?.preparationVolumeMl ?? null,
-              dilution: {
-                aliquotVolumeMl: key === 'aliquotVolumeMl' ? text : (prep?.dilution?.aliquotVolumeMl ?? null),
-                finalVolumeMl: key === 'finalVolumeMl' ? text : (prep?.dilution?.finalVolumeMl ?? null),
-              },
-            };
-            changed = true;
-          }
-        }
-      }
-      if (overwritten) overwrittenVolumeRows.push(row.id);
-      return changed ? { ...row, dissolvedSolid: prep } : row;
-    })
+  const finalRows = options.applyRowVolumes
+    ? result.map(row => fillQuantVolumes(row, options.preparationMode, options.defaultVolumes))
     : result;
 
   const removedRowIds = baseRows.filter((row) => !keptIds.has(row.id)).map((row) => row.id);
@@ -280,7 +249,6 @@ export function arrangeSampleRows(
     added,
     removed: removedRowIds.length,
     removedRowIds,
-    overwrittenVolumeRows,
   };
 }
 export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
@@ -339,6 +307,29 @@ function sampleNameSequence(rows: SampleRow[]) {
 }
 
 const nextSampleName = (rows: SampleRow[]) => sampleNameSequence(rows)();
+
+function fillQuantVolumes(row: SampleRow, mode?: string | null, defaults?: SampleDefaultVolumes | null): SampleRow {
+  if (!defaults || !isDerivedPreparation(mode)) return row;
+  let prep = row.dissolvedSolid;
+  for (const key of defaultVolumeKeys(mode)) {
+    const value = defaults[key];
+    if (value == null || !Number.isFinite(value) || value <= 0) continue;
+    if (key === 'preparationVolumeMl' && !prep?.preparationVolumeMl) {
+      prep = { weightMg: null, ...prep, preparationVolumeMl: String(value) };
+    } else if ((key === 'aliquotVolumeMl' || key === 'finalVolumeMl') && !prep?.dilution?.[key]) {
+      prep = {
+        weightMg: null, preparationVolumeMl: null, ...prep,
+        dilution: { aliquotVolumeMl: null, finalVolumeMl: null, ...prep?.dilution, [key]: String(value) },
+      };
+    }
+  }
+  return prep === row.dissolvedSolid ? row : { ...row, dissolvedSolid: prep };
+}
+
+function newTemplateRow(template: SampleTemplate, methodType: string, name: string) {
+  const row = newSampleRow(name);
+  return isQuant(methodType) ? fillQuantVolumes(row, template.preparationMode, template.formatSettings?.defaultVolumes) : row;
+}
 
 function newSampleRow(sampleId: string, id: string = crypto.randomUUID()): SampleRow {
   return {
@@ -427,7 +418,7 @@ function defaultReplicateSize(template: SampleTemplate, methodType: string) {
 }
 
 export function addSampleRow(template: SampleTemplate, methodType = 'Scan') {
-  const row = newSampleRow(nextSampleName(template.rows));
+  const row = newTemplateRow(template, methodType, nextSampleName(template.rows));
   const count = defaultReplicateSize(template, methodType);
   return { row, template: { ...template, rows: [...template.rows, ...newReplicateRows(row, count)] } };
 }
@@ -480,7 +471,7 @@ function hasKnownResizeShape(template: SampleTemplate, prepared: boolean) {
   return Object.keys(template).every(key => key === 'rows' || key === 'columns' || key === 'display' || key === 'replicatesPerSample' ||
     key === 'formatSettings' || prepared && key === 'preparationMode') &&
     template.rows.every(row => Object.keys(row).every(key => knownRowFields.has(key) ||
-      prepared && key === 'dissolvedSolid'));
+      prepared && (key === 'dissolvedSolid' || key === 'preparationOverrides')));
 }
 
 export function canGrowPreparedSampleGroups(template: SampleTemplate | null | undefined, methodType: string) {
@@ -553,7 +544,7 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number,
 
   if (desired > groupIds.size) {
     const name = sampleNameSequence(template.rows);
-    const added = Array.from({ length: desired - groupIds.size }, () => newSampleRow(name()));
+    const added = Array.from({ length: desired - groupIds.size }, () => newTemplateRow(template, methodType, name()));
     const count = prepared && validReplicateCount(template.replicatesPerSample)
       ? template.replicatesPerSample : defaultReplicateSize(template, methodType);
     if (count > 1 && template.rows.length + count * added.length > MAX_REPLICATE_TEMPLATE_ROWS)

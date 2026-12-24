@@ -144,7 +144,7 @@ internal static class MethodSampleTemplateRules
         }
 
         if (!draftOnly && template.FormatSettings?.RequireComplete == true && template.Rows is { } rows)
-            ValidateCompleteness(rows, template.PreparationMode, quantitative, Issue);
+            ValidateCompleteness(rows, template.PreparationMode, quantitative, template.FormatSettings.DefaultVolumes, Issue);
     }
 
     private static void ValidateNonQuantPreparationMode(
@@ -212,6 +212,7 @@ internal static class MethodSampleTemplateRules
         IReadOnlyList<MethodSampleTemplateRow> rows,
         string? preparationMode,
         bool quantitative,
+        MethodSampleDefaultVolumes? defaults,
         Action<string, string, string> issue)
     {
         if (rows.Count == 0)
@@ -233,8 +234,33 @@ internal static class MethodSampleTemplateRules
                 string.IsNullOrWhiteSpace(row.Concentration))
                 issue($"{path}.concentration", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写浓度。");
 
-            if (preparationMode is "DissolvedSolid" or "DissolvedAndDilution" &&
-                !(quantitative && row.Type is "Standard" or "Control"))
+            if (!quantitative)
+            {
+                var inputs = row.PreparationOverrides;
+                void Require(string? value, string key, string label, decimal? fallback = null)
+                {
+                    if (string.IsNullOrWhiteSpace(value) && fallback is null)
+                        issue($"{path}.preparationOverrides.{key}", "IncompleteSampleTable", $"启用完整性要求时非空白样品必须填写{label}。");
+                }
+                if (preparationMode is "DissolvedSolid" or "DissolvedAndDilution")
+                {
+                    Require(inputs?.WeightMg, "weightMg", "重量");
+                    Require(inputs?.PreparationVolumeMl, "preparationVolumeMl", "制备体积", defaults?.PreparationVolumeMl);
+                }
+                if (preparationMode is "Dilution" or "DissolvedAndDilution")
+                {
+                    Require(inputs?.AliquotVolumeMl, "aliquotVolumeMl", "取液体积", defaults?.AliquotVolumeMl);
+                    Require(inputs?.FinalVolumeMl, "finalVolumeMl", "终体积", defaults?.FinalVolumeMl);
+                }
+                if (preparationMode == "SubstrateConcentration")
+                {
+                    Require(inputs?.SubstrateConcentration, "substrateConcentration", "底物浓度");
+                    Require(inputs?.StartingVolumeMl, "startingVolumeMl", "初始体积", defaults?.StartingVolumeMl);
+                    Require(inputs?.AddedVolumeMl, "addedVolumeMl", "添加体积", defaults?.AddedVolumeMl);
+                }
+            }
+            else if (preparationMode is "DissolvedSolid" or "DissolvedAndDilution" &&
+                row.Type is not ("Standard" or "Control"))
             {
                 if (string.IsNullOrWhiteSpace(row.DissolvedSolid?.WeightMg))
                     issue($"{path}.dissolvedSolid.weightMg", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写重量。");

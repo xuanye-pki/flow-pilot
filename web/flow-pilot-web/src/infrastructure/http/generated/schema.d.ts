@@ -1528,6 +1528,15 @@ export interface components {
       routine?: null | components["schemas"]["RoutinePeltierSettings"];
       ptck?: null | components["schemas"]["PtckPeltierSettings"];
     };
+    MethodPreparationOverrides: {
+      weightMg?: null | string;
+      preparationVolumeMl?: null | string;
+      aliquotVolumeMl?: null | string;
+      finalVolumeMl?: null | string;
+      substrateConcentration?: null | string;
+      startingVolumeMl?: null | string;
+      addedVolumeMl?: null | string;
+    };
     MethodPreparedCalibrationEdit: {
       rowId: string;
       response: null | string;
@@ -1723,6 +1732,7 @@ export interface components {
       autoSampler?: null | components["schemas"]["MethodSampleAutoSampler"];
       sipper?: null | components["schemas"]["MethodSampleSipper"];
       dissolvedSolid?: null | components["schemas"]["MethodDissolvedSolidInputs"];
+      preparationOverrides?: null | components["schemas"]["MethodPreparationOverrides"];
     };
     MethodScanPreview: {
       startWavelengthNm: number;

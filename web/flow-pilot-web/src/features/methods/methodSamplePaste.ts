@@ -8,7 +8,7 @@ import {
   isDerivedPreparation,
   isRepeatable,
   expandConfiguredSampleGroups,
-  samplePreparationInputIds,
+  samplePreparationInputIds, withPreparationOverride, type SamplePreparationColumnId,
   SAMPLE_TYPES,
   sampleGroupId,
   type SampleRow,
@@ -53,6 +53,7 @@ export interface PasteColumn {
   unit?: string | null;
   custom?: boolean;
   preparation?: boolean;
+  overrideField?: SamplePreparationColumnId;
   numeric?: boolean;
   required?: boolean;
   choices?: readonly string[];
@@ -61,13 +62,14 @@ export interface PasteColumn {
   maxLength: number;
 }
 
-export function samplePreparationColumns(preparationMode?: string | null): PasteColumn[] {
+export function samplePreparationColumns(preparationMode?: string | null, quantified = false): PasteColumn[] {
   return samplePreparationInputIds(preparationMode).map((id) => {
     return {
       id,
       title: i18n.t(`methods:samplePaste.columns.${id}`),
       unit: id === 'weightMg' ? 'mg' : id === 'substrateConcentration' ? undefined : 'mL',
       preparation: true,
+      overrideField: quantified ? undefined : id,
       numeric: true,
       maxLength: 64,
     };
@@ -103,7 +105,7 @@ export function samplePasteColumns(
     })) : []),
     { id: 'type', title: i18n.t('methods:samplePaste.columns.type'), aliases: ['Type', 'Sample Type'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: i18n.t('methods:samplePaste.columns.description'), aliases: ['Description'], maxLength: 1000 },
-    ...samplePreparationColumns(preparationMode),
+    ...samplePreparationColumns(preparationMode, quantified),
     ...(showConcentration ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
     ...(factorVisible ? [{ id: 'factor', title: i18n.t('methods:samplePaste.columns.factor'), aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
     ...template.columns.map((column, index) => ({
@@ -246,6 +248,8 @@ function validValue(raw: string, column: PasteColumn, concentrationRequired: boo
   }
   if (column.numeric) {
     const number = parseNumberDraft(value.replace(/\.(?=[eE]|$)/u, '.0'), { allowScientificNotation: true });
+    if (column.overrideField && (Number(value) <= 0 || (column.unit === 'mL' && Number(value) > 999999.99)))
+      return { reason: i18n.t('methods:samplePaste.invalidNumber') };
     if (number.status !== 'valid' || number.decimal.order > 28 ||
         (number.decimal.order === 28 && number.decimal.digits.padEnd(29, '0') > '79228162514264337593543950335'))
       return { reason: i18n.t('methods:samplePaste.invalidNumber') };
@@ -341,7 +345,7 @@ export function planSamplePaste(
 
     for (const [c, rawValue] of values.entries()) {
       const column = mapping ? mapping[c] : visibleColumns[offset + c];
-      if (!column || column.preparation || (column.id === 'concentration' && isDerivedPreparation(template.preparationMode))) {
+      if (!column || (column.preparation && !column.overrideField) || (column.id === 'concentration' && isDerivedPreparation(template.preparationMode))) {
         if (rawValue.trim()) issue(r + 1, c + 1, i18n.t('methods:samplePaste.noEditableColumn'), idRow);
         continue;
       }
@@ -425,6 +429,9 @@ export function planSamplePaste(
         const field = samplerRowField(key);
         if (!field || sampleSamplerValue(row, field) === value) continue;
         row = { ...row, autoSampler: withSamplerRowValue(row, field, value) };
+      } else if (column.overrideField) {
+        if ((row.preparationOverrides?.[column.overrideField] ?? '') === value) continue;
+        row = { ...row, preparationOverrides: withPreparationOverride(row, column.overrideField, value) };
       } else if (column.custom) {
         if ((row.values[key] ?? '') === value) continue;
         row = { ...row, values: { ...row.values, [key]: value || null } };

@@ -281,6 +281,22 @@ public sealed class MethodSampleTemplateRulesTests
     }
 
     [Fact]
+    public void ScanUsesRowOverridesAndDefaultsWithoutLosingPrecision()
+    {
+        var row = SampleRow() with { PreparationOverrides = new(WeightMg: "2.50", AliquotVolumeMl: "3.400") };
+        var template = new MethodSampleTemplate([row], [], PreparationMode: "DissolvedAndDilution",
+            FormatSettings: new(DefaultVolumes: new(10, 2, 50), RequireComplete: true));
+        var saved = JsonSerializer.Deserialize<MethodSampleTemplate>(JsonSerializer.Serialize(template, WebJson), WebJson)!;
+        Assert.Equal(row.PreparationOverrides, saved.Rows[0].PreparationOverrides);
+        Assert.Equal(2m, saved.FormatSettings!.DefaultVolumes!.AliquotVolumeMl);
+        Assert.True(MethodConfigurationRules.Validate("Scan", null, ValidScan(saved), draftOnly: false).IsValid);
+        var invalid = template with { Rows = [row with { PreparationOverrides = new(FinalVolumeMl: "0") }] };
+        var result = MethodConfigurationRules.Validate("Scan", null, ValidScan(invalid), draftOnly: false);
+        Assert.Contains(result.Issues, i => i.Code == "InvalidSamplePreparationInput");
+        Assert.Contains(result.Issues, i => i.Code == "IncompleteSampleTable");
+    }
+
+    [Fact]
     public void EnforcesRequireCompleteOnlyOutsideDraftModeWithoutFillingMissingValues()
     {
         var emptyTemplate = new MethodSampleTemplate(

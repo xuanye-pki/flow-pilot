@@ -32,6 +32,32 @@ internal static class MethodSamplePreparationRules
         MethodConfiguration configuration, List<MethodValidationIssue> issues)
     {
         if (configuration.SampleTemplate is not { } template) return null;
+        var rows = template.Rows ?? [];
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i]?.PreparationOverrides is not { } inputs) continue;
+            var path = $"{Path}.rows[{i}].preparationOverrides";
+            if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration || template.PreparationMode is null)
+            {
+                issues.Add(new(path, "MethodPreparationUnavailable", "仅非定量制备模式支持样品行覆盖值。"));
+                continue;
+            }
+            void Check(string? value, string key, decimal? max = MaxVolumeMl)
+            {
+                if (value is null) return;
+                if (value.Length > 64 || value.Contains('\0') || !MethodCalibrationRules.ReadDecimal(value.Trim(), out var number)
+                    || number <= 0 || number > max)
+                    issues.Add(new($"{path}.{key}", "InvalidSamplePreparationInput", max is null
+                        ? "请输入大于 0 的有效数值。" : "体积必须大于 0 且不超过 999999.99 mL。"));
+            }
+            Check(inputs.WeightMg, "weightMg", null);
+            Check(inputs.PreparationVolumeMl, "preparationVolumeMl");
+            Check(inputs.AliquotVolumeMl, "aliquotVolumeMl");
+            Check(inputs.FinalVolumeMl, "finalVolumeMl");
+            Check(inputs.SubstrateConcentration, "substrateConcentration", null);
+            Check(inputs.StartingVolumeMl, "startingVolumeMl");
+            Check(inputs.AddedVolumeMl, "addedVolumeMl");
+        }
         var hasRowPreparation = template.Rows?.Any(row => row?.DissolvedSolid is not null) == true;
         if (configuration is not (ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration))
         {
@@ -61,7 +87,6 @@ internal static class MethodSamplePreparationRules
                 : "溶解固体制备仅支持 mg/mL；重量以 mg、制备体积以 mL 输入，不进行自动单位换算。"));
 
         Dictionary<Guid, decimal>? effective = active && supportedUnit ? [] : null;
-        var rows = template.Rows ?? [];
         for (var i = 0; i < rows.Count; i++)
         {
             if (rows[i] is not { } row) continue;

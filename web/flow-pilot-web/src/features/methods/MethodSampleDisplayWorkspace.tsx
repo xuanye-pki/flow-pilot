@@ -426,7 +426,6 @@ export function MethodSampleDisplayWorkspace({
 
   const arrangedPreview = useMemo(() => {
     if (!useArrangePreview) return null;
-    const prevVolumes = serializeVolumes(initialFormatSettings.defaultVolumes, activeVolumeKeys);
     const nextVolumes = serializeVolumes(draftFormatSettings.defaultVolumes, activeVolumeKeys);
     return arrangeSampleRows(
       template.rows,
@@ -437,7 +436,6 @@ export function MethodSampleDisplayWorkspace({
         controlEveryRows: parsedControlEvery,
         controlAtEnd: draftFormatSettings.controlAtEnd,
         defaultVolumes: nextVolumes,
-        previousVolumes: prevVolumes,
         preparationMode: effectivePrepMode,
         applyRowVolumes: !!preparation && isDerivedPreparation(effectivePrepMode),
       },
@@ -451,7 +449,6 @@ export function MethodSampleDisplayWorkspace({
     draftFormatSettings.controlAtStart,
     draftFormatSettings.controlAtEnd,
     draftFormatSettings.defaultVolumes,
-    initialFormatSettings.defaultVolumes,
     parsedControlEvery,
     effectivePrepMode,
     activeVolumeKeys,
@@ -478,24 +475,6 @@ export function MethodSampleDisplayWorkspace({
     }),
   );
   const removedRowCount = arrangedPreview?.removed ?? replicatePlan?.removed ?? 0;
-
-  // Detect default volume overwrite on Quant rows or non-Quant rows that already have a default/value.
-  const overwrittenVolumeCount = useMemo(() => {
-    if (arrangedPreview && arrangedPreview.overwrittenVolumeRows.length > 0) {
-      return arrangedPreview.overwrittenVolumeRows.length;
-    }
-    if (!preparation && volumesChanged) {
-      const changedKeys = activeVolumeKeys.filter(
-        (key) => initialFormatSettings.defaultVolumes[key] !== undefined &&
-          draftFormatSettings.defaultVolumes[key] !== undefined &&
-          initialFormatSettings.defaultVolumes[key] !== draftFormatSettings.defaultVolumes[key],
-      );
-      if (changedKeys.length > 0 && template.rows.length > 0) {
-        return template.rows.length;
-      }
-    }
-    return 0;
-  }, [arrangedPreview, preparation, volumesChanged, activeVolumeKeys, initialFormatSettings.defaultVolumes, draftFormatSettings.defaultVolumes, template.rows.length]);
 
   const draggedColumn = useRef<string>(undefined);
   const [dropColumn, setDropColumn] = useState<string>();
@@ -774,8 +753,8 @@ export function MethodSampleDisplayWorkspace({
   const blocked = !dirty || !!invalid || stale || (modeChanged && cannotChoosePreparation(draftMode)) ||
     replicateError || Boolean(prefixError) || !controlEveryValid || invalidVolumeKeys.length > 0 || Boolean(customColumnError);
 
-  const hasDataLoss = removedRowCount > 0 || deletedColumnsWithData.length > 0 || overwrittenVolumeCount > 0;
-  const onlyReplicateResizeLoss = removedRowCount > 0 && deletedColumnsWithData.length === 0 && overwrittenVolumeCount === 0;
+  const hasDataLoss = removedRowCount > 0 || deletedColumnsWithData.length > 0;
+  const onlyReplicateResizeLoss = removedRowCount > 0 && deletedColumnsWithData.length === 0;
 
   function apply(confirmed = false) {
     if (!onApply || blocked) return;
@@ -1591,9 +1570,6 @@ export function MethodSampleDisplayWorkspace({
                     names: deletedColumnsWithData.map((col) => col.name).join(', '),
                   })}
                 </DialogContentText>
-              )}
-              {overwrittenVolumeCount > 0 && (
-                <DialogContentText>{t('sampleDisplay.confirmDataLossVolumes', { count: overwrittenVolumeCount })}</DialogContentText>
               )}
             </Stack>
           )}
