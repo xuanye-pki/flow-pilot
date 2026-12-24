@@ -1,3 +1,4 @@
+using Dapper;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -2666,22 +2667,13 @@ public sealed class WorkflowRunApiTests
             var storage = new WorkflowRunTestStorage(connectionString);
             try
             {
-                await storage.ApplyMigrationAsync("0007_workflow_definitions.sql");
-                await storage.ApplyMigrationAsync("0008_workflow_runs.sql");
-                await storage.ApplyMigrationAsync("0009_workflow_scan_execution.sql");
-                await storage.ApplyMigrationAsync("0010_workflow_colour_results.sql");
-                await storage.ApplyMigrationAsync("0019_workflow_plan_execution.sql");
-                await storage.ApplyMigrationAsync("0020_workflow_formula_publication.sql");
-                await storage.ApplyMigrationAsync("0021_workflow_confirmed_sample_inputs.sql");
+                await storage.ApplyMigrationAsync("0003_workflow.sql");
+                await storage.ApplyMigrationAsync("0004_samples.sql");
+                await storage.ApplyMigrationAsync("0005_processing.sql");
                 await storage.ExecuteAsync($"CREATE SCHEMA {storage._scientificDataSchema};");
-                await storage.ApplyMigrationAsync("0016_formal_scientific_calculations.sql");
-                await storage.ApplyMigrationAsync("0017_scientific_calculation_recovery.sql");
-                await storage.ApplyMigrationAsync("0018_drop_redundant_calculation_pending_index.sql");
+                await storage.ApplyMigrationAsync("0001_server.sql");
                 if (managedSpectra)
-                {
-                    await storage.ApplyMigrationAsync("0001_s1_initial_schemas.sql", useOriginalSchemas: true);
-                    await storage.ApplyMigrationAsync("0002_s1_windows_db_staging_fallback.sql", useOriginalSchemas: true);
-                }
+                    await storage.ApplyMigrationAsync("0001_server.sql", useOriginalSchemas: true);
                 return storage;
             }
             catch
@@ -2699,13 +2691,27 @@ public sealed class WorkflowRunApiTests
             using var stream = assembly.GetManifestResourceStream(migration)!;
             using var reader = new StreamReader(stream);
             var sql = await reader.ReadToEndAsync();
+            if (fileName == "0001_server.sql")
+            {
+                if (useOriginalSchemas)
+                {
+                    await using var connection = new NpgsqlConnection(connectionString);
+                    if (await connection.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_data.artifacts') IS NOT NULL"))
+                        return;
+                }
+                else
+                {
+                    sql = string.Join("\n", sql.ReplaceLineEndings("\n").Split("\n\n")
+                        .Where(block => block.Contains("scientific_data.calculation_artifacts", StringComparison.Ordinal)));
+                }
+            }
             if (!useOriginalSchemas)
             {
-                sql = sql.Replace("EXISTS workflow;", $"EXISTS {_workflowSchema};", StringComparison.Ordinal)
+                sql = sql.Replace("SCHEMA workflow;", $"SCHEMA {_workflowSchema};", StringComparison.Ordinal)
                     .Replace("workflow.", _workflowSchema + ".", StringComparison.Ordinal)
-                    .Replace("EXISTS samples;", $"EXISTS {_samplesSchema};", StringComparison.Ordinal)
+                    .Replace("SCHEMA samples;", $"SCHEMA {_samplesSchema};", StringComparison.Ordinal)
                     .Replace("samples.", _samplesSchema + ".", StringComparison.Ordinal)
-                    .Replace("EXISTS scientific_processing;", $"EXISTS {_processingSchema};", StringComparison.Ordinal)
+                    .Replace("SCHEMA scientific_processing;", $"SCHEMA {_processingSchema};", StringComparison.Ordinal)
                     .Replace("scientific_processing.", _processingSchema + ".", StringComparison.Ordinal)
                     .Replace("scientific_data.", _scientificDataSchema + ".", StringComparison.Ordinal);
             }

@@ -1,6 +1,6 @@
--- PostgreSQL 17, Flow Pilot migrations through 0034. Run the whole UTF-8 script
+-- PostgreSQL 17, Flow Pilot Server baseline. Run the whole UTF-8 script
 -- after migration, before normal use.
--- Spectrum UV: src/schemas/methodSchema.ts and src/store/seeds/methodSeeds.ts (101-107).
+-- Spectrum UV: src/schemas/methodSchema.ts and src/store/seeds/methodSeeds.ts (101-106).
 -- Three root branches. Folder names cannot contain '/', so USP / EP becomes USP & EP.
 -- Editable examples only. No signatures, approvals, favorites or measured results.
 -- Only fields supported by the draft contracts are included. Equation text is retained,
@@ -17,7 +17,7 @@ DECLARE
     request_body jsonb;
     created integer := 0;
 BEGIN
-    LOCK TABLE methods.method_folders, methods.wavelength_scan_methods IN SHARE ROW EXCLUSIVE MODE;
+    LOCK TABLE methods.method_folders, methods.methods IN SHARE ROW EXCLUSIVE MODE;
     FOR item IN SELECT * FROM (VALUES
         (''88469f8b-6a70-4c85-b1e7-000000000001''::uuid, NULL::uuid, ''QC Routine''),
         (''88469f8b-6a70-4c85-b1e7-000000000002''::uuid, ''88469f8b-6a70-4c85-b1e7-000000000001''::uuid, ''Pharmacopoeia (USP & EP)''),
@@ -148,49 +148,27 @@ BEGIN
             "schemaVersion": 1,
             "sampleTemplate": {"rows": [{"id": "ab34d615-ade1-427c-9d74-000000000600", "cell": 1, "type": "Blank", "factor": "1", "values": {}, "groupId": null, "comments": "TE buffer blank", "sampleId": "Blank_TE", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000601", "cell": 2, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 1", "sampleId": "STD_10", "description": null, "concentration": "10.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000602", "cell": 3, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 2", "sampleId": "STD_50", "description": null, "concentration": "50.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000603", "cell": 4, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 3", "sampleId": "STD_100", "description": null, "concentration": "100.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000604", "cell": 5, "type": "Sample", "factor": "2", "values": {}, "groupId": null, "comments": "Batch #2026-12A", "sampleId": "Sample_1", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000605", "cell": 6, "type": "Sample", "factor": "2", "values": {}, "groupId": null, "comments": "Batch #2026-12B", "sampleId": "Sample_2", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000606", "cell": 7, "type": "Control", "factor": "1", "values": {}, "groupId": null, "comments": "Mid-level QC check", "sampleId": "Control_QC", "description": null, "concentration": "50.0"}], "columns": []},
             "instrumentModel": "Lambda 365+"
-         }''::jsonb),
-        (''ab34d615-ade1-427c-9d74-000000000007''::uuid, ''88469f8b-6a70-4c85-b1e7-000000000005''::uuid,
-         ''mAb_Monoclonal_Antibody_A280_Concentration_And_Turbidity_320nm_Correction_IPC_Release'',
-         ''Biologics in-process release assay combining 280 nm absorbance quantification with 320 nm scattering baseline subtraction'',
-         ''p1-26255d7f270686a09a7324e035c849cdac3ac4bd2b95788caf11e2004f9f50e9'',
-         ''{
-            "sop": {"title": "SOP-UV-042 Nucleic Acid Concentration & Purity Assay (Rev 3.1)"},
-            "quant": {"signalEndNm": null, "basePoint1Nm": "320", "basePoint2Nm": null, "baselineMode": "OnePoint", "ordinateMode": "Wavelength", "componentName": "IgG1 mAb", "signalStartNm": "280", "concentrationUnit": "mg/mL"},
-            "methodType": "ScanningQuant",
-            "processing": {"preProcessChain": [{"id": "ab34d615-ade1-427c-9d74-000000000710", "name": "Smooth", "type": "Smooth", "enabled": true, "dependsOn": [], "parameters": {"end": "360", "start": "240", "width": "9", "overRange": "false", "smoothType": "SavitzkyGolay"}}, {"id": "ab34d615-ade1-427c-9d74-000000000711", "name": "Derivative", "type": "Derivative", "enabled": false, "dependsOn": [], "parameters": {"order": "1", "width": "9"}}], "postProcessChain": [{"id": "ab34d615-ade1-427c-9d74-000000000712", "name": "Purity Ratio (A260/A280)", "type": "Equation", "enabled": true, "equation": {"kind": "Formula", "text": "Yval([All], 260) / Yval([All], 280)", "operands": [{"name": "All", "unit": null, "scope": "All", "shape": "NumericSeries", "isResult": false}]}, "dependsOn": [], "parameters": {"variableName": "Purity_260_280"}}]},
-            "accessories": {"linearCellChanger": {"enabled": true, "slotCount": 8, "autozeroCell": 1, "enabledSlots": [1, 2, 3, 4, 5, 6, 7, 8], "autozeroEveryCell": true}},
-            "acquisition": {"intervalNm": 1, "speedNmPerMin": 480, "endWavelengthNm": 360, "startWavelengthNm": 240},
-            "calibration": {"type": "Factor", "slope": "1", "factor": "1.42", "checkR2": true, "r2Limit": "0.999", "curveType": "Linear", "forceZero": true, "intercept": "0", "recalDays": 30, "standards": [{"rowId": "ab34d615-ade1-427c-9d74-000000000701", "excluded": false, "response": null}, {"rowId": "ab34d615-ade1-427c-9d74-000000000702", "excluded": false, "response": null}, {"rowId": "ab34d615-ade1-427c-9d74-000000000703", "excluded": false, "response": null}], "standardLevel": null, "controlTolerance": "5", "standardTolerance": "2.5", "allowExtrapolation": false, "forceRecalibration": false, "checkControlTolerance": true, "checkStandardTolerance": true},
-            "outputOptions": {"sigFigs": 4, "saveToDb": true, "printFreq": "WhenTaskCompleted", "decimalPlaces": 4, "precisionMode": "Decimal", "reportTemplate": "Standard_Quant_Report_v2", "linearInterpolation": true},
-            "schemaVersion": 1,
-            "sampleTemplate": {"rows": [{"id": "ab34d615-ade1-427c-9d74-000000000700", "cell": 1, "type": "Blank", "factor": "1", "values": {}, "groupId": null, "comments": "TE buffer blank", "sampleId": "Blank_TE", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000701", "cell": 2, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 1", "sampleId": "STD_10", "description": null, "concentration": "10.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000702", "cell": 3, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 2", "sampleId": "STD_50", "description": null, "concentration": "50.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000703", "cell": 4, "type": "Standard", "factor": "1", "values": {}, "groupId": null, "comments": "Calibration level 3", "sampleId": "STD_100", "description": null, "concentration": "100.0"}, {"id": "ab34d615-ade1-427c-9d74-000000000704", "cell": 5, "type": "Sample", "factor": "2", "values": {}, "groupId": null, "comments": "Batch #2026-12A", "sampleId": "Sample_1", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000705", "cell": 6, "type": "Sample", "factor": "2", "values": {}, "groupId": null, "comments": "Batch #2026-12B", "sampleId": "Sample_2", "description": null, "concentration": null}, {"id": "ab34d615-ade1-427c-9d74-000000000706", "cell": 7, "type": "Control", "factor": "1", "values": {}, "groupId": null, "comments": "Mid-level QC check", "sampleId": "Control_QC", "description": null, "concentration": "50.0"}], "columns": []},
-            "instrumentModel": "Lambda 45",
-            "analyticalWavelengthNm": 280
          }''::jsonb)
     ) AS drafts(request_id, folder_id, title, description, revision, config)
     LOOP
-        IF EXISTS (SELECT FROM methods.wavelength_scan_methods WHERE create_request_id = item.request_id) THEN
+        IF EXISTS (SELECT FROM methods.method_create_receipts WHERE create_request_id = item.request_id) THEN
             CONTINUE;
         END IF;
-        IF EXISTS (SELECT FROM methods.wavelength_scan_methods
+        IF EXISTS (SELECT FROM methods.methods
                    WHERE folder_id = item.folder_id AND lower(name) = lower(item.title)) THEN
             RAISE EXCEPTION ''Method already exists: %'', item.title;
         END IF;
 
         new_id := gen_random_uuid();
-        code := nextval(''methods.wavelength_scan_method_code_seq'')::text;
-        code := ''M-'' || lpad(code, greatest(3, length(code)), ''0'');
+        code := new_id::text;
         request_body := jsonb_build_object(
             ''name'', item.title, ''description'', item.description,
             ''configuration'', item.config, ''folderId'', item.folder_id, ''actor'', NULL);
 
-        INSERT INTO methods.wavelength_scan_methods (
-            method_id, method_code, acquisition_type, method_type, name, description,
-            draft_version, draft_configuration, processing_revision, folder_id,
-            created_at_utc, updated_at_utc, create_request_id, create_request, create_response
-        ) VALUES (
-            new_id, code, NULL, item.config->>''methodType'', item.title, item.description,
-            1, item.config, item.revision, item.folder_id, now(), now(), item.request_id, request_body,
+        INSERT INTO methods.methods (method_id, instrument_model, method_type, name, description, folder_id)
+        VALUES (new_id, item.config->>''instrumentModel'', item.config->>''methodType'', item.title, item.description, item.folder_id);
+        INSERT INTO methods.method_create_receipts (create_request_id, create_request, create_response)
+        VALUES (item.request_id, request_body,
             (request_body - ''actor'') || jsonb_build_object(
                 ''methodId'', new_id, ''methodCode'', code, ''methodType'', item.config->>''methodType'',
                 ''acquisitionType'', NULL, ''draftVersion'', 1, ''libraryVersion'', 1, ''methodVersion'', 1,
@@ -199,11 +177,11 @@ BEGIN
                 ''latestPublishedRevision'', NULL, ''revisions'', ''[]''::jsonb,
                 ''effectiveLampSwitchWavelengthNm'', item.config #> ''{referenceAcquisition,lampSwitchWavelengthNm}'')
         );
-        INSERT INTO methods.wavelength_scan_method_draft_versions (
-            method_id, draft_version, name, description, draft_configuration, processing_revision, saved_at_utc
-        ) VALUES (new_id, 1, item.title, item.description, item.config, item.revision, now());
+        INSERT INTO methods.method_drafts (method_id, draft_version, configuration)
+        VALUES (new_id, 1, ''{"processing":{"preProcessChain":[],"postProcessChain":[]}}''::jsonb
+            || (item.config - ''instrumentModel''));
         created := created + 1;
     END LOOP;
-    RAISE NOTICE ''Spectrum UV: % new drafts, % already imported'', created, 7 - created;
+    RAISE NOTICE ''Spectrum UV: % new drafts, % already imported'', created, 6 - created;
 END
 ';

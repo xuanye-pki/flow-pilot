@@ -73,7 +73,7 @@ describe('method conflict field comparison', () => {
       description: null, acquisitionType: null, draftVersion: 2, hasUnpublishedChanges: true,
       effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
       configuration: {
-        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 45',
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 365',
         referenceAcquisition: {
           startWavelengthNm: 600, endWavelengthNm: 250, speedNmPerMin: 480,
           measurementMode: 'E1', intervalNm: 1, slitBandwidthNm: 2, lampSwitchWavelengthNm: null,

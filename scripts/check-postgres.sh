@@ -32,6 +32,8 @@ esac
 docker --context "$context" info --format '{{.ServerVersion}}' >/dev/null || fail 'the local Docker daemon is unavailable'
 
 scratch="$(mktemp -d)"
+results="$(mktemp -d)"
+printf 'PostgreSQL TRX: %s\n' "$results"
 project="fp-accept-$(python3 -c 'import secrets; print(secrets.token_hex(12))')"
 export POSTGRES_DB="${project//-/_}"
 export POSTGRES_USER="$POSTGRES_DB"
@@ -75,6 +77,12 @@ actual="$("${compose[@]}" exec -T postgres sh -ec '
 ')" || fail 'could not authenticate against the disposable PostgreSQL instance'
 [[ "$actual" == "$POSTGRES_DB|$POSTGRES_USER|t" ]] || fail 'PostgreSQL identity or empty database check failed'
 
+# The server sees the container interface behind Docker's loopback port mapping.
+cluster_id="$("${compose[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -At -v ON_ERROR_STOP=1 \
+    -c 'SELECT system_identifier FROM pg_control_system()')" || fail 'cannot identify disposable cluster'
+[[ "$cluster_id" =~ ^[0-9]+$ ]] || fail 'invalid cluster identifier'
+export FLOWPILOT_TEST_POSTGRES_CLUSTER_ID="$cluster_id"
+
 # B4 and spectral preview each require their own fresh database. Neither resets schemas.
 second_db="${POSTGRES_DB}_second"
 spectral_preview_db="${POSTGRES_DB}_spectral_preview"
@@ -93,10 +101,10 @@ export FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW="Host=127.0.0.1;Port=$port;Datab
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
-    --filter "FullyQualifiedName=$startup_test" --logger trx --results-directory "$scratch/results/startup"
-python3 scripts/check_postgres_results.py "$scratch/results/startup" --startup-only
+    --filter "FullyQualifiedName=$startup_test" --logger trx --results-directory "$results/startup"
+python3 scripts/check_postgres_results.py "$results/startup" --startup-only
 
 printf '%s\n' 'Running the remaining .NET acceptance tests with disposable PostgreSQL and simulated instruments.'
 dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter "FullyQualifiedName!=$startup_test" \
-    --logger trx --results-directory "$scratch/results/remaining"
-python3 scripts/check_postgres_results.py "$scratch/results"
+    --logger trx --results-directory "$results/remaining"
+python3 scripts/check_postgres_results.py "$results"

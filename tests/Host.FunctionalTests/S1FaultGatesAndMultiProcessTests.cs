@@ -922,7 +922,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             barrier.Release();
         }
 
-        await PostgresMigrationTests.RemoveInstrumentManagementSchemaAsync(connectionString);
+        await using (var connection = new NpgsqlConnection(connectionString))
+            await connection.ExecuteAsync("UPDATE instruments.instruments SET host = NULL, port = NULL");
         server = StartServer();
         await WaitForServerChildAsync(server, client);
         host = StartHost();

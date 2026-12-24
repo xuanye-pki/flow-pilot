@@ -4,8 +4,7 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Typog
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { MethodApiClient, MethodFolder, MethodFolderDeleteImpact } from './methodApi';
-import { folderPath, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
-import type { FolderId } from './methodFolderPreferences';
+import { folderPath } from './methodFolderUi';
 
 interface Props {
   folder: MethodFolder;
@@ -19,9 +18,6 @@ interface Props {
 export function MethodFolderDeleteDialog({ folder, folders, getImpact, remove, onClose, onRemoved }: Props) {
   const { t } = useTranslation('methods');
   const client = useQueryClient();
-  const [destination, setDestination] = useState<FolderId | undefined>(folder.parentFolderId ?? null);
-  const [filter, setFilter] = useState('');
-  const [showPath, setShowPath] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -37,18 +33,14 @@ export function MethodFolderDeleteDialog({ folder, folders, getImpact, remove, o
     retry: false,
   });
   const impact = preview.data;
-  const disabledReason = (id: FolderId) => id !== null && impact?.folderIds.includes(id)
-    ? t('dialogs.deleteFolder.disabledReason') : undefined;
-  const assignsMethods = Boolean(impact?.methodIds.length);
-  const target = assignsMethods ? destination : null;
-  const validTarget = target === null || (target !== undefined && !disabledReason(target) && folders.some((item) => item.folderId === target));
+  const empty = impact?.folderIds.length === 1 && impact.methodIds.length === 0;
   async function confirm() {
-    if (submitting.current || preview.isFetching || preview.isError || !impact || target === undefined || !validTarget) return;
+    if (submitting.current || preview.isFetching || preview.isError || !impact || !empty) return;
     submitting.current = true;
     setBusy(true);
     setError('');
     try {
-      onRemoved(await remove(folder.folderId, target, impact));
+      onRemoved(await remove(folder.folderId, null, impact));
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t('dialogs.deleteFolder.deleteFailed'));
       if (failure instanceof ApiError && (failure.status === 404 || failure.status === 409)) {
@@ -65,7 +57,7 @@ export function MethodFolderDeleteDialog({ folder, folders, getImpact, remove, o
     <Dialog open fullWidth maxWidth="sm" aria-labelledby="delete-method-folder-title"
       onClose={() => { if (!submitting.current) onClose(); }}
       onSubmit={(event) => { event.preventDefault(); void confirm(); }}
-      slotProps={{ paper: { component: 'form', sx: { height: 'min(540px, calc(100dvh - 48px))' } } }}>
+      slotProps={{ paper: { component: 'form' } }}>
       <DialogTitle id="delete-method-folder-title">{t('dialogs.deleteFolder.title')}</DialogTitle>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 1, overflow: 'hidden' }}>
         <Typography variant="body2" title={folderPath(folders, folder.folderId)}
@@ -75,22 +67,13 @@ export function MethodFolderDeleteDialog({ folder, folders, getImpact, remove, o
         {error && <Alert severity="error">{error}</Alert>}
         {preview.isError && <Alert severity="error" action={<Button onClick={() => void preview.refetch()}>{t('common.retry')}</Button>}>{t('dialogs.deleteFolder.loadError')}</Alert>}
         {!impact && preview.isFetching && <Typography variant="body2" role="status">{t('dialogs.deleteFolder.checking')}</Typography>}
-        {impact && <>
-          <Alert severity="warning">{assignsMethods
-            ? t('dialogs.deleteFolder.warningWithMethods', { subfolders: impact.folderIds.length - 1, methods: impact.methodIds.length })
-            : t('dialogs.deleteFolder.warningEmpty', { subfolders: impact.folderIds.length - 1 })}</Alert>
-          {assignsMethods && renderFolderPicker({
-            folders, destination, current: folder.parentFolderId ?? null, filter, disabledReason, showPath,
-            rootLabel: t('dialogs.deleteFolder.rootLabel'),
-            setFilter: (value) => { setFilter(value); setShowPath(false); },
-            select: setDestination,
-          })}
-        </>}
+        {impact && <Alert severity="warning">{empty
+          ? t('dialogs.deleteFolder.warningEmpty')
+          : t('dialogs.deleteFolder.warningWithMethods', { subfolders: impact.folderIds.length - 1, methods: impact.methodIds.length })}</Alert>}
       </DialogContent>
       <DialogActions>
-        {assignsMethods && renderFolderDestination(folders, destination, t('dialogs.deleteFolder.moveMethodsTo'), showPath, () => setShowPath(!showPath), t('dialogs.deleteFolder.rootLabel'))}
         <Button autoFocus disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
-        <Button type="submit" color="error" variant="contained" disabled={busy || !impact || preview.isFetching || preview.isError || !validTarget}>
+        <Button type="submit" color="error" variant="contained" disabled={busy || !impact || preview.isFetching || preview.isError || !empty}>
           {t('dialogs.deleteFolder.title')}
         </Button>
       </DialogActions>

@@ -167,7 +167,7 @@ export interface MethodEditorWorkspaceProps {
   onStartAcquisition?: (
     payload: components['schemas']['StartAcquisitionHttpRequest'],
   ) => Promise<Pick<components['schemas']['AcquisitionRecord'], 'acquisitionId'>>;
-  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'> & Partial<Pick<MethodApiClient, 'listLifecycleEvents'>>;
+  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'> & Partial<Pick<MethodApiClient, 'listLifecycleEvents' | 'editRevision' | 'discardDraft'>>;
   onRestartClone?: () => void;
 }
 
@@ -205,6 +205,9 @@ export function MethodEditorWorkspace({
   const [copyOpen, setCopyOpen] = useState(false);
   const { firstSaveRecovery, firstSaveDestination } = state;
   const [pendingSampler, setPendingSampler] = useState<PendingSamplerChange>();
+  const [draftChange, setDraftChange] = useState<{ revision?: WavelengthScanMethodRevisionSummary; version: number }>();
+  const [changingDraft, setChangingDraft] = useState(false);
+  const [draftChangeError, setDraftChangeError] = useState('');
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
   const [eSignRequest, setESignRequest] = useState<MethodESignRequest | null>(null);
   const [autoZeroBusy, setAutoZeroBusy] = useState(false);
@@ -589,7 +592,6 @@ export function MethodEditorWorkspace({
     setPendingSampler(undefined);
   }
   const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
-  const offlineExecutionMessage = t('editor.offlineExecutionMessage');
   const startDraftRestriction = sipper?.enabled || stirrer?.enabled
     ? t('editor.publishDisabled.fluidics')
     : accessoryExecutionUnavailable
@@ -605,13 +607,9 @@ export function MethodEditorWorkspace({
     ? t('editor.publishDisabled.archived')
     : dirty
       ? t('editor.publishDisabled.dirty')
-      : startDraftRestriction
-        ? startDraftRestriction
-        : !detail.acquisitionType
-          ? offlineExecutionMessage
-          : alreadyPublishedUnchanged
-            ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
-            : '';
+      : alreadyPublishedUnchanged
+        ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
+        : '';
 
   function renderScanningQuantPreview() {
     return quant && <ScanningQuantAcquisitionPreview plan={quantPlan}
@@ -691,6 +689,30 @@ export function MethodEditorWorkspace({
   async function handleSave() {
     conflictTriggerKindRef.current = 'save';
     await saveDocumentSession(controller.session);
+  }
+
+  async function applyDraftChange() {
+    if (!draftChange || changingDraft || readOnly || dirty || busy || !detail.libraryVersion ||
+      detail.libraryVersion !== draftChange.version) return;
+    setChangingDraft(true);
+    try {
+      const expectedLibraryVersion = draftChange.version;
+      if (draftChange.revision && methodFolderApi?.editRevision) {
+        await methodFolderApi.editRevision(detail.methodId, {
+          expectedLibraryVersion, revisionId: draftChange.revision.revisionId,
+          replaceDraftVersion: detail.hasUnpublishedChanges ? detail.draftVersion : null,
+        });
+      } else if (!draftChange.revision && methodFolderApi?.discardDraft) {
+        await methodFolderApi.discardDraft(detail.methodId, { expectedLibraryVersion, expectedDraftVersion: detail.draftVersion });
+      } else return;
+      await controller.load(true);
+      void queryClient.invalidateQueries({ queryKey: methodsListKey });
+      setDraftChange(undefined);
+    } catch (error) {
+      setDraftChangeError(error instanceof Error ? error.message : t('editor.reload'));
+    } finally {
+      setChangingDraft(false);
+    }
   }
 
   async function handleConfirmPublish() {
@@ -970,6 +992,10 @@ export function MethodEditorWorkspace({
       }
 
       const params = revision.parameters;
+      if (!params || revision.acquisitionType !== 'MpWavelengthScan') {
+        setCommandAlert({ severity: 'error', message: t('editor.offlineExecutionMessage') });
+        return;
+      }
       const record = await onStartAcquisition({
         methodRevisionId: revision.revisionId,
         startWavelengthNm: params.startWavelengthNm,
@@ -1205,6 +1231,9 @@ export function MethodEditorWorkspace({
             color="primary"
             startIcon={<Save size={14} />}
             disabled={readOnly || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
+            onPointerDown={event => {
+              if (sampleEditPending && event.button === 0) controller.session.commitPendingEdit();
+            }}
             onClick={() => void handleSave()}
           >
             {busy === 'save' ? t('common.saving') : t('workbench.saveDraft')}
@@ -1743,6 +1772,12 @@ export function MethodEditorWorkspace({
               <Stack spacing={1.5}>
                 <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                   <Typography variant="h2">{t('editor.versionHistory')}</Typography>
+                  {methodFolderApi?.discardDraft && !readOnly && detail.hasUnpublishedChanges && detail.revisions.length > 0 && (
+                    <Button color="error" disabled={dirty || !!busy || !detail.libraryVersion}
+                      onClick={() => { setDraftChangeError(''); setDraftChange({ version: detail.libraryVersion! }); }}>
+                      {t('editor.discardDraft')}
+                    </Button>
+                  )}
                   {!stagedPreparedClone && (
                     <Tooltip title={publishDisabledReason}>
                       <span>
@@ -1791,6 +1826,12 @@ export function MethodEditorWorkspace({
                             {formatEditorDate(rev.publishedAtUtc)}
                           </TableCell>
                           <TableCell align="right">
+                            {methodFolderApi?.editRevision && !readOnly && (
+                              <Button size="small" disabled={dirty || !!busy || !detail.libraryVersion}
+                                onClick={() => { setDraftChangeError(''); setDraftChange({ revision: rev, version: detail.libraryVersion! }); }}>
+                                {t('editor.editRevision')}
+                              </Button>
+                            )}
                             <Button
                               size="small"
                               variant="outlined"
@@ -1919,8 +1960,21 @@ export function MethodEditorWorkspace({
         }}
       />
 
+      <Dialog open={Boolean(draftChange)} onClose={() => { if (!changingDraft) setDraftChange(undefined); }}>
+        <DialogTitle>{draftChange?.revision
+          ? t('editor.editVersion', { version: draftChange.revision.revisionNumber })
+          : t('editor.discardDraft')}</DialogTitle>
+        {detail.hasUnpublishedChanges && <DialogContent>{t('editor.discardWarning')}</DialogContent>}
+        {draftChangeError && <Alert severity="error">{draftChangeError}</Alert>}
+        <DialogActions>
+          <Button disabled={changingDraft} onClick={() => setDraftChange(undefined)}>{t('common.cancel')}</Button>
+          <Button disabled={changingDraft || dirty || !!busy || detail.libraryVersion !== draftChange?.version}
+            onClick={() => void applyDraftChange()}>{t(draftChange?.revision ? 'editor.editRevision' : 'editor.discardDraft')}</Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog
-        open={confirmPublishOpen && Boolean(native)}
+        open={confirmPublishOpen}
         onClose={() => { if (busy !== 'publish') setConfirmPublishOpen(false); }}
         fullWidth
         maxWidth="sm"
@@ -1943,25 +1997,28 @@ export function MethodEditorWorkspace({
                 <Typography variant="body2">
                   {t('editor.confirmPublish.version', { next: nextRevisionNumber, draft: detail.draftVersion })}
                 </Typography>
-                <Typography variant="body2" sx={{ ...typography.code }}>
-                  {t('editor.confirmPublish.wavelengths', { start: native?.startWavelengthNm, end: native?.endWavelengthNm, interval: native?.intervalNm })}
-                </Typography>
-                <Typography variant="body2" sx={{ ...typography.code }}>
-                  {t('editor.confirmPublish.optics', {
-                    speed: selectedSpeed?.label ?? native?.scanSpeedCode,
-                    slit: native?.slitBandwidthNm,
-                    mode: capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode,
-                  })}
-                </Typography>
-                <Typography variant="body2">
-                  {t('editor.confirmPublish.lamps', {
-                    uv: t(native?.uvLampEnabled ? 'editor.confirmPublish.uvOn' : 'editor.confirmPublish.uvOff'),
-                    vis: t(native?.visibleLampEnabled ? 'editor.confirmPublish.visOn' : 'editor.confirmPublish.visOff'),
-                    switch: native?.uvLampEnabled && native?.visibleLampEnabled
-                      ? t('editor.confirmPublish.switchAt', { wavelength: native?.lampSwitchWavelengthNm })
-                      : t('editor.confirmPublish.switchInactive'),
-                  })}
-                </Typography>
+                <Typography variant="body2">{detail.configuration.instrumentModel} · {detail.methodType}</Typography>
+                {native && <>
+                  <Typography variant="body2" sx={{ ...typography.code }}>
+                    {t('editor.confirmPublish.wavelengths', { start: native?.startWavelengthNm, end: native?.endWavelengthNm, interval: native?.intervalNm })}
+                  </Typography>
+                  <Typography variant="body2" sx={{ ...typography.code }}>
+                    {t('editor.confirmPublish.optics', {
+                      speed: selectedSpeed?.label ?? native?.scanSpeedCode,
+                      slit: native?.slitBandwidthNm,
+                      mode: capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode,
+                    })}
+                  </Typography>
+                  <Typography variant="body2">
+                    {t('editor.confirmPublish.lamps', {
+                      uv: t(native?.uvLampEnabled ? 'editor.confirmPublish.uvOn' : 'editor.confirmPublish.uvOff'),
+                      vis: t(native?.visibleLampEnabled ? 'editor.confirmPublish.visOn' : 'editor.confirmPublish.visOff'),
+                      switch: native?.uvLampEnabled && native?.visibleLampEnabled
+                        ? t('editor.confirmPublish.switchAt', { wavelength: native?.lampSwitchWavelengthNm })
+                        : t('editor.confirmPublish.switchInactive'),
+                    })}
+                  </Typography>
+                </>}
               </Stack>
             </Box>
             <Typography variant="body2" color="text.secondary">

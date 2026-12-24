@@ -13,7 +13,7 @@ internal static class MethodAutoSamplerRules
     // Frozen reference editor capability, independent of SDK/connection state.
     public static ReferenceAutoSamplerCapability? GetCapability(string model) => model switch
     {
-        "Lambda 365+" or "Lambda 365" or MethodConfigurationRules.ScanModel or "Lambda 45" => Reference,
+        "Lambda 365+" or "Lambda 365" or MethodConfigurationRules.ScanModel => Reference,
         _ => null,
     };
 

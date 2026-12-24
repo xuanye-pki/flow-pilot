@@ -95,11 +95,11 @@ public sealed partial class MethodApiTests
             var latest = (await stale.Content.ReadFromJsonAsync<JsonObject>())!["currentDraft"]!;
             Assert.True(JsonNode.DeepEquals(normalized, latest["configuration"]));
             using var publish = await compatible.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-            Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-            Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
-            var history = await fixture.ReadDraftVersionsAsync(id);
-            Assert.Equal(new long[] { 1, 2 }, history.Select(x => x.Version));
-            Assert.All(history, version => Assert.True(JsonNode.DeepEquals(normalized, JsonNode.Parse(version.Configuration))));
+            Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+            Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+            Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
+            var frozen = (await publish.Content.ReadFromJsonAsync<JsonObject>())!["configuration"]!;
+            Assert.True(JsonNode.DeepEquals(normalized["sampleTemplate"], frozen["sampleTemplate"]));
             ids.Add((id, normalized));
         }
 
@@ -443,7 +443,7 @@ public sealed partial class MethodApiTests
             Assert.Equal(HttpStatusCode.OK, byIdWithNull.StatusCode);
             AssertIssue((await byIdWithNull.Content.ReadFromJsonAsync<JsonObject>())!, "MethodConfigurationIdentityMismatch", "configuration");
         }
-        Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(ordinaryId)).Select(x => x.Version));
+        Assert.Equal(new long[] { 2 }, (await fixture.ReadDraftVersionsAsync(ordinaryId)).Select(x => x.Version));
         Assert.Single((await old.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
         foreach (var operation in new[] { "Clone", "SaveAs" })
         {
@@ -515,10 +515,11 @@ public sealed partial class MethodApiTests
             (await modernStalePublish.Content.ReadFromJsonAsync<JsonObject>())!["currentDraft"]!["configuration"]));
         using var modernPublish = await compatible.PostAsJsonAsync(preparedUrl + "/revisions",
             new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, modernPublish.StatusCode);
-        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+        Assert.Equal(HttpStatusCode.Created, modernPublish.StatusCode);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
         Coefficients((await ReadPreparationAsync(compatible, v2["configuration"]!))["calibrationPreview"]!.AsObject(), 0, 0.5 / 77);
-        Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(id)).Select(x => x.Version));
+        Assert.Single((await fixture.Methods.GetMethodAsync(id))!.Revisions);
     }
 
     private static async Task<JsonObject> ReadPreparationAsync(HttpClient client, JsonNode configuration, bool valid = true)

@@ -1,3 +1,4 @@
+import { changePeltier, defaultPeltier, peltierTextForSettings } from './methodTemperature';
 import { i18n } from '../../shared/i18n';
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
 import { defaultScanningQuant } from './scanningQuantDraft';
@@ -231,8 +232,8 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
         parameters: rev.parameters,
         effectiveLampSwitchWavelengthNm: rev.effectiveLampSwitchWavelengthNm,
         expectedPointCount: rev.expectedPointCount,
-        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === rev.parameters.scanSpeedCode)?.speedNmPerMin ?? 480,
-        resultUnit: rev.parameters.measurementMode === 'Absorbance' ? 'A' : '%T',
+        scanSpeedNmPerMin: capabilitiesFixture.speeds.find((s) => s.code === rev.parameters!.scanSpeedCode)?.speedNmPerMin ?? 480,
+        resultUnit: rev.parameters!.measurementMode === 'Absorbance' ? 'A' : '%T',
         publishedAtUtc: rev.publishedAtUtc,
       };
       methods.set(methodId, {
@@ -664,7 +665,9 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('shows active temperature first and opens the exact accessory pane from Issues', async () => {
     const user = userEvent.setup();
-    const model = 'Lambda 45';
+    const model = 'Lambda 365+';
+    const accessories = changePeltier({}, { ...defaultPeltier('PTCK'), enabled: true, targetTemperatureC: -4 },
+      { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] }, [5, 8]);
     const referenceAcquisition = { startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
       measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true,
       lampSwitchWavelengthNm: 340 };
@@ -673,21 +676,20 @@ describe('Method Library and Editor Workspaces', () => {
       methodType: 'Scan', acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: true,
       effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
       createdAtUtc: '2026-12-20T01:00:00Z', updatedAtUtc: '2026-12-20T01:00:00Z',
-      peltierDecimalText: { targetTemperatureC: '-4' },
+      peltierDecimalText: peltierTextForSettings(accessories.peltier),
       configuration: { methodType: 'Scan', schemaVersion: 1, instrumentModel: model, referenceAcquisition,
-        accessories: { peltier: { enabled: true, kind: 'Routine', targetTemperatureC: -4,
-          routine: { temperatureControl: true, externalProbe: false } } } },
+        accessories },
     };
     const { api } = createFakeMethodServer([routine]);
     api.getReferenceScanProfile = vi.fn(async () => ({
       targetModel: model, defaults: referenceAcquisition, speeds: [], slits: [2],
       minLampSwitchWavelengthNm: 280, maxLampSwitchWavelengthNm: 450, linearCellChangerSlotCounts: [8],
-      referenceTemperature: { controllerKind: 'Routine', linkedCellChangerSlotCounts: [] },
+      referenceTemperature: { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] },
     }));
     vi.mocked(api.validate).mockResolvedValue({
       isValid: false, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null,
       issues: [{ field: 'configuration.accessories.peltier.targetTemperatureC', severity: 'error',
-        code: 'InvalidPeltier', message: '检查 Routine 目标温度。' }],
+        code: 'InvalidPeltier', message: '检查 PTCK 目标温度。' }],
     });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     await user.click(screen.getByRole('button', { name: openLibrary }));
@@ -704,7 +706,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('heading', { level: 3, name: 'Cell Changer' })).toBeVisible();
     expect(editor.queryByRole('textbox', { name: 'Target Temperature' })).not.toBeInTheDocument();
     await user.click(editor.getByRole('button', { name: 'Validate' }));
-    const issue = await editor.findByRole('button', { name: /检查 Routine 目标温度。/ });
+    const issue = await editor.findByRole('button', { name: /检查 PTCK 目标温度。/ });
     await user.click(issue);
     await waitFor(() => expect(temperature()).toHaveFocus());
     expect(temperature()).toHaveValue('-3');
@@ -2068,7 +2070,9 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('allows switching accessory panes to inspect an archived method while keeping controls disabled', async () => {
     const user = userEvent.setup();
-    const model = 'Lambda 45';
+    const model = 'Lambda 365+';
+    const accessories = changePeltier({}, { ...defaultPeltier('PTCK'), enabled: true, targetTemperatureC: -4 },
+      { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] }, [5, 8]);
     const referenceAcquisition = {
       startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
       measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true,
@@ -2080,22 +2084,17 @@ describe('Method Library and Editor Workspaces', () => {
       effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
       archivedAtUtc: '2026-12-20T01:00:00Z',
       createdAtUtc: '2026-12-20T01:00:00Z', updatedAtUtc: '2026-12-20T01:00:00Z',
-      peltierDecimalText: { targetTemperatureC: '-4' },
+      peltierDecimalText: peltierTextForSettings(accessories.peltier),
       configuration: {
         methodType: 'Scan', schemaVersion: 1, instrumentModel: model, referenceAcquisition,
-        accessories: {
-          peltier: {
-            enabled: true, kind: 'Routine', targetTemperatureC: -4,
-            routine: { temperatureControl: true, externalProbe: false },
-          },
-        },
+        accessories,
       },
     };
     const { api } = createFakeMethodServer([archivedRoutine]);
     api.getReferenceScanProfile = vi.fn(async () => ({
       targetModel: model, defaults: referenceAcquisition, speeds: [], slits: [2],
       minLampSwitchWavelengthNm: 280, maxLampSwitchWavelengthNm: 450, linearCellChangerSlotCounts: [8],
-      referenceTemperature: { controllerKind: 'Routine', linkedCellChangerSlotCounts: [] },
+      referenceTemperature: { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] },
     }));
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     await user.click(screen.getByRole('button', { name: openLibrary }));

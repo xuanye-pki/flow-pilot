@@ -7,7 +7,7 @@ export type ThermalConfiguration = components['schemas']['MethodConfigurationThe
 export type ThermalStage = components['schemas']['MethodThermalRampStage'];
 export type ThermalDecimalText = components['schemas']['ThermalDecimalText'];
 type ThermalRampDecimalText = components['schemas']['MethodThermalRampDecimalText'];
-export const thermalModels = ['Lambda 365+', 'Lambda 365', 'Lambda 45'] as const;
+export const thermalModels = ['Lambda 365+', 'Lambda 365'] as const;
 export const supportsOfflineThermal = (model: string) => thermalModels.some(candidate => candidate === model);
 export const thermalPath = 'configuration.ramp';
 export const thermalWavelengthPath = 'configuration.wavelengthNm';

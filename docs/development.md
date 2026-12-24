@@ -67,6 +67,19 @@ docker compose up -d postgres
 
 The default endpoint is `127.0.0.1:55432`, database/user `flowpilot`. Data persists in a Docker named volume. Server's `ConnectionStrings:FlowPilot` in `appsettings.json` contains these non-secret local defaults. Supply the database password as `PGPASSWORD` in the Server terminal through your environment. A full `ConnectionStrings__FlowPilot` environment variable overrides JSON; remove an obsolete override when using file configuration. Do not paste credentials into committed configuration or logs. Compose's `.env` is not automatically loaded by `dotnet run`.
 
+Use a fresh PostgreSQL 17 database for the [Server baseline](adr/0007-server-database-baseline.md).
+The Server refuses legacy migration history and untracked nonempty databases before installing the baseline.
+There is no in-place upgrade. Reconcile outstanding instrument operations and scientific file handoffs
+in the original environment before switching. Keep DeviceHost Journal, Spool and managed spectra intact.
+
+| Script | Schema and responsibility |
+| --- | --- |
+| 0001_server.sql | instruments, measurement and scientific_data including sessions, acquisition evidence and durable storage |
+| 0002_methods.sql | methods, optional drafts, immutable revisions, folders, personal favorites and command receipts |
+| 0003_workflow.sql | workflow definitions, revisions, runs and waits |
+| 0004_samples.sql | samples and confirmed inputs referencing workflow runs and waits |
+| 0005_processing.sql | scientific_processing executions and recovery index |
+
 Server applies embedded, versioned SQL migrations after acquiring its single-instance lock. Without a database connection string, Server can expose liveness but acquisition APIs return `503 Persistence not configured`.
 
 ### 2. Configure local development
@@ -295,7 +308,7 @@ bash scripts/check-postgres.sh
 ```
 
 Do **not** supply a connection string, development database, or DeviceHost binary.
-The lane starts a separate Compose project using the existing PostgreSQL service
+The lane prints and retains its temporary TRX results directory. It starts a separate Compose project using the existing PostgreSQL service
 definition. Its volume, database, role, password and loopback port are separate
 from the persistent development database. It verifies the disposable identity
 inside the database container and then from the .NET test process, before tests run

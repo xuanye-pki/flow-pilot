@@ -31,7 +31,7 @@ internal static class MethodConfigurationRules
 
         if (configuration.SchemaVersion != 1)
             issues.Add(new("configuration.schemaVersion", "UnsupportedSchemaVersion", "不支持此方法配置版本。"));
-        if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel or "Lambda 45"))
+        if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel))
             issues.Add(new("configuration.instrumentModel", "UnknownInstrumentModel", "不支持此仪器型号。"));
         if (configuration is ThermalDenaturationMethodConfiguration thermalConfiguration &&
             !MethodThermalRampRules.SupportsOfflineConfiguration(thermalConfiguration.InstrumentModel))
@@ -98,7 +98,7 @@ internal static class MethodConfigurationRules
                 issues.Add(new("configuration.wavelengths", "InvalidWavelengthCount", "必须提供 1 到 1000 个离散波长。"));
                 return;
             }
-            // All four supported models at the pinned reference share this discrete range.
+            // All three supported models at the pinned reference share this discrete range.
             var ids = new HashSet<Guid>();
             for (var i = 0; i < wavelengths.Count; i++)
             {

@@ -177,7 +177,7 @@ export function MethodSampleGrid({
     // now must commit the text synchronously and cancel the corresponding grid write.
     flushing.current = true;
     try {
-      const oldValue = api.getCellValue({ rowNode: node, colKey: cell.column });
+      const oldValue = api.getCellValue({ rowNode: node, colKey: cell.column, from: 'data' });
       const raw = String(editor.getValue() ?? '');
       api.stopEditing(true);
       if (raw !== (oldValue ?? '')) onCellEdit?.(node.data, cell.column.getColId(), raw);

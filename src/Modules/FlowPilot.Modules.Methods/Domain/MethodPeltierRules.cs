@@ -7,7 +7,6 @@ internal static class MethodPeltierRules
     public static ReferenceTemperatureCapability? GetCapability(string model) => model switch
     {
         "Lambda 365+" or "Lambda 365" => new("PTCK", [1, 6]),
-        "Lambda 45" => new("Routine", []),
         _ => null,
     };
 

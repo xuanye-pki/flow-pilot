@@ -101,10 +101,12 @@ internal sealed class ManagedStorageTestHost : IDisposable
         }
 
         var migrationsDir = ResolveMigrationsDirectory();
-        string[] storageMigrations = ["0001_s1_initial_schemas.sql", "0002_s1_windows_db_staging_fallback.sql"];
+        string[] storageMigrations = ["0001_server.sql"];
 
         await using var conn = new NpgsqlConnection(connectionString);
         await conn.OpenAsync().ConfigureAwait(false);
+        if (await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_data.artifacts') IS NOT NULL"))
+            return;
         foreach (var migration in storageMigrations)
         {
             var sql = await File.ReadAllTextAsync(Path.Combine(migrationsDir, migration)).ConfigureAwait(false);
@@ -127,7 +129,7 @@ internal sealed class ManagedStorageTestHost : IDisposable
                 "FlowPilot.Server",
                 "Persistence",
                 "Migrations");
-            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "0001_s1_initial_schemas.sql")))
+            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "0001_server.sql")))
             {
                 return candidate;
             }

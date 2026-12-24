@@ -70,12 +70,12 @@ internal static class WorkflowFormulas
     }
 
     public static WorkflowProcessingConfigSnapshot Freeze(string definitionId, string nodeId, WorkflowFormula formula,
-        WorkflowPortReference source, WorkflowFormulaAnalysis analysis)
+        WorkflowPortReference source, WorkflowFormulaAnalysis analysis, WorkflowProcessingMethodBinding? methodBinding = null)
     {
         var spectrum = new WorkflowSpectrumDeclaration(formula.SpectrumName, "spectrum", analysis.SpectrumUnit!, source);
         return new(FormatVersion, $"workflow/{definitionId}/{nodeId}", Revision(spectrum, formula), spectrum,
             formula.NumericVariables, formula.Steps, analysis.NumericPolicy, analysis.ProcessorId, analysis.ProcessorVersion,
-            analysis.ParserVersion, analysis.ExpressionSemanticsVersion, analysis.Functions);
+            analysis.ParserVersion, analysis.ExpressionSemanticsVersion, analysis.Functions, methodBinding);
     }
 
     private static string Revision(WorkflowSpectrumDeclaration spectrum, WorkflowFormula formula)

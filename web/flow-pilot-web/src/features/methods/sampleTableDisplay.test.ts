@@ -32,7 +32,9 @@ describe('sample table presentation', () => {
     const columns = samplePasteColumns(diluted, false, true);
     expect(columns.filter(c => c.preparation).map(c => c.id)).toEqual(['aliquotVolumeMl', 'finalVolumeMl']);
     const plan = planSamplePaste(diluted, '4', columns, { rowId: next.rows[0]!.id, columnId: 'aliquotVolumeMl' });
-    expect(plan.issues).toHaveLength(1);
+    expect(plan.issues).toEqual([]);
+    expect(plan.template.rows[0]?.preparationOverrides).toEqual({ aliquotVolumeMl: '4' });
+    expect(template.rows[0]?.preparationOverrides).toBeUndefined();
   });
 
   it('projects exact column identities and does not hide required columns or gather undefined data', () => {

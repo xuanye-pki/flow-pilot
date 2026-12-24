@@ -20,7 +20,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(new[] { 8 }, capabilities["linearCellChangerSlotCounts"]!.Deserialize<int[]>()!);
         foreach (var (model, counts) in new (string, int[])[]
         {
-            ("Lambda 365+", [5, 8]), ("Lambda 365", [5, 8]), ("Lambda 45", [5, 6, 8, 9, 13]),
+            ("Lambda 365+", [5, 8]), ("Lambda 365", [5, 8]),
         })
         {
             var profile = (await client.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/reference-scan?instrumentModel=" + Uri.EscapeDataString(model)))!;
@@ -104,8 +104,8 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         Assert.Null((await saved.Content.ReadFromJsonAsync<JsonObject>())!["acquisitionType"]);
         using var denied = await client.PostAsJsonAsync(url + "/revisions", new { requestId = Guid.NewGuid(), expectedDraftVersion = 2 });
-        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        Assert.Contains("MethodAccessoryExecutionUnavailable", await denied.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, denied.StatusCode);
+        Assert.Null((await denied.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
 
         await using var reopened = await fixture.ReopenAsync();
         using var fresh = reopened.CreateClient();

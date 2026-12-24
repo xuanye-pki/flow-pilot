@@ -66,7 +66,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
             var existingEvent = await connection.QuerySingleOrDefaultAsync<LifecycleEventRow>(new CommandDefinition($"""
                 SELECT {LifecycleEventColumns}, request_digest AS RequestDigest
-                FROM method_lifecycle_events
+                FROM method_approvals
                 WHERE request_id = @RequestId;
                 """, new { RequestId = reqId }, transaction, cancellationToken: ct));
 
@@ -96,12 +96,10 @@ internal sealed partial class PostgresWavelengthScanMethods
             }
         }
 
-        var methodRow = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
-            SELECT {MethodColumns}
-            FROM wavelength_scan_methods
-            WHERE method_id = @MethodId
-            FOR UPDATE;
+        var lockedId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+            SELECT method_id FROM methods WHERE method_id = @MethodId FOR UPDATE;
             """, new { MethodId = methodId }, transaction, cancellationToken: ct));
+        var methodRow = lockedId is null ? null : await ReadMethodRowAsync(connection, methodId, ct, transaction);
 
         if (methodRow is null)
         {
@@ -133,7 +131,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         }
 
         var updatedRow = await connection.QuerySingleAsync<MethodRow>(new CommandDefinition($"""
-            UPDATE wavelength_scan_methods
+            UPDATE method_heads
             SET lifecycle_status = @ToStatus,
                 method_version = @ToVersion,
                 updated_at_utc = NOW(),
@@ -154,43 +152,16 @@ internal sealed partial class PostgresWavelengthScanMethods
             : null;
 
         var insertedEvent = await connection.QuerySingleAsync<LifecycleEventRow>(new CommandDefinition($"""
-            INSERT INTO method_lifecycle_events (
-                event_id,
-                method_id,
-                action,
-                from_status,
-                to_status,
-                from_version,
-                to_version,
-                draft_version,
-                revision_id,
-                actor_name,
-                actor_issuer,
-                actor_subject,
-                auth_mode,
-                reason,
-                request_id,
-                request_digest
-            )
-            VALUES (
-                @EventId,
-                @MethodId,
-                @Action,
-                @FromStatus,
-                @ToStatus,
-                @FromVersion,
-                @ToVersion,
-                @DraftVersion,
-                @RevisionId,
-                @ActorName,
-                @ActorIssuer,
-                @ActorSubject,
-                @AuthMode,
-                @Reason,
-                @RequestId,
-                @RequestDigest
-            )
-            RETURNING {LifecycleEventColumns}, request_digest AS RequestDigest;
+            UPDATE methods SET approvals = approvals || jsonb_build_object(
+                'event_id', @EventId, 'action', @Action, 'from_status', @FromStatus, 'to_status', @ToStatus,
+                'from_version', @FromVersion, 'to_version', @ToVersion, 'draft_version', @DraftVersion,
+                'revision_id', CAST(@RevisionId AS uuid), 'actor_name', @ActorName,
+                'actor_issuer', CAST(@ActorIssuer AS text), 'actor_subject', CAST(@ActorSubject AS text),
+                'auth_mode', @AuthMode, 'reason', @Reason, 'request_id', CAST(@RequestId AS uuid),
+                'request_digest', CAST(@RequestDigest AS bytea), 'created_at_utc', now())
+            WHERE method_id = @MethodId;
+            SELECT {LifecycleEventColumns}, request_digest AS RequestDigest
+            FROM method_approvals WHERE method_id = @MethodId AND event_id = @EventId;
             """, new
         {
             EventId = Guid.NewGuid(),
@@ -222,7 +193,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     {
         await using var connection = new NpgsqlConnection(connectionString);
         var exists = await connection.QuerySingleAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (SELECT 1 FROM wavelength_scan_methods WHERE method_id = @MethodId);
+            SELECT EXISTS (SELECT 1 FROM method_heads WHERE method_id = @MethodId);
             """, new { MethodId = methodId }, cancellationToken: ct));
         if (!exists)
         {
@@ -231,7 +202,7 @@ internal sealed partial class PostgresWavelengthScanMethods
 
         var rows = await connection.QueryAsync<LifecycleEventRow>(new CommandDefinition($"""
             SELECT {LifecycleEventColumns}, request_digest AS RequestDigest
-            FROM method_lifecycle_events
+            FROM method_approvals
             WHERE method_id = @MethodId
             ORDER BY created_at_utc DESC, event_id DESC;
             """, new { MethodId = methodId }, cancellationToken: ct));

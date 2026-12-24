@@ -1,6 +1,6 @@
 # 方法库领域模型与数据库设计
 
-**状态**　首发目标设计，尚未实施。业务行为按[方法发布决策](../adr/0006-method-configuration-and-publication.md)和[数据库基线决策](../adr/0007-server-database-baseline.md)确定。下文的列名、并发令牌、索引和事务方案是实施建议。当前数据库与目标的差异见第 8 节。
+**状态**　已完成代码、全新基线迁移、API、工作流处理绑定、前端交互与自动化测试实施（待真实仪器、SDK 与生产权限单独取证）。业务行为按[方法发布决策](../adr/0006-method-configuration-and-publication.md)和[数据库基线决策](../adr/0007-server-database-baseline.md)确定。当前数据库与目标的实施差异记录见第 8 节。
 
 方法库用 **五张业务表** 管理六类方法。方法回答“这是什么方案，适用于哪种仪器”，草稿保存当前编辑内容，发布修订回答“当时选定了哪一版”。实际采集和计算另行记录真实输入。增加方法类型时复用这五张表。
 
@@ -246,3 +246,13 @@ CREATE INDEX ix_favorites_method ON methods.method_favorites (method_id);
 | 创建、发布回执及迁移脚本校验 | 保持既有幂等语义。新基线显式识别旧库，更新脚本清单、校验测试及开发指南 |
 
 本设计不新增专用审计表，不决定未来 AuditLogs 的接口、保留期或权限规则，也不将独立重处理会话的局部编辑并入方法库。
+
+### 实施偏差说明
+
+| 设计建议 | 实际实现 | 原因 |
+| --- | --- | --- |
+| `method_folders.parent_id` | `method_folders.parent_folder_id` | 沿用现有契约与前端 API 字段名，避免无谓破坏性重命名 |
+| 五张业务表 | 另保留 `method_create_receipts`、`method_publish_receipts` 两张技术回执表及 `method_heads` 视图 | 保障创建/发布重试幂等和响应丢失对账，视图投影当前草稿与最新修订 |
+| 移除专用方法事件表 | 不建 `method_lifecycle_events` 表，保留 `methods.approvals jsonb` 列与 `method_approvals` 视图 | 保留现有锁定/复核/批准电子签名控制与既有接口语义，待未来 AuditLogs 统一收口 |
+| 跨型号/跨类型另存 | 后端 `PostgresMethodCopy` 放开普通 `SaveAs` 跨型号/跨类型并重新校验目标能力；前端 `SaveMethodCopyDialog` 支持跨型号切换并显式列出调整项 | 禁止静默丢弃不兼容配置，同时保留同型号受控制备/手工停用副本的精确校验 |
+| 工作流处理来源绑定 | `processing.scientific` 支持 `sourceMode: "default"`（跟随上游唯一采集修订）或 `"explicit"`（显式兼容已发布修订），冻结 `MethodBinding` 并传递至计算快照 `MethodSource` | 保持既有内联公式兼容，支持跨型号/跨类型处理与归档引用保护 |

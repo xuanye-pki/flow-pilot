@@ -49,7 +49,7 @@ public sealed partial class MethodApiTests
         Assert.True(preview["isValid"]!.GetValue<bool>());
         Assert.True(preview["scanPreview"]!["totalIsLowerBound"]!.GetValue<bool>());
         Assert.Equal(75, preview["scanPreview"]!["totalSeconds"]!.GetValue<double>());
-        Assert.Single(await fixture.ReadDraftVersionsAsync(methodId));
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(methodId));
 
         using var saved = await client.PutAsJsonAsync(draftPath + "/draft",
             new { expectedDraftVersion = 1, name = "UV cycle compatibility", configuration = updated });
@@ -69,9 +69,9 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(preview["scanPreview"], loadedPreview["scanPreview"]));
 
         using var denied = await freshClient.PostAsJsonAsync(draftPath + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        Assert.Contains("MethodCycleExecutionUnavailable", await denied.Content.ReadAsStringAsync());
-        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(methodId));
+        Assert.Equal(HttpStatusCode.Created, denied.StatusCode);
+        Assert.Null((await denied.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
+        Assert.Equal((2, 2), await fixture.CountPublicationRowsAsync(methodId));
         var frozen = await freshClient.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}");
         Assert.True(JsonNode.DeepEquals(original, frozen));
 
@@ -80,6 +80,6 @@ public sealed partial class MethodApiTests
             new { expectedDraftVersion = 2, name = "UV cycle compatibility", configuration = updated });
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Contains("InvalidCycleCount", await refused.Content.ReadAsStringAsync());
-        Assert.Equal(2, (await fixture.ReadDraftVersionsAsync(methodId)).Count);
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(methodId));
     }
 }

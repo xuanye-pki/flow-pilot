@@ -350,7 +350,7 @@ describe('Method-based acquisition and device evidence UI', () => {
     expect(within(detailSection).getByRole('link', { name: 'Download .sp' })).toBeInTheDocument();
 
     // History workspace displays both method-based and manual/legacy records
-    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await user.click(screen.getByRole('button', { name: 'Open Tasks' }));
     await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
     expect(await screen.findByText('Manual input')).toBeInTheDocument();
 
@@ -435,7 +435,7 @@ describe('Method-based acquisition and device evidence UI', () => {
       methodCode: 'M-072',
       methodName: '透射率扫描方法',
       parameters: {
-        ...baseRev.parameters,
+        ...baseRev.parameters!,
         measurementMode: 'PercentTransmittance',
       },
       resultUnit: '%T',
@@ -558,7 +558,7 @@ describe('Method-based acquisition and device evidence UI', () => {
     expect(livePlot).toHaveAttribute('data-y-unit', '%T');
 
     // History workspace displays %T unit and allows searching by %T
-    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await user.click(screen.getByRole('button', { name: 'Open Tasks' }));
     await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
     await waitFor(() => expect(screen.getAllByText('%T').length).toBeGreaterThanOrEqual(1));
     const searchInput = screen.getByRole('textbox', { name: 'Search acquisitions' });
@@ -643,7 +643,7 @@ describe('Method-based acquisition and device evidence UI', () => {
     expect(within(detailSection).queryByText('Unit A')).not.toBeInTheDocument();
 
     // History table shows raw server code for unknown mode and '—' for absent mode/unit (never coerces to 'A')
-    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await user.click(screen.getByRole('button', { name: 'Open Tasks' }));
     await screen.findByRole('heading', { name: 'Acquisition History', level: 1 });
     await waitFor(() => {
       expect(screen.getByText('PercentReflectance')).toBeInTheDocument();

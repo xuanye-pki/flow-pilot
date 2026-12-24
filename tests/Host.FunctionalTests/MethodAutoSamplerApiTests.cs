@@ -47,7 +47,7 @@ public sealed partial class MethodApiTests
         using var client = fixture.CreateClient();
 
         string[] capabilityUrls = [MethodsUrl + "/capabilities/lambda35-peak", ..
-            new[] { "Lambda 365+", "Lambda 365", "Lambda 45" }.Select(model =>
+            new[] { "Lambda 365+", "Lambda 365" }.Select(model =>
                 MethodsUrl + "/capabilities/reference-scan?instrumentModel=" + Uri.EscapeDataString(model))];
         foreach (var url in capabilityUrls)
         {
@@ -115,8 +115,8 @@ public sealed partial class MethodApiTests
         Assert.Null(method["acquisitionType"]);
         var methodUrl = MethodsUrl + "/" + method["methodId"]!.GetValue<Guid>();
         using var publish = await client.PostAsJsonAsync(methodUrl + "/revisions", new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-        Assert.Contains("MethodAutoSamplerExecutionUnavailable", await publish.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
     }
 
     [Fact]
@@ -238,9 +238,9 @@ public sealed partial class MethodApiTests
         await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(second)));
         Assert.DoesNotContain("autoSamplerDecimalText", await restarted.ReadCreateReceiptAsync(id));
         var versions = await restarted.ReadDraftVersionsAsync(id);
-        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
+        Assert.Equal(new long[] { 3 }, versions.Select(row => row.Version));
         var configs = versions.Select(row => JsonNode.Parse(row.Configuration)!).ToArray();
-        Assert.Equal(new[] { 130.0000000000000000000000001m, 130.0000000000000000000000001m, 130.0000000000000000000000002m },
+        Assert.Equal(new[] { 130.0000000000000000000000002m },
             configs.Select(config => config["accessories"]!["legacyAutoSampler"]!["probeDepthMm"]!.GetValue<decimal>()));
         var firstRow = v1["configuration"]!["sampleTemplate"]!["rows"]![0]!;
         Assert.Equal((Guid?)sample["id"], (Guid?)firstRow["id"]);
@@ -337,7 +337,7 @@ public sealed partial class MethodApiTests
         using var replay = await fresh.PostAsJsonAsync(MethodsUrl, command);
         Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
         Assert.True(JsonNode.DeepEquals(clone, await replay.Content.ReadFromJsonAsync<JsonObject>()));
-        Assert.Equal(new long[] { 1, 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(v => v.Version));
+        Assert.Equal(new long[] { 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(v => v.Version));
         Assert.Single(await restarted.ReadDraftVersionsAsync(cloneId));
         Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
     }

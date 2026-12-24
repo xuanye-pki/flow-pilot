@@ -8,7 +8,7 @@ public sealed record MethodVerifiedPrincipal(string Issuer, string Subject);
 public sealed record MethodLibraryQuery(
     string? Search, bool FolderOnly, Guid? FolderId, string? MethodType, string? Status,
     bool FavoritesOnly, string Sort, bool Descending, int Page, int PageSize, bool IncludeDescendants = false, bool SearchMetadata = false,
-    string? LifecycleStatus = null)
+    string? LifecycleStatus = null, bool ArchivedOnly = false)
 {
     public bool IsValid() =>
         Search?.Length is not > 200 &&

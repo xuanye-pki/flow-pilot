@@ -77,7 +77,7 @@ public sealed class ProductionProgramSmokeTests
                 var replayed = (await second.Content.ReadFromJsonAsync<JsonObject>())!;
                 Assert.True(JsonNode.DeepEquals(persisted, replayed));
                 Assert.Equal("Fresh Scan", persisted["name"]!.GetValue<string>());
-                Assert.Equal("M-001", persisted["methodCode"]!.GetValue<string>());
+                Assert.Equal(persisted["methodId"]!.GetValue<Guid>(), persisted["methodCode"]!.GetValue<Guid>());
                 Assert.Equal(1L, persisted["draftVersion"]!.GetValue<long>());
                 Assert.Equal(713.25m, persisted["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<decimal>());
                 Assert.Null(persisted["configuration"]!["acquisition"]!["lampSwitchWavelengthNm"]);
@@ -122,7 +122,7 @@ public sealed class ProductionProgramSmokeTests
                 using var create = await client.PostAsJsonAsync(url, save);
                 Assert.Equal(HttpStatusCode.Created, create.StatusCode);
                 var row = (await create.Content.ReadFromJsonAsync<JsonObject>())!;
-                Assert.Equal("M-001", row["methodCode"]!.GetValue<string>());
+                Assert.Equal(row["methodId"]!.GetValue<Guid>(), row["methodCode"]!.GetValue<Guid>());
                 Assert.NotEqual(persisted["methodId"]!.GetValue<Guid>(), row["methodId"]!.GetValue<Guid>());
             }
         }
@@ -153,27 +153,19 @@ public sealed class ProductionProgramSmokeTests
         var isolated = new NpgsqlConnectionStringBuilder(provisionerSettings.ConnectionString) { Database = database };
         try
         {
-            const string blockedVersion = "0023_versioned_method_configuration.sql";
-            const string resourceMarker = ".Persistence.Migrations.";
-            var assembly = typeof(DatabaseMigrationRunner).Assembly;
             await using var connection = new NpgsqlConnection(isolated.ConnectionString);
             await connection.ExecuteAsync("""
                 CREATE TABLE public.schema_migrations (
                     version text PRIMARY KEY, checksum_sha256 text NOT NULL, applied_at_utc timestamptz NOT NULL DEFAULT now()
                 );
+                INSERT INTO public.schema_migrations VALUES ('0001_s1_initial_schemas.sql', 'legacy', now());
+                CREATE SCHEMA methods;
+                CREATE TABLE methods.wavelength_scan_methods (method_id uuid PRIMARY KEY, method_code text,
+                    acquisition_type text, name text, draft_version bigint, draft_parameters jsonb);
+                CREATE TABLE methods.wavelength_scan_method_revisions (revision_id uuid PRIMARY KEY, method_id uuid,
+                    method_code text, method_name text, acquisition_type text, revision_number int, draft_version bigint,
+                    parameters jsonb, expected_point_count int, semantic_digest text);
                 """);
-            foreach (var resource in assembly.GetManifestResourceNames()
-                .Where(n => n.Contains(resourceMarker, StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal))
-                .Order(StringComparer.Ordinal))
-            {
-                var version = resource[(resource.IndexOf(resourceMarker, StringComparison.Ordinal) + resourceMarker.Length)..];
-                if (string.CompareOrdinal(version, blockedVersion) >= 0) break;
-                using var source = new StreamReader(assembly.GetManifestResourceStream(resource)!);
-                var sql = await source.ReadToEndAsync();
-                await connection.ExecuteAsync(sql);
-                await connection.ExecuteAsync("INSERT INTO public.schema_migrations (version, checksum_sha256) VALUES (@Version, @Checksum);",
-                    new { Version = version, Checksum = DatabaseMigrationRunner.ComputeChecksum(sql) });
-            }
 
             var id = Guid.NewGuid();
             var revision = Guid.NewGuid();
@@ -195,9 +187,9 @@ public sealed class ProductionProgramSmokeTests
                 LockName = SingleInstanceLockIdentity.ServerLockName,
                 LockDirectory = directory,
             }, NullLogger.Instance);
-            var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 DatabaseMigrationRunner.MigrateAsync(heldLock, isolated.ConnectionString, NullLogger.Instance));
-            Assert.Contains("existing methods were not changed", failure.MessageText, StringComparison.Ordinal);
+            Assert.Contains("legacy migration history", failure.Message, StringComparison.Ordinal);
             Assert.Equal(before, await ReadStructureAsync(isolated.ConnectionString));
             Assert.Equal(beforeDraft, await connection.QuerySingleAsync<string>(
                 "SELECT row_to_json(m)::text FROM methods.wavelength_scan_methods m WHERE method_id = @Id;", new { Id = id }));

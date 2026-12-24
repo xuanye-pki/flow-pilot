@@ -68,7 +68,7 @@ public sealed partial class MethodApiTests
         var issueFields = (await removed.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray()
             .Select(issue => issue!["field"]!.GetValue<string>()).ToArray();
         Assert.Equal(new[] { "configuration.analyticalWavelengthId", "configuration.quant.basePoint1WavelengthId" }, issueFields);
-        Assert.Equal(2, (await fixture.ReadDraftVersionsAsync(id)).Count);
+        Assert.Equal(2, Assert.Single(await fixture.ReadDraftVersionsAsync(id)).Version);
 
         await using var restart = await fixture.ReopenAsync();
         using var fresh = restart.CreateClient();
@@ -98,8 +98,9 @@ public sealed partial class MethodApiTests
         Assert.Equal(otherSignal.Id, changed["configuration"]!["analyticalWavelengthId"]!.GetValue<Guid>());
         Assert.Equal(baseline2.Id, changed["configuration"]!["quant"]!["basePoint1WavelengthId"]!.GetValue<Guid>());
         using var publication = await fresh.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 3, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
-        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+        Assert.Equal(HttpStatusCode.Created, publication.StatusCode);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
     }
 
     [FolderDeleteAcceptanceFact]

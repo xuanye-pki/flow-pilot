@@ -1,3 +1,4 @@
+import { MethodLibraryActionDialog, type LibraryAction } from './MethodLibraryActionDialog';
 import { processingStepLabel } from './processing/processingChains';
 import { FormTextField } from '../../shared/ui/form';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
@@ -304,14 +305,16 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const toggleFolderExpansionLabel = allFoldersExpanded ? t('library.collapseAllFolders') : t('library.expandAllFolders');
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
+  const [archived, setArchived] = useState(false);
+  const [action, setAction] = useState<LibraryAction>();
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
-    Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
+    ArchivedOnly: archived || undefined, Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
     IncludeDescendants: !global && folderId != null ? true : undefined,
     LifecycleStatus: isMethodLifecycleStatus(status) ? status : undefined,
     Status: status === 'unpublished' ? 'draft' : status === 'published' || status === 'modified' ? status : undefined,
     MethodType: type || undefined, FavoritesOnly: onlyFavorites,
     Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
-  }), [query, global, folderId, type, status, onlyFavorites, sort, page]);
+  }), [archived, query, global, folderId, type, status, onlyFavorites, sort, page]);
   const browseFocusKey = JSON.stringify([scope, browseQuery]);
   const changeSort = useCallback((field: SortKey, keyboardHeader?: HTMLElement) => {
     cancelHeaderFocus();
@@ -361,7 +364,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const byId = new Map(result?.items.map(item => [item.method.methodId, item]));
   const tabOnly = result?.canFavorite === false;
   const isFavorite = (id: string) => tabOnly ? tabFavorites.includes(id) : Boolean(byId.get(id)?.isFavorite);
-  const canFavorite = tabOnly || !!(result?.canFavorite && api.setFavorite);
+  const canFavorite = !archived && (tabOnly || !!(result?.canFavorite && api.setFavorite));
   const canArchive = !!(result?.canArchive && api.archiveMethod && api.getMethodArchivePreview && checkArchiveSession);
   const pageCount = Math.max(1, Math.ceil((result?.totalCount ?? 0) / pageSize));
   useEffect(() => {
@@ -537,7 +540,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       !folderChain(folders, id).some((ancestor) => ancestor.folderId === source.folderId);
   };
   const canDragMethod = (row: WavelengthScanMethodSummary) =>
-    hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
+    !archived && hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
     !working && !menu && !operation && !newOpen && !deletingFolder && !archivingMethod &&
     Number.isSafeInteger(row.libraryVersion) && (row.libraryVersion ?? 0) > 0;
   const canDropMethod = (id: FolderId) => {
@@ -969,6 +972,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 </FormTextField>
               </Stack>
               <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 0.75 }}>
+                {api.restoreMethod && <Button size="small" aria-pressed={archived} variant={archived ? 'outlined' : 'text'}
+                  onClick={() => { clearDetail(); openQuickView('all'); setArchived(!archived); setPage(0); }}>{t('library.archivedOnly')}</Button>}
+                {!archived && api.moveMethods && rows.length > 1 && <Button size="small"
+                  onClick={() => setAction({ kind: 'moveMany', rows })}>{t('library.moveMany')}</Button>}
                 <Button variant="contained" startIcon={<Plus size={14} />} sx={toolbarButton} disabled={!ready} onClick={() => begin()}>{t('library.newMethod')}</Button>
                 <Divider orientation="vertical" flexItem />
                 <IconButton size="small" aria-label={t(detailsOpen ? 'library.closeDetails' : 'library.details')}
@@ -1078,7 +1085,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                       {feedback?.methodId === detail.methodId && <Typography variant="caption" sx={{ color: 'var(--wb-good)' }}>
                         {t(feedback.restored ? 'library.restored' : 'library.moved')}
                       </Typography>}
-                      {api.moveMethod && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
+                      {!archived && api.moveMethod && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
                         <FolderInput size={13} />
                       </IconButton>}
                     </Stack>
@@ -1143,13 +1150,17 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         }}>{cloneUnavailableReason ? t('library.cloneMethodDisabled', { reason: cloneUnavailableReason }) : t('library.cloneMethod')}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>{t('library.goToFolder')}</MenuItem>}
-        {menuMethod && api.moveMethod && ready &&
+        {menuMethod && !archived && api.moveMethod && ready &&
           <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>{t('common.move')}</MenuItem>}
         {menuMethod && canFavorite && <MenuItem disabled={favoriteMutation.isPending}
           onClick={() => { setMenu(undefined); toggleFavorite(menuMethod.methodId); }}>
           {t(isFavorite(menuMethod.methodId) ? 'library.removeFavorite' : 'library.addFavorite')}
         </MenuItem>}
-        {menuMethod && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
+        {menuMethod && archived && result?.canArchive && api.restoreMethod &&
+          <MenuItem onClick={() => { setMenu(undefined); setAction({ kind: 'restoreMethod', method: menuMethod }); }}>{t('library.restoreMethod')}</MenuItem>}
+        {menuMethod && !archived && menuMethod.latestPublishedRevisionNumber == null && !isControlledMethod(menuMethod) && canArchive && api.deleteUnpublished &&
+          <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setAction({ kind: 'deleteMethod', method: menuMethod }); }}>{t('library.deleteMethod')}</MenuItem>}
+        {menuMethod && !archived && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
           onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>{t('library.archiveMethod')}</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>{t('library.openFolder')}</MenuItem>}
         {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}
@@ -1157,6 +1168,14 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>{t('common.move')}</MenuItem>}
         {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>{t('library.deleteFolder')}</MenuItem>}
       </Menu>
+      {action && <MethodLibraryActionDialog action={action} folders={folders} api={api} checkSession={checkArchiveSession}
+        onClose={() => setAction(undefined)} onDone={() => {
+          setAction(undefined);
+          clearDetail();
+          if (action.kind === 'deleteMethod') void onMethodArchived?.(action.method.methodId);
+          void client.invalidateQueries({ queryKey: methodsListKey });
+          void client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] });
+        }} />}
       {archivingMethod && api.getMethodArchivePreview && api.archiveMethod && checkArchiveSession &&
         <MethodArchiveDialog method={archivingMethod} getPreview={api.getMethodArchivePreview} archive={api.archiveMethod}
           checkSession={checkArchiveSession} onClose={() => setArchivingMethod(undefined)}

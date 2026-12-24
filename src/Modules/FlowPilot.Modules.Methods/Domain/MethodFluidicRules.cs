@@ -13,7 +13,6 @@ internal static class MethodFluidicRules
     {
         "Lambda 365+" => new(true, PumpSpeed, ["Stop", "Low", "Medium", "High"]),
         "Lambda 365" => new(true, PumpSpeed, []),
-        "Lambda 45" => new(true, null, []),
         MethodConfigurationRules.ScanModel => new(false, null, []),
         _ => null,
     };

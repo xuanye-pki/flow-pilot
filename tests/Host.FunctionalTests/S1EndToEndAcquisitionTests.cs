@@ -345,7 +345,8 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         await WaitForDownloadedSpectrumAsync(harness.HttpClient, original);
         var spectrumUrl = $"/api/acquisitions/{original.AcquisitionId:D}/sp";
         var originalSpectrum = await harness.HttpClient.GetByteArrayAsync(spectrumUrl);
-        await PostgresMigrationTests.RemoveInstrumentManagementSchemaAsync(connectionString);
+        await using (var connection = new NpgsqlConnection(connectionString))
+            await connection.ExecuteAsync("UPDATE instruments.instruments SET model = NULL, host = NULL, port = NULL WHERE instrument_id = 'inst-phoenix-1'");
 
         using (var migrationLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
         {
@@ -354,8 +355,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }))
         {
             var upgrade = await DatabaseMigrationRunner.MigrateAsync(migrationLock, connectionString);
-            Assert.Equal(["0006_instrument_registration.sql", "0011_instrument_directory_metadata.sql",
-                "0012_instrument_product_model.sql"], upgrade.AppliedVersions);
+            Assert.Empty(upgrade.AppliedVersions);
         }
 
         using var before = await GetInstrumentListAsync(harness.HttpClient);

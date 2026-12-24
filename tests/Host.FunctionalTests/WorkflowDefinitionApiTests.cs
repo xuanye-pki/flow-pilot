@@ -67,6 +67,9 @@ public sealed class WorkflowDefinitionApiTests
 
         using var reopenedPage = factory.CreateClient();
         var reopened = await ReadDraftAsync(reopenedPage);
+        var formula = definition["nodes"]![2]!["config"]!;
+        formula["spectrumName"] = "Spectrum";
+        formula["steps"]![0]!["unit"] = null;
         Assert.True(JsonNode.DeepEquals(definition, reopened["definition"]));
         Assert.True(JsonNode.DeepEquals(positions, reopened["positions"]));
     }
@@ -78,7 +81,7 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("typeVersion", "InvalidNodeParameters")]
     [InlineData("instruction", "InvalidNodeParameters")]
     [InlineData("methodRevisionId", "InvalidNodeParameters")]
-    [InlineData("configId", "InvalidNodeParameters")]
+    [InlineData("expression", "InvalidNodeParameters")]
     [InlineData("edgeId", "InvalidEdgeId")]
     [InlineData("portId", "InvalidBindingReference")]
     public async Task DraftRejectsNullCharactersBeforePersistence(string field, string issueCode)
@@ -102,7 +105,7 @@ public sealed class WorkflowDefinitionApiTests
             "typeVersion" => (nodes[0]!, "typeVersion"),
             "instruction" => (nodes[0]!["config"]!, "instruction"),
             "methodRevisionId" => (nodes[1]!["config"]!, "methodRevisionId"),
-            "configId" => (nodes[2]!["config"]!, "configId"),
+            "expression" => (nodes[2]!["config"]!["steps"]![0]!, "expression"),
             "edgeId" => (definition["edges"]![0]!, "id"),
             "portId" => (definition["bindings"]![0]!["from"]!, "portId"),
             _ => throw new ArgumentOutOfRangeException(nameof(field)),
@@ -1021,14 +1024,14 @@ public sealed class WorkflowDefinitionApiTests
             try
             {
                 var assembly = typeof(WorkflowEndpoints).Assembly;
-                foreach (var file in new[] { "0007_workflow_definitions.sql", "0020_workflow_formula_publication.sql" })
+                foreach (var file in new[] { "0003_workflow.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith(".Persistence.Migrations." + file, StringComparison.Ordinal));
                     using var stream = assembly.GetManifestResourceStream(migration)!;
                     using var reader = new StreamReader(stream);
                     var sql = (await reader.ReadToEndAsync())
-                        .Replace("EXISTS workflow;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                        .Replace("SCHEMA workflow;", $"SCHEMA {fixture._schema};", StringComparison.Ordinal)
                         .Replace("workflow.", fixture._schema + ".", StringComparison.Ordinal);
                     await fixture.ExecuteAsync(sql);
                 }

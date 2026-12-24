@@ -38,6 +38,15 @@ export function NewMethodDialog({
   const [mode, setMode] = useState<'blank' | 'clone' | 'import'>(initialSource ? 'clone' : 'blank');
   const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
   const [model, setModel] = useState<typeof newMethodModels[number]>(nativeScanModel);
+  const capabilityQuery = useQuery({
+    queryKey: ['methods', 'capabilities'],
+    queryFn: () => api.methodCapabilities!(),
+    enabled: Boolean(api.methodCapabilities),
+    staleTime: Infinity,
+  });
+  const supports = (type: string, target: string = model) => api.methodCapabilities
+    ? Boolean(capabilityQuery.data?.some(item => item.instrumentModel === target && item.methodType === type))
+    : type !== 'ThermalDenaturation' || supportsOfflineThermal(target);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourcePage, setSourcePage] = useState(0);
@@ -113,7 +122,7 @@ export function NewMethodDialog({
     ? requestedDestination : undefined;
   const canSubmit = !importing && !!submittedName && (!hasFolders || destination !== undefined) &&
     (!stageFolder || !!newFolderName.trim()) &&
-    (mode === 'blank' ? methodType !== 'ThermalDenaturation' || supportsOfflineThermal(model)
+    (mode === 'blank' ? supports(methodType)
       : cloneReady);
 
   function chooseSource(row: WavelengthScanMethodSummary) {
@@ -171,7 +180,7 @@ export function NewMethodDialog({
               options={newMethodModels.map(item => ({ value: item, label: item }))}
               onChange={selection => {
                 setModel(selection);
-                if (methodType === 'ThermalDenaturation' && !supportsOfflineThermal(selection)) setMethodType('Scan');
+                if (!supports(methodType, selection)) setMethodType('Scan');
               }}
             />
             <FormField label={t('dialogs.newMethod.typeLabel')} labelId="new-method-type-label">
@@ -179,7 +188,7 @@ export function NewMethodDialog({
                 onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive' || value === 'ScanningQuant' || value === 'WavelengthQuant' || (value === 'ThermalDenaturation' && supportsOfflineThermal(model))) setMethodType(value); }}
                 sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5 }}>
                 {Object.entries(methodTypeLabels).map(([type, label]) => (
-                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram' && type !== 'TimeDrive' && type !== 'ScanningQuant' && type !== 'WavelengthQuant' && (type !== 'ThermalDenaturation' || !supportsOfflineThermal(model))} label={label}
+                  <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={!supports(type)} label={label}
                     sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
                       ...(type === methodType && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
                 ))}

@@ -40,3 +40,12 @@ public enum MethodLibraryError
 }
 
 public sealed record MethodLibraryResult<T>(T? Value = null, MethodLibraryError? Error = null, T? Current = null) where T : class;
+
+public sealed record MethodVersionTarget(Guid MethodId, long ExpectedLibraryVersion);
+public sealed record MoveMethodsRequest(IReadOnlyList<MethodVersionTarget> Targets, Guid? FolderId);
+public sealed record RestoreMethodRequest(long ExpectedLibraryVersion, string Name, [property: JsonRequired] Guid? FolderId);
+public sealed record EditRevisionRequest(long ExpectedLibraryVersion, Guid RevisionId, long? ReplaceDraftVersion = null);
+public sealed record DiscardDraftRequest(long ExpectedLibraryVersion, long ExpectedDraftVersion);
+
+public sealed record MethodCapability(string InstrumentModel, string InstrumentTier, string MethodType,
+    IReadOnlyList<string> PreProcess, IReadOnlyList<string> PostProcess, int MaxSteps);

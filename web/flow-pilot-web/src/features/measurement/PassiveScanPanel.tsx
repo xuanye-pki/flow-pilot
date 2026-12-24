@@ -130,7 +130,7 @@ export function PassiveScanPanel({
     const trimmedSampleLabel = sampleLabel.trim() || undefined;
 
     if (isMethodMode) {
-      if (!selectedRevision || !canStartInMethodMode) {
+      if (!selectedRevision?.parameters || !canStartInMethodMode) {
         setLocalError(t('scan.methodNotReadyError'));
         return;
       }
@@ -283,7 +283,7 @@ export function PassiveScanPanel({
                       {selectedRevision.isArchived ? t('scan.archivedPinnedSuffix') : t('scan.pinnedSuffix')}
                     </option>
                   )}
-                {methodRevisions.map((rev) => (
+                {methodRevisions.filter(r => r.parameters && !r.isArchived).map((rev) => (
                   <option key={rev.revisionId} value={rev.revisionId}>
                     {rev.methodCode} · {rev.methodName} · V{rev.revisionNumber}
                   </option>
@@ -356,7 +356,7 @@ export function PassiveScanPanel({
                 </Paper>
               )}
 
-              {displayedRevision && displayedParams ? (
+              {displayedRevision?.resultUnit && displayedParams ? (
                 <Paper variant="outlined" className="subcard">
                   <Stack direction="row" spacing={0.75} useFlexGap sx={{ mb: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Typography component="h3" variant="subtitle2" sx={{ mr: 'auto' }}>

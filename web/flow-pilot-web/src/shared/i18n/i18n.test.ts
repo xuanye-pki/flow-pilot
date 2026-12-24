@@ -45,7 +45,7 @@ describe('i18n infrastructure', () => {
     expect(instance.t('editableList.addRow')).toBe('Add row');
     expect(instance.t('number.min', { min: 190 })).toBe('Enter a value greater than or equal to 190.');
     expect(instance.t('shell:tabs.closeNamed', { title: 'Methods' })).toBe('Close Methods');
-    expect(instance.t('shell:nav.documents.measurement')).toBe('Standalone Measurement');
+    expect(instance.t('shell:nav.documents.measurement')).toBe('Measurement');
   });
 
   it('keeps active locale synchronized via setAppLocale', async () => {

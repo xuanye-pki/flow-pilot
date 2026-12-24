@@ -115,7 +115,8 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     expect(readThermalWavelength('1100').value).toBe(1100);
     expect(readThermalWavelength('1100.01').value).toBeNull();
     expect(supportsOfflineThermal('Lambda 35 Peak')).toBe(false);
-    expect(['Lambda 365+', 'Lambda 365', 'Lambda 45'].every(supportsOfflineThermal)).toBe(true);
+    expect(supportsOfflineThermal('Lambda 45')).toBe(false);
+    expect(['Lambda 365+', 'Lambda 365'].every(supportsOfflineThermal)).toBe(true);
   });
 
   it('uses the editable ordered table for reverse append, returns live preview, and never erases the last stage', async () => {

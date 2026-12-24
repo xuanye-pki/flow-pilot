@@ -265,9 +265,8 @@ public sealed partial class MethodApiTests
                 using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{copyId}/revisions", new {
                     requestId = Guid.NewGuid(), expectedDraftVersion = 1L
                 });
-                Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-                var rejected = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
-                Assert.Equal("MethodExecutionUnavailable", rejected["issues"]![0]!["code"]!.GetValue<string>());
+                Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+                Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
             }
         }
         await using var restarted = await fixture.ReopenAsync();
@@ -277,7 +276,7 @@ public sealed partial class MethodApiTests
             var id = draft["methodId"]!.GetValue<Guid>();
             var reopened = (await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{id}"))!;
             Assert.True(JsonNode.DeepEquals(draft["configuration"], reopened["configuration"]));
-            Assert.Single(await fixture.ReadDraftVersionsAsync(id));
+            Assert.Equal(reopened["hasUnpublishedChanges"]!.GetValue<bool>(), (await fixture.ReadDraftVersionsAsync(id)).Any());
         }
     }
 
@@ -334,8 +333,13 @@ public sealed partial class MethodApiTests
         var reloaded = await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{id}");
         Assert.True(JsonNode.DeepEquals(first, reloaded));
         using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{id}/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var revision = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(revision["parameters"]);
+        Assert.Null(revision["acquisitionType"]);
+        Assert.Equal(methodType, revision["configuration"]!["methodType"]!.GetValue<string>());
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
     }
 
     [Fact]
@@ -397,16 +401,15 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.BadRequest, unsupportedScan.StatusCode);
         Assert.Equal("InvalidScanProfile", (await unsupportedScan.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
         using var publish = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-        Assert.Equal("MethodExecutionUnavailable", (await publish.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
-        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
     [Theory]
     [InlineData("Lambda 365+", 5, 5)]
     [InlineData("Lambda 365", 5, 5)]
-    [InlineData("Lambda 45", 4, 1)]
     public async Task ReferenceScanSettingsSurviveReloadWithoutBecomingExecutable(string model, int speeds, int slits)
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
@@ -467,13 +470,13 @@ public sealed partial class MethodApiTests
         Assert.Empty(validation["issues"]!.AsArray());
 
         using var publish = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
-        Assert.Equal(2, (await fixture.ReadDraftVersionsAsync(methodId)).Count);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(methodId));
     }
 
     [Fact]
-    public async Task NativeEnergyDraftKeepsPublishedNativeRevisionButCannotPublishEnergy()
+    public async Task EnergyPublicationKeepsNativeRevisionWithoutProjectingScanParameters()
     {
         var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString)) return;
@@ -500,10 +503,11 @@ public sealed partial class MethodApiTests
         Assert.Null(energy["acquisitionType"]);
         Assert.Equal("E1", energy["configuration"]!["acquisition"]!["measurementMode"]!.GetValue<string>());
         using var blocked = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, blocked.StatusCode);
+        Assert.Null((await blocked.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
         Assert.True(JsonNode.DeepEquals(published,
             await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{published["revisionId"]!.GetValue<Guid>()}")));
-        Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Equal(2, (await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!.Count);
 
         using var restored = await client.PutAsJsonAsync(url + "/draft", new
         {
@@ -554,7 +558,7 @@ public sealed partial class MethodApiTests
         var method1 = (await create1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var method1Id = method1["methodId"]!.GetValue<Guid>();
         var method1Code = method1["methodCode"]!.GetValue<string>();
-        Assert.Equal("M-001", method1Code);
+        Assert.Equal(method1Id.ToString(), method1Code);
         Assert.Equal(1L, method1["draftVersion"]!.GetValue<long>());
         Assert.Equal("Scan", method1["methodType"]!.GetValue<string>());
         Assert.True(method1["hasUnpublishedChanges"]!.GetValue<bool>());
@@ -562,16 +566,16 @@ public sealed partial class MethodApiTests
         using var create2Resp = await clientA.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "快速紫外筛选", configuration = MethodTestBody.Scan() });
         Assert.Equal(HttpStatusCode.Created, create2Resp.StatusCode);
         var method2 = (await create2Resp.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Equal("M-002", method2["methodCode"]!.GetValue<string>());
+        Assert.Equal(method2["methodId"]!.GetValue<string>(), method2["methodCode"]!.GetValue<string>());
 
         var byName = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query={Uri.EscapeDataString("紫外")}"))!;
         var matchedByName = Assert.Single(byName)!;
-        Assert.Equal("M-002", matchedByName["methodCode"]!.GetValue<string>());
+        Assert.Equal(method2["methodId"]!.GetValue<string>(), matchedByName["methodCode"]!.GetValue<string>());
 
         using var invalidType = await clientA.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Rejected", configuration = new { methodType = "Unknown", schemaVersion = 1, instrumentModel = "Lambda 35 Peak" } });
         Assert.Equal(HttpStatusCode.BadRequest, invalidType.StatusCode);
 
-        var byCode = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query=m-001"))!;
+        var byCode = (await clientA.GetFromJsonAsync<JsonArray>($"{MethodsUrl}?query={method1Id}"))!;
         var matchedByCode = Assert.Single(byCode)!;
         Assert.Equal(method1Id, matchedByCode["methodId"]!.GetValue<Guid>());
 
@@ -653,15 +657,14 @@ public sealed partial class MethodApiTests
         };
         var serializedReceipt = JsonSerializer.Serialize(originalResponse, webJson);
         await using var fixture = await MethodApiFixture.StartAsync(connectionString,
-            beforeDraftHistory: connection => connection.ExecuteAsync("""
-                INSERT INTO wavelength_scan_methods (
-                    method_id, method_code, acquisition_type, method_type, name, draft_version, draft_configuration,
-                    create_request_id, create_request, create_response, created_at_utc, updated_at_utc
-                )
-                VALUES (
-                    @MethodId, 'M-001', 'MpWavelengthScan', 'Scan', 'Current v4 draft', 4, CAST(@Configuration AS jsonb),
-                    @RequestId, CAST(@Request AS jsonb), CAST(@Receipt AS jsonb), @Created, @Updated
-                );
+            seedCurrentDraft: connection => connection.ExecuteAsync("""
+                INSERT INTO methods (method_id, instrument_model, acquisition_type, method_type, name, draft_version, created_at_utc, updated_at_utc)
+                VALUES (@MethodId, 'Lambda 35 Peak', 'MpWavelengthScan', 'Scan', 'Current v4 draft', 4, @Created, @Updated);
+                INSERT INTO method_create_receipts (create_request_id, create_request, create_response)
+                VALUES (@RequestId, CAST(@Request AS jsonb), CAST(@Receipt AS jsonb));
+                INSERT INTO method_drafts (method_id, draft_version, configuration)
+                VALUES (@MethodId, 4, (CAST(@Configuration AS jsonb) - 'instrumentModel') ||
+                    '{"processing":{"preProcessChain":[],"postProcessChain":[]}}'::jsonb);
                 """, new
                 {
                     MethodId = methodId, RequestId = requestId, Request = JsonSerializer.Serialize(originalRequest, webJson),
@@ -731,7 +734,9 @@ public sealed partial class MethodApiTests
         var url = $"{MethodsUrl}/{methodId}";
         var initialSnapshot = Assert.Single(await fixture.ReadDraftVersionsAsync(methodId));
         Assert.Equal(1, initialSnapshot.Version);
-        Assert.True(JsonNode.DeepEquals(first["configuration"], JsonNode.Parse(initialSnapshot.Configuration)));
+        var initialStored = JsonNode.Parse(initialSnapshot.Configuration)!;
+        Assert.Null(initialStored["instrumentModel"]);
+        Assert.True(JsonNode.DeepEquals(first["configuration"]!["acquisition"], initialStored["acquisition"]));
         var invalid = valid.DeepClone().AsObject();
         invalid["startWavelengthNm"] = 712.351;
         invalid["endWavelengthNm"] = 1100.01;
@@ -771,11 +776,12 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.True(JsonNode.DeepEquals(second, await client.GetFromJsonAsync<JsonObject>(url)));
         Assert.Collection(await fixture.ReadDraftVersionsAsync(methodId),
-            snapshot => Assert.Equal(initialSnapshot, snapshot),
             snapshot =>
             {
                 Assert.Equal(2, snapshot.Version);
-                Assert.True(JsonNode.DeepEquals(second["configuration"], JsonNode.Parse(snapshot.Configuration)));
+                var stored = JsonNode.Parse(snapshot.Configuration)!.AsObject();
+                Assert.False(stored.ContainsKey("instrumentModel"));
+                Assert.Equal("Scan", stored["methodType"]!.GetValue<string>());
             });
 
         using var storedValidation = await client.PostAsync($"{url}/validate", null);
@@ -909,7 +915,7 @@ public sealed partial class MethodApiTests
 
         await fixture.SetReceiptInsertFailureAsync(true);
         var failure = await Assert.ThrowsAsync<PostgresException>(
-            () => client.PostAsJsonAsync(methodUrl + "/revisions", command));
+            () => fixture.Methods.PublishAsync(methodId, new(command.expectedDraftVersion, command.requestId)));
         Assert.Equal(PostgresErrorCodes.CheckViolation, failure.SqlState);
         Assert.Equal("test_refuse_receipt", failure.ConstraintName);
 
@@ -978,14 +984,13 @@ public sealed partial class MethodApiTests
         Assert.Empty(publication1["resourceReferences"]!.AsArray());
         Assert.Null(publication1["processingAlgorithmVersion"]);
 
-        // Idempotent publish retry for same draftVersion 1 returns V1.
+        // A different request cannot publish the consumed draft.
         using var pub1Retry = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 1L, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.Created, pub1Retry.StatusCode);
-        var v1Retry = (await pub1Retry.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Equal(v1Id, v1Retry["revisionId"]!.GetValue<Guid>());
+        Assert.Equal(HttpStatusCode.Conflict, pub1Retry.StatusCode);
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(methodId));
 
         // Save an invalid draft at draftVersion 2 (both lamps off) -> Publish fails with 400.
-        Assert.Equal((1, 2), await fixture.CountPublicationRowsAsync(methodId));
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(methodId));
         var invalidParams = ValidParameters();
         invalidParams["uvLampEnabled"] = false;
         invalidParams["visibleLampEnabled"] = false;
@@ -1000,7 +1005,7 @@ public sealed partial class MethodApiTests
 
         using var invalidPub = await client.PostAsJsonAsync($"{MethodsUrl}/{methodId}/revisions", new { expectedDraftVersion = 2L, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.BadRequest, invalidPub.StatusCode);
-        Assert.Equal((1, 2), await fixture.CountPublicationRowsAsync(methodId));
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(methodId));
         var invalidDraft = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
         Assert.Equal(v1Id, invalidDraft["latestPublishedRevision"]!["revisionId"]!.GetValue<Guid>());
 
@@ -1042,7 +1047,7 @@ public sealed partial class MethodApiTests
         Assert.Equal("%T", v2["resultUnit"]!.GetValue<string>());
         Assert.Equal("analyst-b", v2["publication"]!["publishedBy"]!.GetValue<string>());
         Assert.NotEqual(v1["semanticDigest"]!.GetValue<string>(), v2["semanticDigest"]!.GetValue<string>());
-        Assert.Equal((2, 3), await fixture.CountPublicationRowsAsync(methodId));
+        Assert.Equal((2, 2), await fixture.CountPublicationRowsAsync(methodId));
 
         // The same UUID is scoped to the principal. B has no receipt for A's command.
         using var wrongPrincipal = await client.PostAsJsonAsync(publishUrl, v1Command);
@@ -1058,7 +1063,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
         Assert.Equal("MethodPublishRequestConflict",
             (await changed.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
-        Assert.Equal((2, 3), await fixture.CountPublicationRowsAsync(methodId));
+        Assert.Equal((2, 2), await fixture.CountPublicationRowsAsync(methodId));
 
         // Readback V1 remains completely unchanged!
         var readV1 = (await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{v1Id}"))!;
@@ -1140,7 +1145,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(2L, saveConflict["currentDraftVersion"]!.GetValue<long>());
         var saveCurrentDraft = saveConflict["currentDraft"]!.AsObject();
         Assert.Equal(methodId, saveCurrentDraft["methodId"]!.GetValue<Guid>());
-        Assert.Equal("M-001", saveCurrentDraft["methodCode"]!.GetValue<string>());
+        Assert.Equal(methodId.ToString(), saveCurrentDraft["methodCode"]!.GetValue<string>());
         Assert.Equal("双会话竞争基准方法-A更新", saveCurrentDraft["name"]!.GetValue<string>());
         Assert.Equal("会话 A 已更新至草稿 2", saveCurrentDraft["description"]!.GetValue<string>());
         Assert.Equal(2L, saveCurrentDraft["draftVersion"]!.GetValue<long>());
@@ -1171,7 +1176,7 @@ public sealed partial class MethodApiTests
         var newDraft = (await saveAsNewResp.Content.ReadFromJsonAsync<JsonObject>())!;
         var newMethodId = newDraft["methodId"]!.GetValue<Guid>();
         Assert.NotEqual(methodId, newMethodId);
-        Assert.Equal("M-002", newDraft["methodCode"]!.GetValue<string>());
+        Assert.Equal(newDraft["methodId"]!.GetValue<string>(), newDraft["methodCode"]!.GetValue<string>());
         Assert.Equal(1L, newDraft["draftVersion"]!.GetValue<long>());
         Assert.Null(newDraft["latestPublishedRevision"]);
         Assert.Equal(800, newDraft["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<double>());
@@ -1244,7 +1249,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.BadRequest, unspecified.StatusCode);
         var unchanged = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{methodId}"))!;
         Assert.Equal(grandchild, unchanged["folderId"]!.GetValue<Guid>());
-        using var move = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/folder", new { folderId = (Guid?)null, expectedLibraryVersion = 1 });
+        using var move = await client.PutAsJsonAsync($"{MethodsUrl}/{methodId}/folder", new { folderId = (Guid?)null, expectedLibraryVersion = 2 });
         Assert.Equal(HttpStatusCode.OK, move.StatusCode);
         var moved = (await move.Content.ReadFromJsonAsync<JsonObject>())!;
         Assert.Null(moved["folderId"]);
@@ -1296,11 +1301,16 @@ public sealed partial class MethodApiTests
         Assert.Equal(source, await ReadMethodFolder(administrator, method));
 
         Assert.True((await administrator.GetFromJsonAsync<MethodFolderPermissions>(permissionUrl))!.CanDelete);
-        using var success = await DeleteFolder(administrator, source, command);
+        using var blocked = await DeleteFolder(administrator, source, command);
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Equal(source, await ReadMethodFolder(administrator, method));
+        using var moved = await administrator.PostAsJsonAsync(MethodsUrl + "/move",
+            new { targets = new[] { new { methodId = method, expectedLibraryVersion = 1 } }, folderId = (Guid?)null });
+        Assert.Equal(HttpStatusCode.NoContent, moved.StatusCode);
+        using var success = await DeleteFolder(administrator, source,
+            new DeleteMethodFolderRequest(null, await ReadDeleteImpact(administrator, source)));
         Assert.Equal(HttpStatusCode.OK, success.StatusCode);
-        var updated = (await administrator.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{method}"))!;
-        Assert.Null(updated["folderId"]);
-        Assert.Equal("Methods administrator", updated["updatedBy"]!.GetValue<string>());
+        Assert.Null(await ReadMethodFolder(administrator, method));
     }
 
     private static ClaimsPrincipal FolderAdmin() => new(new ClaimsIdentity([
@@ -1355,29 +1365,14 @@ public sealed partial class MethodApiTests
         Assert.Equal(root, await ReadMethodFolder(client, newMethod));
 
         using var removed = await DeleteFolder(client, root, new DeleteMethodFolderRequest(target, await ReadDeleteImpact(client, root)));
-        Assert.Equal(HttpStatusCode.OK, removed.StatusCode);
-        var result = (await removed.Content.ReadFromJsonAsync<MethodFolderDeleteImpact>())!;
-        Assert.Equal(3, result.FolderIds.Length);
-        Assert.Equal(2, result.MethodIds.Length);
-
+        Assert.Equal(HttpStatusCode.Conflict, removed.StatusCode);
         await using var reopened = await fixture.ReopenAsync(FolderAdmin());
         using var reloaded = reopened.CreateClient();
-        var folders = (await reloaded.GetFromJsonAsync<MethodFolderSummary[]>(MethodsUrl + "/folders"))!;
-        Assert.Equal(new[] { target, targetChild }.Order(), folders.Select(folder => folder.FolderId).Order());
-        Assert.Equal(target, Assert.Single(folders, folder => folder.FolderId == targetChild).ParentFolderId);
-        Assert.Equal(target, await ReadMethodFolder(reloaded, method));
-        Assert.Equal(target, await ReadMethodFolder(reloaded, newMethod));
-        Assert.Equal(target, await ReadMethodFolder(reloaded, nestedMethod));
+        Assert.Equal(root, await ReadMethodFolder(reloaded, newMethod));
+        Assert.Equal(grandchild, await ReadMethodFolder(reloaded, nestedMethod));
         Assert.Equal(targetChild, await ReadMethodFolder(reloaded, unaffected));
         Assert.Equal(history, await fixture.ReadDraftVersionsAsync(nestedMethod));
         Assert.True(JsonNode.DeepEquals(revision, await reloaded.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{revisionId}")));
-        Assert.Equal(4, (await ReadDeleteImpact(reloaded, target)).MethodIds.Length);
-
-        using var unassigned = await DeleteFolder(reloaded, target, new DeleteMethodFolderRequest(null, await ReadDeleteImpact(reloaded, target)));
-        Assert.Equal(HttpStatusCode.OK, unassigned.StatusCode);
-        Assert.Empty((await reloaded.GetFromJsonAsync<MethodFolderSummary[]>(MethodsUrl + "/folders"))!);
-        Assert.Null(await ReadMethodFolder(reloaded, nestedMethod));
-        Assert.Null(await ReadMethodFolder(reloaded, unaffected));
     }
 
     [FolderDeleteAcceptanceFact]
@@ -1393,10 +1388,15 @@ public sealed partial class MethodApiTests
         var first = await CreateTestFolderMethod(client, root);
         var second = await CreateTestFolderMethod(client, nested);
         var impact = await ReadDeleteImpact(client, root);
-        await fixture.BlockFolderDeletionAsync(nested);
-
-        var failure = await Assert.ThrowsAsync<PostgresException>(
-            () => DeleteFolder(client, root, new DeleteMethodFolderRequest(destination, impact)));
+        using var failed = await client.PostAsJsonAsync(MethodsUrl + "/move", new
+        {
+            targets = new[] { new { methodId = first, expectedLibraryVersion = 1 },
+                new { methodId = second, expectedLibraryVersion = 99 } }, folderId = destination,
+        });
+        Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        await fixture.BlockFolderDeletionAsync(destination);
+        var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+            fixture.Methods.DeleteFolderAsync(destination, new(null, new([destination], []))));
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, failure.SqlState);
         Assert.Equal("test_retains_folder_folder_id_fkey", failure.ConstraintName);
 
@@ -1594,12 +1594,14 @@ public sealed partial class MethodApiTests
         var candidate = new {
             requestId = Guid.NewGuid(), name = "Working copy", description = "Keep source unchanged",
             configuration = MethodTestBody.Scan(copyParams),
-            origin = new { operation = "SaveAs", sourceMethodId = sourceId, sourceDraftVersion = 1 },
+            origin = new { operation = "SaveAs", sourceMethodId = sourceId, sourceDraftVersion = 2 },
             newFolder = new { name = "Atomic destination" },
         };
 
         await fixture.BlockNewDraftVersionsAsync(true);
-        await Assert.ThrowsAsync<PostgresException>(() => client.PostAsJsonAsync(MethodsUrl, candidate));
+        var command = JsonSerializer.Deserialize<CreateMethodDraftRequest>(JsonSerializer.Serialize(candidate, JsonSerializerOptions.Web),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true })!;
+        await Assert.ThrowsAsync<PostgresException>(() => fixture.Methods.CreateAsync(command));
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
         await fixture.BlockNewDraftVersionsAsync(false);
@@ -1607,7 +1609,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Created, copyReply.StatusCode);
         var copy = (await copyReply.Content.ReadFromJsonAsync<JsonObject>())!;
         Assert.Equal("SaveAs", copy["origin"]!["operation"]!.GetValue<string>());
-        Assert.Equal(1, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
+        Assert.Equal(2, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
         Assert.Equal(701.25m, copy["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<decimal>());
         using var collision = await client.PostAsJsonAsync(MethodsUrl, candidate with { requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Conflict, collision.StatusCode);
@@ -1621,7 +1623,6 @@ public sealed partial class MethodApiTests
     [InlineData("Lambda 35 Peak")]
     [InlineData("Lambda 365")]
     [InlineData("Lambda 365+")]
-    [InlineData("Lambda 45")]
     public async Task DiscreteProgramValidatesRowsAndPersistsOrderAndExactPrecision(string model)
     {
         var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
@@ -1661,7 +1662,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(new[] { firstId, secondId, thirdId }, reopened["configuration"]!["wavelengths"]!.AsArray().Select(row => row!["id"]!.GetValue<Guid>()));
         Assert.Equal(260.125m, reopened["configuration"]!["wavelengths"]![0]!["wavelengthNm"]!.GetValue<decimal>());
         using var publish = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
     }
 
     [Fact]
@@ -1731,7 +1732,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(320.875m, saved["configuration"]!["wavelengths"]![1]!["wavelengthNm"]!.GetValue<decimal>());
         Assert.Equal(receipts, await fixture.ReadCreateReceiptAsync(methodId));
         var versions = await fixture.ReadDraftVersionsAsync(methodId);
-        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(version => version.Version));
+        Assert.Equal(new long[] { 3 }, versions.Select(version => version.Version));
         Assert.All(versions, version => Assert.Equal(exactValue, JsonNode.Parse(version.Configuration)!["wavelengths"]![0]!["wavelengthNm"]!.GetValue<decimal>()));
 
         using var oldRetry = await client.PostAsJsonAsync(MethodsUrl, legacy);
@@ -1777,7 +1778,7 @@ public sealed partial class MethodApiTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             Assert.Equal(1, await connection.ExecuteAsync($"""
-                UPDATE {_schema}.wavelength_scan_methods SET lifecycle_status = @status, method_version = @version
+                UPDATE {_schema}.methods SET lifecycle_status = @status, method_version = @version
                 WHERE method_id = @id;
                 """, new { id, status, version }));
         }
@@ -1841,7 +1842,7 @@ public sealed partial class MethodApiTests
                 new Claim(ClaimTypes.Name, display)], "TestPublisher"));
 
         public Task BlockNewDraftVersionsAsync(bool blocked) => ExecuteAsync($"""
-            ALTER TABLE {_schema}.wavelength_scan_method_draft_versions
+            ALTER TABLE {_schema}.method_drafts
                 {(blocked ? "ADD CONSTRAINT test_refuse_new_draft CHECK (false) NOT VALID" : "DROP CONSTRAINT test_refuse_new_draft")};
             """);
 
@@ -1849,10 +1850,10 @@ public sealed partial class MethodApiTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             var rows = await connection.ExecuteAsync($"""
-                UPDATE {_schema}.wavelength_scan_methods
+                UPDATE {_schema}.method_create_receipts
                     SET create_request = jsonb_set(create_request, ARRAY['actor'], to_jsonb(CAST(@Display AS text)))
                     WHERE create_request_id = @RequestId AND create_issuer IS NULL;
-                UPDATE {_schema}.wavelength_scan_method_publish_receipts
+                UPDATE {_schema}.method_publish_receipts
                     SET actor_key = 'principal:' || @Display
                     WHERE request_id = @RequestId AND actor_key = 'anonymous';
                 """, new { RequestId = requestId, Display = display });
@@ -1863,7 +1864,7 @@ public sealed partial class MethodApiTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             await connection.ExecuteAsync($"""
-                ALTER TABLE {_schema}.wavelength_scan_method_publish_receipts
+                ALTER TABLE {_schema}.method_publish_receipts
                     {(fail ? "ADD CONSTRAINT test_refuse_receipt CHECK (false) NOT VALID" : "DROP CONSTRAINT test_refuse_receipt")};
                 """);
         }
@@ -1920,8 +1921,8 @@ public sealed partial class MethodApiTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             return await connection.QuerySingleAsync<(int, int)>($"""
-                SELECT (SELECT count(*)::int FROM {_schema}.wavelength_scan_method_revisions WHERE method_id = @MethodId),
-                       (SELECT count(*)::int FROM {_schema}.wavelength_scan_method_publish_receipts WHERE method_id = @MethodId);
+                SELECT (SELECT count(*)::int FROM {_schema}.method_revisions WHERE method_id = @MethodId),
+                       (SELECT count(*)::int FROM {_schema}.method_publish_receipts WHERE method_id = @MethodId);
                 """, new { MethodId = methodId });
         }
 
@@ -1930,7 +1931,7 @@ public sealed partial class MethodApiTests
             await using var connection = new NpgsqlConnection(_connectionString);
             return await connection.QuerySingleAsync<string>($"""
                 SELECT create_request::text || create_response::text
-                FROM {_schema}.wavelength_scan_methods WHERE method_id = @MethodId;
+                FROM {_schema}.method_create_receipts WHERE (create_response->>'methodId')::uuid = @MethodId;
                 """, new { MethodId = methodId });
         }
 
@@ -1938,38 +1939,37 @@ public sealed partial class MethodApiTests
         {
             await using var connection = new NpgsqlConnection(_connectionString);
             return (await connection.QueryAsync<(long, string)>($"""
-                SELECT draft_version, draft_configuration::text
-                FROM {_schema}.wavelength_scan_method_draft_versions
+                SELECT draft_version, configuration::text
+                FROM {_schema}.method_drafts
                 WHERE method_id = @MethodId ORDER BY draft_version;
                 """, new { MethodId = methodId })).ToArray();
         }
 
         public static async Task<MethodApiFixture> StartAsync(
-            string connectionString, bool oneConnection = false, Func<NpgsqlConnection, Task>? beforeDraftHistory = null,
+            string connectionString, bool oneConnection = false, Func<NpgsqlConnection, Task>? seedCurrentDraft = null,
             ClaimsPrincipal? trustedUser = null)
         {
             var fixture = new MethodApiFixture(connectionString, oneConnection, trustedUser: trustedUser);
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0032_method_library_examples.sql", "0033_method_lifecycle.sql", "0034_method_lifecycle_audit.sql", "0035_remove_method_library_examples.sql" })
+                foreach (var file in new[] { "0002_methods.sql" })
                 {
-                    if (file == "0024_method_draft_versions.sql" && beforeDraftHistory is not null)
-                    {
-                        var legacySettings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = fixture._schema, Pooling = false };
-                        await using var legacyConnection = new NpgsqlConnection(legacySettings.ConnectionString);
-                        await legacyConnection.OpenAsync();
-                        await beforeDraftHistory(legacyConnection);
-                    }
-
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
                     using var stream = assembly.GetManifestResourceStream(migration)!;
                     using var reader = new StreamReader(stream);
                     var sql = (await reader.ReadToEndAsync())
-                        .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                        .Replace("SCHEMA methods;", $"SCHEMA {fixture._schema};", StringComparison.Ordinal)
                         .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
                     await fixture.ExecuteAsync(sql);
+                    if (seedCurrentDraft is not null)
+                    {
+                        var legacySettings = new NpgsqlConnectionStringBuilder(connectionString) { SearchPath = fixture._schema, Pooling = false };
+                        await using var legacyConnection = new NpgsqlConnection(legacySettings.ConnectionString);
+                        await legacyConnection.OpenAsync();
+                        await seedCurrentDraft(legacyConnection);
+                    }
                 }
                 await fixture._app.StartAsync();
                 return fixture;

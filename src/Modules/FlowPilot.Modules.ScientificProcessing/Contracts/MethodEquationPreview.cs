@@ -22,6 +22,8 @@ public static class MethodEquationPreview
 
     public static IReadOnlyList<EquationFunctionCapability> Functions => Domain.NumericEquationCatalog.Functions;
 
+    public static bool IsValidSyntax(string formula) => Domain.NumericMethodEquation.IsValidSyntax(formula);
+
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Domain.NumericMethodEquation.Evaluate(formula, inputs);
 

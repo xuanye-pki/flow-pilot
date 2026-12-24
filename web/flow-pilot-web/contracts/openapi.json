@@ -1970,6 +1970,164 @@
         }
       }
     },
+    "/api/methods/{methodId}/restore": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "RestoreMethod",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreMethodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/unpublished": {
+      "delete": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "DeleteUnpublishedMethod",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expectedLibraryVersion",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/methods/move": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "MoveMethods",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveMethodsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/draft/from-revision": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "EditMethodRevision",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/methods/{methodId}/draft/discard": {
+      "post": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "DiscardMethodDraft",
+        "parameters": [
+          {
+            "name": "methodId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiscardDraftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/methods/library": {
       "get": {
         "tags": [
@@ -2069,6 +2227,13 @@
             "in": "query",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "ArchivedOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2815,6 +2980,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/methods/capabilities": {
+      "get": {
+        "tags": [
+          "FlowPilot.Server"
+        ],
+        "operationId": "GetMethodCapabilities",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MethodCapability"
+                  }
                 }
               }
             }
@@ -5688,6 +5876,10 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "instrumentTier": {
+            "type": "string",
+            "default": "mid-range"
           }
         },
         "additionalProperties": false
@@ -5911,6 +6103,47 @@
             "items": {
               "$ref": "#/components/schemas/HostBlockingReasonHttpDto"
             }
+          }
+        }
+      },
+      "DiscardDraftRequest": {
+        "required": [
+          "expectedLibraryVersion",
+          "expectedDraftVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expectedDraftVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EditRevisionRequest": {
+        "required": [
+          "expectedLibraryVersion",
+          "revisionId"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replaceDraftVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         }
       },
@@ -7700,6 +7933,44 @@
           }
         },
         "additionalProperties": false
+      },
+      "MethodCapability": {
+        "required": [
+          "instrumentModel",
+          "instrumentTier",
+          "methodType",
+          "preProcess",
+          "postProcess",
+          "maxSteps"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentModel": {
+            "type": "string"
+          },
+          "instrumentTier": {
+            "type": "string"
+          },
+          "methodType": {
+            "type": "string"
+          },
+          "preProcess": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "postProcess": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxSteps": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "MethodCheckTargetInstrumentHttpDto": {
         "required": [
@@ -9508,6 +9779,44 @@
           }
         }
       },
+      "MethodProcessingSource": {
+        "required": [
+          "bindingMode",
+          "methodRevisionId",
+          "methodId",
+          "methodName",
+          "methodRevisionNumber",
+          "instrumentModel",
+          "methodType"
+        ],
+        "type": "object",
+        "properties": {
+          "bindingMode": {
+            "type": "string"
+          },
+          "methodRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodName": {
+            "type": "string"
+          },
+          "methodRevisionNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          },
+          "methodType": {
+            "type": "string"
+          }
+        }
+      },
       "MethodProcessingStep": {
         "required": [
           "id",
@@ -10515,6 +10824,23 @@
           }
         }
       },
+      "MethodVersionTarget": {
+        "required": [
+          "methodId",
+          "expectedLibraryVersion"
+        ],
+        "type": "object",
+        "properties": {
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MethodWavelength": {
         "required": [
           "id",
@@ -10587,6 +10913,28 @@
           "expectedLibraryVersion": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "MoveMethodsRequest": {
+        "required": [
+          "targets",
+          "folderId"
+        ],
+        "type": "object",
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MethodVersionTarget"
+            }
+          },
+          "folderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -11093,6 +11441,16 @@
             "items": {
               "$ref": "#/components/schemas/CalculationSampleField"
             }
+          },
+          "methodSource": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodProcessingSource"
+              }
+            ]
           }
         }
       },
@@ -11318,6 +11676,13 @@
           "requestId": {
             "type": "string",
             "format": "uuid"
+          },
+          "expectedLibraryVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -11884,6 +12249,30 @@
           }
         }
       },
+      "RestoreMethodRequest": {
+        "required": [
+          "expectedLibraryVersion",
+          "name",
+          "folderId"
+        ],
+        "type": "object",
+        "properties": {
+          "expectedLibraryVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "folderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "RoutinePeltierSettings": {
         "required": [
           "temperatureControl",
@@ -12007,6 +12396,13 @@
                 "$ref": "#/components/schemas/PeltierDecimalText"
               }
             ]
+          },
+          "expectedLibraryVersion": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -13298,7 +13694,10 @@
             ]
           },
           "acquisitionType": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "revisionNumber": {
             "type": "integer",
@@ -13309,7 +13708,14 @@
             "format": "int64"
           },
           "parameters": {
-            "$ref": "#/components/schemas/MpWavelengthScanParameters"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MpWavelengthScanParameters"
+              }
+            ]
           },
           "effectiveLampSwitchWavelengthNm": {
             "type": [
@@ -13319,15 +13725,24 @@
             "format": "int32"
           },
           "expectedPointCount": {
-            "type": "integer",
+            "type": [
+              "null",
+              "integer"
+            ],
             "format": "int32"
           },
           "scanSpeedNmPerMin": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "resultUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "semanticDigest": {
             "type": "string"
@@ -13349,6 +13764,23 @@
                 "$ref": "#/components/schemas/ScanRevisionPublication"
               }
             ]
+          },
+          "configuration": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodConfiguration"
+              }
+            ]
+          },
+          "baseRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -13385,7 +13817,10 @@
             "type": "string"
           },
           "acquisitionType": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "revisionNumber": {
             "type": "integer",
@@ -13396,7 +13831,14 @@
             "format": "int64"
           },
           "parameters": {
-            "$ref": "#/components/schemas/MpWavelengthScanParameters"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MpWavelengthScanParameters"
+              }
+            ]
           },
           "effectiveLampSwitchWavelengthNm": {
             "type": [
@@ -13406,15 +13848,24 @@
             "format": "int32"
           },
           "expectedPointCount": {
-            "type": "integer",
+            "type": [
+              "null",
+              "integer"
+            ],
             "format": "int32"
           },
           "scanSpeedNmPerMin": {
-            "type": "number",
+            "type": [
+              "null",
+              "number"
+            ],
             "format": "double"
           },
           "resultUnit": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "publishedAtUtc": {
             "type": "string",
@@ -13427,6 +13878,13 @@
           "isArchived": {
             "type": "boolean",
             "default": false
+          },
+          "baseRevisionId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -13841,7 +14299,8 @@
           "formulaRevision",
           "formatVersion",
           "numericPolicy",
-          "frozenVersion"
+          "frozenVersion",
+          "methodBinding"
         ],
         "type": "object",
         "properties": {
@@ -13890,6 +14349,16 @@
           },
           "frozenVersion": {
             "$ref": "#/components/schemas/FormulaTraceVersion"
+          },
+          "methodBinding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowProcessingMethodBinding"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -13965,7 +14434,8 @@
           "formulaRevision",
           "formatVersion",
           "numericPolicy",
-          "frozenVersion"
+          "frozenVersion",
+          "methodBinding"
         ],
         "type": "object",
         "properties": {
@@ -13999,6 +14469,16 @@
           },
           "frozenVersion": {
             "$ref": "#/components/schemas/FormulaTraceVersion"
+          },
+          "methodBinding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowProcessingMethodBinding"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -14447,6 +14927,54 @@
             "items": {
               "$ref": "#/components/schemas/WorkflowFunctionVersion"
             }
+          },
+          "methodBinding": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkflowProcessingMethodBinding"
+              }
+            ]
+          }
+        }
+      },
+      "WorkflowProcessingMethodBinding": {
+        "required": [
+          "bindingMode",
+          "methodRevisionId",
+          "methodId",
+          "methodName",
+          "methodRevisionNumber",
+          "instrumentModel",
+          "methodType"
+        ],
+        "type": "object",
+        "properties": {
+          "bindingMode": {
+            "type": "string"
+          },
+          "methodRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "methodName": {
+            "type": "string"
+          },
+          "methodRevisionNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "instrumentModel": {
+            "type": "string"
+          },
+          "methodType": {
+            "type": "string"
           }
         }
       },

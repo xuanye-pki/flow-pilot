@@ -173,7 +173,8 @@ internal static class WorkflowFormulaTraceEndpoints
             snapshot.FormulaRevision, snapshot.FormatVersion, snapshot.NumericPolicy,
             new(snapshot.ProcessorId, snapshot.ProcessorVersion, snapshot.ParserVersion,
                 snapshot.ExpressionSemanticsVersion, snapshot.Functions.Select(function =>
-                    new FormulaTraceFunction(function.Name, function.Arity, function.Version)).ToArray()));
+                    new FormulaTraceFunction(function.Name, function.Arity, function.Version)).ToArray()),
+            snapshot.MethodBinding);
 
     private static string? DisplayUnit(string? unit) => string.IsNullOrEmpty(unit) ? null : unit;
 
@@ -187,7 +188,8 @@ internal static class WorkflowFormulaTraceEndpoints
 
 internal record WorkflowFormulaTrace(string NodeId, FormulaTraceSpectrum Spectrum,
     IReadOnlyList<FormulaTraceSampleField> SampleFields, IReadOnlyList<FormulaTraceEquation> Steps,
-    string FormulaRevision, int FormatVersion, string NumericPolicy, FormulaTraceVersion FrozenVersion);
+    string FormulaRevision, int FormatVersion, string NumericPolicy, FormulaTraceVersion FrozenVersion,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkflowProcessingMethodBinding? MethodBinding = null);
 
 internal sealed record WorkflowExecutionFormulaTrace(string NodeId, FormulaTraceSpectrum Spectrum,
     IReadOnlyList<FormulaTraceSampleField> SampleFields, IReadOnlyList<FormulaTraceEquation> Steps,
@@ -199,7 +201,10 @@ internal sealed record WorkflowExecutionFormulaTrace(string NodeId, FormulaTrace
     public WorkflowExecutionFormulaTrace(WorkflowFormulaTrace trace, string status,
         IReadOnlyList<FormulaTraceActualInput>? actualInputs = null, IReadOnlyList<FormulaTraceVersion>? executedVersions = null)
         : this(trace.NodeId, trace.Spectrum, trace.SampleFields, trace.Steps, trace.FormulaRevision, trace.FormatVersion,
-            trace.NumericPolicy, trace.FrozenVersion, status, actualInputs, executedVersions) { }
+            trace.NumericPolicy, trace.FrozenVersion, status, actualInputs, executedVersions)
+    {
+        MethodBinding = trace.MethodBinding;
+    }
 }
 
 internal sealed record FormulaTraceSpectrum(string Name, string Type, string Unit, string SourceNodeId, string SourcePortId);

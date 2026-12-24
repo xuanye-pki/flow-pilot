@@ -293,6 +293,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/methods/{methodId}/restore": {
+    post: operations["RestoreMethod"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/unpublished": {
+    delete: operations["DeleteUnpublishedMethod"];
+    get?: never;
+    put?: never;
+    post?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/move": {
+    post: operations["MoveMethods"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/draft/from-revision": {
+    post: operations["EditMethodRevision"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/{methodId}/draft/discard": {
+    post: operations["DiscardMethodDraft"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/methods/library": {
     get: operations["BrowseMethodLibrary"];
     put?: never;
@@ -405,6 +455,16 @@ export interface paths {
   };
   "/api/methods/{methodId}/lifecycle-events": {
     get: operations["ListMethodLifecycleEvents"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/methods/capabilities": {
+    get: operations["GetMethodCapabilities"];
     put?: never;
     post?: never;
     delete?: never;
@@ -914,6 +974,7 @@ export interface components {
       preparedSampleDisplayEditsVersion?: null | number;
       preparedWaveDormantBaselineEditsVersion?: null | number;
       preparedWaveDormantAnalyticalEditsVersion?: null | number;
+      instrumentTier?: string;
     };
     CreateMethodFolderRequest: {
       name: null | string;
@@ -957,6 +1018,15 @@ export interface components {
       pendingSpoolChunks: number;
       activeOperationId: null | string;
       blockingReasons: components["schemas"]["HostBlockingReasonHttpDto"][];
+    };
+    DiscardDraftRequest: {
+      expectedLibraryVersion: number;
+      expectedDraftVersion: number;
+    };
+    EditRevisionRequest: {
+      expectedLibraryVersion: number;
+      revisionId: string;
+      replaceDraftVersion?: null | number;
     };
     EquationFunctionCapability: {
       name: string;
@@ -1306,6 +1376,14 @@ export interface components {
       response: null | string;
       excluded: boolean;
     };
+    MethodCapability: {
+      instrumentModel: string;
+      instrumentTier: string;
+      methodType: string;
+      preProcess: string[];
+      postProcess: string[];
+      maxSteps: number;
+    };
     MethodCheckTargetInstrumentHttpDto: {
       instrumentId: null | string;
       displayName: null | string;
@@ -1625,6 +1703,15 @@ export interface components {
       firstSavedAtUtc: string;
       configuration: components["schemas"]["MethodProcessingConfiguration"];
     };
+    MethodProcessingSource: {
+      bindingMode: string;
+      methodRevisionId: string;
+      methodId: string;
+      methodName: string;
+      methodRevisionNumber: number;
+      instrumentModel: string;
+      methodType: string;
+    };
     MethodProcessingStep: {
       id: string;
       type: string;
@@ -1806,6 +1893,10 @@ export interface components {
       calibrationPreview?: null | components["schemas"]["MethodCalibrationPreview"];
       effectiveSampleConcentrations?: null | Record<string, string>;
     };
+    MethodVersionTarget: {
+      methodId: string;
+      expectedLibraryVersion: number;
+    };
     MethodWavelength: {
       id: string;
       wavelengthNm: number;
@@ -1821,6 +1912,10 @@ export interface components {
     MoveMethodRequest: {
       folderId: null | string;
       expectedLibraryVersion: number;
+    };
+    MoveMethodsRequest: {
+      targets: components["schemas"]["MethodVersionTarget"][];
+      folderId: null | string;
     };
     MpWavelengthScanParameters: {
       startWavelengthNm: number;
@@ -1913,6 +2008,7 @@ export interface components {
       formatVersion?: null | number;
       spectrum?: null | components["schemas"]["CalculationSpectrumDeclaration"];
       sampleFields?: null | components["schemas"]["CalculationSampleField"][];
+      methodSource?: null | components["schemas"]["MethodProcessingSource"];
     };
     PtckCorrectionDecimalText: {
       startC?: null | string;
@@ -1957,6 +2053,7 @@ export interface components {
     PublishWavelengthScanMethodRequest: {
       expectedDraftVersion: number;
       requestId: string;
+      expectedLibraryVersion?: null | number;
     };
     PublishWorkflowRequest: {
       expectedVersion: number;
@@ -2066,6 +2163,11 @@ export interface components {
       name: null | string;
       expectedLibraryVersion: number;
     };
+    RestoreMethodRequest: {
+      expectedLibraryVersion: number;
+      name: string;
+      folderId: null | string;
+    };
     RoutinePeltierSettings: {
       temperatureControl: boolean;
       externalProbe: boolean;
@@ -2086,6 +2188,7 @@ export interface components {
       sipperDecimalText?: null | components["schemas"]["SipperDecimalText"];
       autoSamplerDecimalText?: null | components["schemas"]["AutoSamplerDecimalText"];
       peltierDecimalText?: null | components["schemas"]["PeltierDecimalText"];
+      expectedLibraryVersion?: null | number;
     };
     SaveWorkflowDraft: {
       expectedVersion: number;
@@ -2324,35 +2427,38 @@ export interface components {
       methodCode: string;
       methodName: string;
       methodDescription: null | string;
-      acquisitionType: string;
+      acquisitionType: null | string;
       revisionNumber: number;
       draftVersion: number;
-      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      parameters: null | components["schemas"]["MpWavelengthScanParameters"];
       effectiveLampSwitchWavelengthNm: null | number;
-      expectedPointCount: number;
-      scanSpeedNmPerMin: number;
-      resultUnit: string;
+      expectedPointCount: null | number;
+      scanSpeedNmPerMin: null | number;
+      resultUnit: null | string;
       semanticDigest: string;
       publishedAtUtc: string;
       methodType?: string;
       publication?: null | components["schemas"]["ScanRevisionPublication"];
+      configuration?: null | components["schemas"]["MethodConfiguration"];
+      baseRevisionId?: null | string;
     };
     WavelengthScanMethodRevisionSummary: {
       revisionId: string;
       methodId: string;
       methodCode: string;
       methodName: string;
-      acquisitionType: string;
+      acquisitionType: null | string;
       revisionNumber: number;
       draftVersion: number;
-      parameters: components["schemas"]["MpWavelengthScanParameters"];
+      parameters: null | components["schemas"]["MpWavelengthScanParameters"];
       effectiveLampSwitchWavelengthNm: null | number;
-      expectedPointCount: number;
-      scanSpeedNmPerMin: number;
-      resultUnit: string;
+      expectedPointCount: null | number;
+      scanSpeedNmPerMin: null | number;
+      resultUnit: null | string;
       publishedAtUtc: string;
       methodType?: string;
       isArchived?: boolean;
+      baseRevisionId?: null | string;
     };
     WavelengthScanMethodSummary: {
       methodId: string;
@@ -2450,6 +2556,7 @@ export interface components {
       formatVersion: number;
       numericPolicy: string;
       frozenVersion: components["schemas"]["FormulaTraceVersion"];
+      methodBinding: null | components["schemas"]["WorkflowProcessingMethodBinding"];
     };
     WorkflowExecutionPlan: {
       title: string;
@@ -2472,6 +2579,7 @@ export interface components {
       formatVersion: number;
       numericPolicy: string;
       frozenVersion: components["schemas"]["FormulaTraceVersion"];
+      methodBinding: null | components["schemas"]["WorkflowProcessingMethodBinding"];
     };
     WorkflowFunctionVersion: {
       name: string;
@@ -2562,6 +2670,16 @@ export interface components {
       parserVersion: string;
       expressionSemanticsVersion: string;
       functions: components["schemas"]["WorkflowFunctionVersion"][];
+      methodBinding?: null | components["schemas"]["WorkflowProcessingMethodBinding"];
+    };
+    WorkflowProcessingMethodBinding: {
+      bindingMode: string;
+      methodRevisionId: string;
+      methodId: string;
+      methodName: string;
+      methodRevisionNumber: number;
+      instrumentModel: string;
+      methodType: string;
     };
     WorkflowRegisteredAcquisition: {
       scanNodeId: string;
@@ -4249,6 +4367,117 @@ export interface operations {
       };
     };
   };
+  RestoreMethod: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreMethodRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  DeleteUnpublishedMethod: {
+    parameters: {
+      query: {
+        expectedLibraryVersion: number;
+      };
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  MoveMethods: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveMethodsRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  EditMethodRevision: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["EditRevisionRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  DiscardMethodDraft: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        methodId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DiscardDraftRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
   BrowseMethodLibrary: {
     parameters: {
       query?: {
@@ -4265,6 +4494,7 @@ export interface operations {
         Page?: number;
         PageSize?: number;
         LifecycleStatus?: string;
+        ArchivedOnly?: boolean;
       };
       header?: never;
       path?: never;
@@ -4800,6 +5030,25 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  GetMethodCapabilities: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MethodCapability"][];
         };
       };
     };

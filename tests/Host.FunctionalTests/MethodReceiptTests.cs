@@ -113,7 +113,7 @@ public sealed partial class MethodApiTests
         await AssertCode(HttpStatusCode.Conflict, "MethodPublishRequestConflict", renamedA.PostAsJsonAsync($"{MethodsUrl}/{bMethod}/revisions", publish));
         Assert.Equal(3, (await renamedA.GetFromJsonAsync<JsonArray>(MethodsUrl))!.Count);
         Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(methodId));
-        Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+        Assert.Equal(new long[] { 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
     }
 
     [FolderDeleteAcceptanceFact]
@@ -191,9 +191,9 @@ public sealed partial class MethodApiTests
         Assert.Equal(anonymousFresh.Headers.Location, anonymousReplay.Headers.Location);
         using var anonPublish = await anonymous.PostAsJsonAsync(publishUrl, freshPublish);
         using var anonPublishReplay = await anonymous.PostAsJsonAsync(publishUrl, freshPublish);
-        Assert.Equal(HttpStatusCode.Created, anonPublish.StatusCode);
-        Assert.Equal(anonPublish.Headers.Location, anonPublishReplay.Headers.Location);
-        Assert.Equal((1, 2), await fixture.CountPublicationRowsAsync(id));
+        Assert.Equal(HttpStatusCode.Conflict, anonPublish.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, anonPublishReplay.StatusCode);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
     }
 
     [FolderDeleteAcceptanceFact]

@@ -194,7 +194,7 @@ it('opens single-entry live workspaces without a sidebar', async () => {
   expect(activity.getByText('Workflows')).toBeInTheDocument();
   expect(activity.getByText('Devices & System')).toBeInTheDocument();
   expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
-  for (const title of ['Acquisition History', 'Instruments', 'Status & Recovery', 'Standalone Measurement']) {
+  for (const title of ['Tasks', 'Instruments', 'Status & Recovery', 'Measurement']) {
     const entry = activity.getByRole('button', { name: `Open ${title}` });
     await user.click(entry);
     expect(entry).toHaveAttribute('aria-pressed', 'true');
@@ -230,21 +230,21 @@ it('opens an independent historical document without changing the live scan or s
 
   render(<Workbench apiClient={apiClient} realtimeClient={realtime} />);
   await waitFor(() => expect(realtime.subscribedAcquisitions).toContain(live.acquisitionId));
-  await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+  await user.click(screen.getByRole('button', { name: 'Open Tasks' }));
   await screen.findByRole('heading', { name: 'Acquisition History', level: 1 }, { timeout: 5_000 });
   await user.click(await screen.findByRole('button', { name: 'Archive-01' }, { timeout: 5_000 }));
   expect(await screen.findByRole('heading', { name: 'Archive-01', level: 1 })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('link', { name: 'Download .sp' })).toHaveAttribute('href', file.downloadUrl));
   expect(realtime.subscribedAcquisitions).not.toContain(history.acquisitionId);
 
-  const openHistory = screen.getByRole('button', { name: 'Open Acquisition History' });
+  const openHistory = screen.getByRole('button', { name: 'Open Tasks' });
   expect(openHistory).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
   await user.click(openHistory);
-  expect(screen.getByRole('tab', { name: 'Acquisition History' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Tasks' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('tab', { name: 'Archive-01' })).toBeInTheDocument();
 
-  await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+  await user.click(screen.getByRole('tab', { name: 'Measurement' }));
   await user.click(screen.getByRole('button', { name: 'Stop scan' }));
   expect(apiClient.stopAcquisition).toHaveBeenCalledWith(live.acquisitionId, expect.any(String));
 }, 12_000);
@@ -329,7 +329,7 @@ describe('Workbench acquisition', () => {
     expect(await screen.findByText(/GA · S\/N L35-9901/)).toBeInTheDocument();
     expect(screen.getByText('host-1 (Gen 2/1)')).toBeInTheDocument();
     expect(screen.getByText(/Blocked \(Persistence not configured\)/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Open Acquisition History' }));
+    await user.click(screen.getByRole('button', { name: 'Open Tasks' }));
     expect(await screen.findByRole('alert', {}, { timeout: 5_000 })).toHaveTextContent(/PostgreSQL persistence is not configured/);
     expect(screen.queryByText('No acquisitions yet')).not.toBeInTheDocument();
   });
@@ -356,7 +356,7 @@ describe('Workbench acquisition', () => {
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.queryByText(/GA · S\/N L35-9901/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Unknown')).toHaveLength(2);
-    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    await user.click(screen.getByRole('tab', { name: 'Measurement' }));
     expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
 
     failStatus = false;
@@ -737,7 +737,7 @@ describe('Workbench acquisition', () => {
       });
       expect(screen.getByText(/Open \(Ready\)/i)).toBeInTheDocument();
     });
-    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    await user.click(screen.getByRole('tab', { name: 'Measurement' }));
     expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
@@ -983,7 +983,7 @@ describe('Workbench acquisition', () => {
       expect(apiClient.rebuildInstrumentSession).toHaveBeenCalledTimes(1);
       expect(screen.getByText('Open (Ready)')).toBeInTheDocument();
     });
-    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    await user.click(screen.getByRole('tab', { name: 'Measurement' }));
     expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
   });
 
@@ -1819,7 +1819,7 @@ it('saves and reopens the live Chianti draft, configures method/config, locates 
 
   const open = async () => {
     const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    await user.click(screen.getByRole('button', { name: 'Open Designer' }));
     const field = await screen.findByRole('combobox', { name: 'Published acquisition method' }, { timeout: 5_000 });
     return { field, unmount: workbench.unmount };
   };
@@ -2047,10 +2047,10 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
   vi.stubGlobal('fetch', fetchImpl);
   const open = async () => {
     const workbench = render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
+    await user.click(screen.getByRole('button', { name: 'Open Runs' }));
     return workbench;
   };
-  const panel = () => within(screen.getByRole('tabpanel', { name: /^(Workflow Runs|Run · Chianti 1|Run · Chianti Completed)$/ }));
+  const panel = () => within(screen.getByRole('tabpanel', { name: /^(Runs|Run · Chianti 1|Run · Chianti Completed)$/ }));
 
   try {
     const workbench = await open();
@@ -2103,7 +2103,7 @@ it.each([false, true])('reopens the Chianti run, confirms preparation (dynamic f
     }
 
     // Open completed run from 结果历史 tab and verify /results traceability
-    await user.click(screen.getByRole('tab', { name: 'Workflow Runs' }));
+    await user.click(screen.getByRole('tab', { name: 'Runs' }));
     await user.click(await panel().findByRole('tab', { name: 'Result history' }));
     await user.click(await panel().findByRole('button', { name: 'Open result Chianti Completed' }));
     expect(await panel().findByText(/Result registration completed/)).toBeInTheDocument();
@@ -2195,7 +2195,7 @@ it('configures dual processing nodes sharing the scan spectrum, inserts into the
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    await user.click(screen.getByRole('button', { name: 'Open Designer' }));
     await screen.findByRole('button', { name: 'Add Scientific calculation' }, { timeout: 5_000 });
 
     await user.click(screen.getByRole('button', { name: 'Add Scientific calculation' }));
@@ -2455,7 +2455,7 @@ it('renders dual registered results sharing one raw spectrum and preserves compl
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
+    await user.click(screen.getByRole('button', { name: 'Open Runs' }));
 
     // 1. Verify partial failure run displays completed 1st calc + failed 2nd calc + raw .sp without registration
     await user.click(await screen.findByRole('button', { name: 'Open run Chianti Partial' }, { timeout: 5_000 }));
@@ -2472,8 +2472,8 @@ it('renders dual registered results sharing one raw spectrum and preserves compl
     expect(partialPanel.queryByText(/Result registration completed/)).not.toBeInTheDocument();
 
     // 2. Verify completed dual-result run displays both results and shared spectrum ArtifactId
-    await user.click(screen.getByRole('tab', { name: 'Workflow Runs' }));
-    const runsPanel = within(screen.getByRole('tabpanel', { name: 'Workflow Runs' }));
+    await user.click(screen.getByRole('tab', { name: 'Runs' }));
+    const runsPanel = within(screen.getByRole('tabpanel', { name: 'Runs' }));
     await user.click(await runsPanel.findByRole('tab', { name: 'Result history' }));
     await user.click(await runsPanel.findByRole('button', { name: 'Open result Chianti Dual' }));
     const dualPanel = within(screen.getByRole('tabpanel', { name: 'Run · Chianti Dual' }));
@@ -2591,7 +2591,7 @@ it('configures manual.confirm review stage with independent instruction between 
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Designer' }));
+    await user.click(screen.getByRole('button', { name: 'Open Designer' }));
     await screen.findByRole('button', { name: 'Add Manual confirmation' }, { timeout: 5_000 });
 
     await user.click(screen.getByRole('button', { name: 'Add Manual confirmation' }));
@@ -2937,7 +2937,7 @@ it('transitions to WaitingForReview via polling, confirms review without instrum
 
   try {
     render(<Workbench apiClient={createHttpApiClient(fetchImpl)} realtimeClient={new FakeRealtimeClient()} />);
-    await user.click(screen.getByRole('button', { name: 'Open Workflow Runs' }));
+    await user.click(screen.getByRole('button', { name: 'Open Runs' }));
     await user.click(await screen.findByRole('button', { name: 'Open run Chianti V2 Review' }, { timeout: 5_000 }));
     const panel = within(screen.getByRole('tabpanel', { name: 'Run · Chianti V2 Review' }));
 

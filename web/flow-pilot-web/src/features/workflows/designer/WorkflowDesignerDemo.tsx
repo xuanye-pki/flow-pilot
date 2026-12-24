@@ -44,7 +44,7 @@ function draftSpectrum(definition: WorkflowDefinition, methods: MethodRevisionSu
   const parameters = revision?.parameters;
   return {
     source: [source.title, binding.from.portId, revision && `${revision.methodName} V${revision.revisionNumber}`].filter(Boolean).join(' · '),
-    unit: parameters?.measurementMode === 'Absorbance' ? 'Abs' : revision?.resultUnit,
+    unit: parameters?.measurementMode === 'Absorbance' ? 'Abs' : revision?.resultUnit ?? undefined,
     start: parameters?.startWavelengthNm,
     end: parameters?.endWavelengthNm,
     interval: parameters?.intervalNm,
@@ -127,7 +127,7 @@ function stepSummary(
       const rev = step.config.methodRevisionId
         ? methodRevisions.find((item) => item.revisionId === step.config.methodRevisionId)
         : undefined;
-      if (rev) {
+      if (rev?.parameters) {
         return `${rev.methodName} V${rev.revisionNumber} · ${rev.parameters.startWavelengthNm}→${rev.parameters.endWavelengthNm} nm`;
       }
       return step.config.methodRevisionId
@@ -356,13 +356,13 @@ function NodeInspector({
                 {t('designer.inspector.archivedPin', { name: selectedMethod.methodName, version: selectedMethod.revisionNumber })}
               </MenuItem>
             )}
-            {methodRevisions.filter(rev => !rev.isArchived).map((rev) => (
+            {methodRevisions.map((rev) => !rev.isArchived && rev.parameters && (
               <MenuItem key={rev.revisionId} value={rev.revisionId}>
                 {rev.methodName} · V{rev.revisionNumber} ({rev.parameters.startWavelengthNm}→{rev.parameters.endWavelengthNm} nm · {rev.resultUnit})
               </MenuItem>
             ))}
           </FormTextField>
-          {selectedMethod && (
+          {selectedMethod?.parameters && (
             <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: '2px' }}>
               <Typography variant="caption" component="div" color="text.secondary">
                 {selectedMethod.methodCode} · V{selectedMethod.revisionNumber} · {selectedMethod.parameters.measurementMode} ({selectedMethod.resultUnit})

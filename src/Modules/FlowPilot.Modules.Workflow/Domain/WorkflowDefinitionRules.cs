@@ -12,10 +12,11 @@ internal static class WorkflowDefinitionRules
     }
 
     private sealed record PortSpec(string Id, PortType Type, bool Required = true, bool Multiple = false);
+    private sealed record MethodProcessingNodeConfig(string SourceMode, string? MethodRevisionId);
 
     public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request, out WorkflowDefinition definition)
     {
-        var issues = CheckStructure(request.Definition, out var formulas);
+        var issues = CheckStructure(request.Definition, out var formulas, out _);
         definition = request.Definition;
         if (request.Positions is null)
         {
@@ -44,7 +45,7 @@ internal static class WorkflowDefinitionRules
         IWorkflowFormulaValidator formulaValidator,
         CancellationToken ct = default)
     {
-        var issues = CheckStructure(definition, out var formulas);
+        var issues = CheckStructure(definition, out var formulas, out var methodBindings);
         if (issues.Count > 0)
         {
             return (null, issues);
@@ -68,7 +69,7 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeVersion", $"此节点类型只支持 {ChiantiWorkflow.NodeVersion}。", NodeId: node.Id));
             }
 
-            if (formulas.ContainsKey(node.Id))
+            if (formulas.ContainsKey(node.Id) || methodBindings.ContainsKey(node.Id))
             {
                 continue;
             }
@@ -84,14 +85,97 @@ internal static class WorkflowDefinitionRules
         CheckOrdering(definition, order, issues);
         CheckBindings(definition, order, issues);
 
+        var resolvedFormulas = new Dictionary<string, WorkflowFormula>(formulas, StringComparer.Ordinal);
+        if (methodBindings.Count > 0)
+        {
+            foreach (var (id, bindingConfig) in methodBindings)
+            {
+                var sources = UpstreamSpectrumSources(definition, order, id);
+                var node = definition.Nodes.Single(n => n.Id == id);
+                Guid targetRevisionId;
+                WorkflowPlanStep? scanSource = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId) : null;
+                if (bindingConfig.SourceMode == "default")
+                {
+                    if (!string.IsNullOrEmpty(bindingConfig.MethodRevisionId))
+                    {
+                        issues.Add(new("InvalidNodeParameters", $"「{node.Title}」使用默认采集修订时不能同时指定 methodRevisionId。", NodeId: id));
+                        continue;
+                    }
+                    if (sources.Length > 1)
+                    {
+                        issues.Add(new("AmbiguousProcessingMethodSource", $"「{node.Title}」连有多个上游采集来源，请显式指定处理方法修订。", NodeId: id));
+                        continue;
+                    }
+                    if (scanSource?.Scan is null)
+                    {
+                        // Missing input binding or acquisition lookup failure is already reported.
+                        continue;
+                    }
+                    targetRevisionId = scanSource.Scan.MethodRevisionId;
+                }
+                else
+                {
+                    if (string.IsNullOrWhiteSpace(bindingConfig.MethodRevisionId))
+                    {
+                        issues.Add(new("ProcessingMethodRevisionRequired", $"请为「{node.Title}」选择已发布的处理方法修订。", NodeId: id));
+                        continue;
+                    }
+                    if (!Guid.TryParse(bindingConfig.MethodRevisionId, out targetRevisionId) || targetRevisionId == Guid.Empty)
+                    {
+                        issues.Add(new("InvalidNodeParameters", $"「{node.Title}」的处理方法修订标识无效。", NodeId: id));
+                        continue;
+                    }
+                }
+
+                var lookup = await dependencies.LookupProcessingMethodRevisionAsync(targetRevisionId, ct);
+                if (lookup.Status != WorkflowMethodLookupStatus.Published || lookup.Source is not { } methodSource)
+                {
+                    var (code, fallback) = lookup.Status switch
+                    {
+                        WorkflowMethodLookupStatus.DraftOnly => ("ProcessingMethodRevisionNotPublished", $"「{node.Title}」引用的处理方法尚未发布。"),
+                        WorkflowMethodLookupStatus.NotFound => ("ProcessingMethodRevisionNotFound", $"未找到「{node.Title}」引用的处理方法修订。"),
+                        _ => ("ProcessingMethodRevisionUnavailable", $"「{node.Title}」引用的处理方法修订当前不可用。"),
+                    };
+                    issues.Add(new(code, lookup.DiagnosticMessage ?? fallback, NodeId: id));
+                    continue;
+                }
+
+                resolvedFormulas.Add(id, methodSource.Formula);
+                var analysis = formulaValidator.Analyze(id, methodSource.Formula, scanSource?.Scan);
+                issues.AddRange(scanSource is null ? analysis.Issues.Where(i => i.Code != "SpectrumRequired") : analysis.Issues);
+                if (scanSource?.Scan is null) continue;
+
+                if (methodSource.Formula.NumericVariables.Count > 0 && !steps.Values.Any(step =>
+                    step.ManualConfirmation?.Role == ChiantiWorkflow.PreparationRole && order[step.Id] < order[scanSource.Id]))
+                    issues.Add(new("SamplePreparationRequired",
+                        "使用样品行字段时，关联采集之前必须经过制样确认。", NodeId: id));
+
+                if (analysis.Issues.Count > 0) continue;
+
+                var methodBinding = new WorkflowProcessingMethodBinding(
+                    bindingConfig.SourceMode,
+                    methodSource.MethodRevisionId,
+                    methodSource.MethodId,
+                    methodSource.MethodName,
+                    methodSource.MethodRevisionNumber,
+                    methodSource.InstrumentModel,
+                    methodSource.MethodType);
+                var snapshot = WorkflowFormulas.Freeze(definition.DefinitionId, id, methodSource.Formula, sources[0].From, analysis, methodBinding);
+                steps.Add(id, new(node.Id, node.Title, node.TypeId, node.TypeVersion,
+                    Processing: new(snapshot.ConfigId, node.Title, snapshot.FormulaRevision, null, null, snapshot)));
+            }
+        }
+
+        if (resolvedFormulas.Count > 0)
+        {
+            issues.AddRange(WorkflowFormulas.CheckSampleFields(resolvedFormulas));
+        }
+
         if (formulas.Count > 0)
         {
-            issues.AddRange(WorkflowFormulas.CheckSampleFields(formulas));
             foreach (var (id, formula) in formulas)
             {
-                var sources = definition.Bindings.Where(b => b.To.NodeId == id && b.To.PortId == "spectrum" &&
-                    b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
-                    order.TryGetValue(id, out var to) && from < to).ToArray();
+                var sources = UpstreamSpectrumSources(definition, order, id);
                 var source = sources.Length == 1 ? steps.GetValueOrDefault(sources[0].From.NodeId) : null;
                 var analysis = formulaValidator.Analyze(id, formula, source?.Scan);
                 // Binding, ordering and method lookup failures already identify the missing source.
@@ -118,15 +202,22 @@ internal static class WorkflowDefinitionRules
                 order.OrderBy(pair => pair.Value).Select(pair => steps[pair.Key]).ToArray(),
                 definition.Bindings,
                 WorkflowFormulas.FormatVersion,
-                formulas.Values.SelectMany(formula => formula.NumericVariables)
+                resolvedFormulas.Values.SelectMany(formula => formula.NumericVariables)
                     .DistinctBy(field => field.Name, StringComparer.Ordinal).ToArray()), issues)
             : (null, issues);
     }
 
+    private static WorkflowBinding[] UpstreamSpectrumSources(WorkflowDefinition definition, Dictionary<string, int> order, string nodeId) =>
+        definition.Bindings.Where(b => b.To.NodeId == nodeId && b.To.PortId == "spectrum" &&
+            b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
+            order.TryGetValue(nodeId, out var to) && from < to).ToArray();
+
     private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition,
-        out Dictionary<string, WorkflowFormula> formulas)
+        out Dictionary<string, WorkflowFormula> formulas,
+        out Dictionary<string, MethodProcessingNodeConfig> methodBindings)
     {
         formulas = new(StringComparer.Ordinal);
+        methodBindings = new(StringComparer.Ordinal);
         List<WorkflowIssue> issues = [];
         if (definition is null || definition.SchemaVersion != 1 || definition.DefinitionId != ChiantiWorkflow.DefinitionId ||
             !IsDraftText(definition.Title) || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
@@ -147,7 +238,7 @@ internal static class WorkflowDefinitionRules
                 issues.Add(new("UnknownNodeType", "此工作流不支持该节点类型。", NodeId: node.Id));
             }
             else if (!IsDraftText(node.Title) || string.IsNullOrWhiteSpace(node.TypeVersion) || node.TypeVersion.Contains('\0') ||
-                !HasConfigShape(node, formulas))
+                !HasConfigShape(node, formulas, methodBindings))
             {
                 issues.Add(new("InvalidNodeParameters", "提供节点名称、类型版本及匹配的参数字段。", NodeId: node.Id));
             }
@@ -182,11 +273,19 @@ internal static class WorkflowDefinitionRules
 
     private static bool IsDraftText(string? value) => value is not null && !value.Contains('\0');
 
-    private static bool HasConfigShape(WorkflowNode node, Dictionary<string, WorkflowFormula> formulas)
+    private static bool HasConfigShape(WorkflowNode node, Dictionary<string, WorkflowFormula> formulas,
+        Dictionary<string, MethodProcessingNodeConfig> methodBindings)
     {
         if (node.Config.ValueKind != JsonValueKind.Object)
         {
             return false;
+        }
+
+        if (node.TypeId == ChiantiWorkflow.Processing && node.Config.TryGetProperty("sourceMode", out _))
+        {
+            if (!TryReadMethodProcessingConfig(node.Config, out var parsed)) return false;
+            methodBindings.Add(node.Id, parsed);
+            return true;
         }
 
         if (node.TypeId == ChiantiWorkflow.Processing && !node.Config.TryGetProperty("configId", out _))
@@ -205,6 +304,26 @@ internal static class WorkflowDefinitionRules
             ChiantiWorkflow.Register => !node.Config.EnumerateObject().Any(),
             _ => false,
         };
+    }
+
+    private static bool TryReadMethodProcessingConfig(JsonElement config, out MethodProcessingNodeConfig parsed)
+    {
+        parsed = default!;
+        var count = config.EnumerateObject().Count();
+        if (count is < 1 or > 2 || !IsValidStringField(config, "sourceMode", allowNull: false))
+            return false;
+        var mode = config.GetProperty("sourceMode").GetString();
+        if (mode is not ("default" or "explicit"))
+            return false;
+        string? revisionId = null;
+        if (count == 2)
+        {
+            if (!IsValidStringField(config, "methodRevisionId", allowNull: true))
+                return false;
+            revisionId = config.GetProperty("methodRevisionId").GetString();
+        }
+        parsed = new(mode, revisionId);
+        return true;
     }
 
     private static bool HasManualConfigShape(JsonElement config)

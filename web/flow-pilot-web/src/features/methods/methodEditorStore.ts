@@ -48,7 +48,7 @@ import {
 export const nativeScanModel = 'Lambda 35 Peak';
 export const newMethodModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365'] as const;
 export const isNewMethodModel = (model: string) => newMethodModels.some(candidate => candidate === model);
-const scanModels = [...newMethodModels, 'Lambda 45'] as const;
+const scanModels = newMethodModels;
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
@@ -788,8 +788,76 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, capab
 export interface SaveMethodCopyInput extends DraftDestination {
   name: string;
   description: string;
+  targetModel?: (typeof newMethodModels)[number];
   omitCalibrationResponses?: boolean;
   omitScanBaselines?: boolean;
+}
+
+const defaultReferenceScanAcquisition = {
+  startWavelengthNm: 200,
+  endWavelengthNm: 400,
+  intervalNm: 1,
+  speedNmPerMin: 480,
+  measurementMode: 'Absorbance',
+  slitBandwidthNm: 1,
+  uvLampEnabled: true,
+  visibleLampEnabled: true,
+  lampSwitchWavelengthNm: 319.2,
+};
+
+export function adaptConfigurationForModel(
+  configuration: WavelengthScanMethodDetail['configuration'],
+  targetModel: (typeof newMethodModels)[number],
+): { configuration: EditableMethodConfiguration; droppedItems: string[] } {
+  if (configuration.instrumentModel === targetModel) {
+    return { configuration: configuration as EditableMethodConfiguration, droppedItems: [] };
+  }
+  const droppedItems: string[] = [];
+  let next = { ...configuration, instrumentModel: targetModel } as EditableMethodConfiguration;
+
+  if (next.methodType === 'Scan') {
+    const switchingToNative = targetModel === nativeScanModel && Boolean(next.referenceAcquisition);
+    const switchingToReference = targetModel !== nativeScanModel && Boolean(next.acquisition);
+    if (switchingToNative) {
+      droppedItems.push('Reference scan profile (reset to Lambda 35 Peak defaults)');
+      const { referenceAcquisition: _ref, ...rest } = next;
+      next = { ...rest, acquisition: { ...defaultParameters } } as EditableMethodConfiguration;
+    } else if (switchingToReference) {
+      droppedItems.push('Native scan profile (reset to reference scan defaults)');
+      const { acquisition: _acq, ...rest } = next;
+      next = { ...rest, referenceAcquisition: { ...defaultReferenceScanAcquisition } } as EditableMethodConfiguration;
+    }
+  }
+
+  if (next.accessories) {
+    const nextAccessories = { ...next.accessories };
+    if (nextAccessories.peltier) {
+      droppedItems.push('Peltier temperature control');
+      delete nextAccessories.peltier;
+    }
+    if (nextAccessories.legacyAutoSampler) {
+      droppedItems.push('Legacy AutoSampler');
+      delete nextAccessories.legacyAutoSampler;
+    }
+    if (nextAccessories.sipper) {
+      droppedItems.push('Sipper');
+      delete nextAccessories.sipper;
+    }
+    if (nextAccessories.stirrer) {
+      droppedItems.push('Stirrer');
+      delete nextAccessories.stirrer;
+    }
+    if (nextAccessories.linearCellChanger) {
+      droppedItems.push('Linear Cell Changer');
+      delete nextAccessories.linearCellChanger;
+    }
+    next = {
+      ...next,
+      accessories: Object.keys(nextAccessories).length > 0 ? nextAccessories : undefined,
+    } as EditableMethodConfiguration;
+  }
+
+  return { configuration: next, droppedItems };
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -1828,6 +1896,7 @@ export function createMethodEditorController(
         ? await api.create(pendingFirstSave.payload, ...(freshBlankScan ? [(detail: WavelengthScanMethodDetail) => { directPost = detail; }] as const : []))
         : await api.saveDraft(methodId, {
             expectedDraftVersion: submittedDraftVersion,
+            expectedLibraryVersion: state.detail?.libraryVersion,
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration!,
@@ -2106,10 +2175,6 @@ export function createMethodEditorController(
     }
 
     const submittedDetail = state.detail;
-    if (!submittedDetail.acquisitionType) {
-      store.setState({ actionError: i18n.t('methods:store.publishOffline') });
-      return null;
-    }
     const submittedDraftVersion = submittedDetail.draftVersion;
     const submittedEditSeq = state.editSeq;
 
@@ -2123,7 +2188,7 @@ export function createMethodEditorController(
     try {
       if (pendingPublication?.methodId !== methodId || pendingPublication.draftVersion !== submittedDraftVersion)
         pendingPublication = { methodId, draftVersion: submittedDraftVersion, requestId: crypto.randomUUID() };
-      const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId);
+      const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId, submittedDetail.libraryVersion);
       const refreshed = readEditableDetail(await api.getMethod(methodId));
       pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return revision;
@@ -2334,6 +2399,10 @@ export function createMethodEditorController(
         }
         configuration = { ...configuration, use100Baseline: false, use0Baseline: false };
       }
+      const crossModel = Boolean(input.targetModel && input.targetModel !== configuration.instrumentModel);
+      if (crossModel && input.targetModel) {
+        configuration = adaptConfigurationForModel(configuration, input.targetModel).configuration;
+      }
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
@@ -2351,7 +2420,7 @@ export function createMethodEditorController(
         ...(prepared?.preparedWorkingCopySettingsEdits ? { preparedWorkingCopySettingsEdits: prepared.preparedWorkingCopySettingsEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
-        ...accessoryCommandText(state.fields),
+        ...(crossModel ? {} : accessoryCommandText(state.fields)),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       pendingOrdinaryCopy = {

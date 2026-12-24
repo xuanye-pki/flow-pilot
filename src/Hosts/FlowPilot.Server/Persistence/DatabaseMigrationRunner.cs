@@ -42,69 +42,68 @@ public static class DatabaseMigrationRunner
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        const string ensureHistoryTableSql = """
-            CREATE TABLE IF NOT EXISTS public.schema_migrations (
-                version         text        PRIMARY KEY,
-                checksum_sha256 text        NOT NULL,
-                applied_at_utc  timestamptz NOT NULL DEFAULT now()
-            );
-            """;
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        CommandDefinition Command(string sql, object? args = null) =>
+            new(sql, args, transaction, cancellationToken: cancellationToken);
 
-        await connection.ExecuteAsync(new CommandDefinition(
-            ensureHistoryTableSql,
-            cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        var existingRows = (await connection.QueryAsync<AppliedMigrationRow>(new CommandDefinition(
-            "SELECT version AS Version, checksum_sha256 AS ChecksumSha256 FROM public.schema_migrations;",
-            cancellationToken: cancellationToken)).ConfigureAwait(false))
-            .ToDictionary(row => row.Version, row => row.ChecksumSha256, StringComparer.Ordinal);
-
-        foreach (var script in scripts)
+        // Coordinate different Server machines before inspecting or creating history.
+        await connection.ExecuteAsync(Command("""
+            SET LOCAL synchronous_commit = on;
+            SET LOCAL search_path = pg_catalog, public;
+            SELECT pg_advisory_xact_lock(4729001);
+            """));
+        var hasHistory = await connection.ExecuteScalarAsync<bool>(Command(
+            "SELECT to_regclass('public.schema_migrations') IS NOT NULL"));
+        if (!hasHistory)
         {
-            if (existingRows.TryGetValue(script.Version, out var existingChecksum))
-            {
-                if (!IsMatchingChecksum(existingChecksum, script.Sql))
-                {
-                    throw new InvalidOperationException(
-                        $"Migration '{script.Version}' checksum mismatch: database recorded '{existingChecksum}', embedded script is '{script.ChecksumSha256}'.");
-                }
+            var occupied = await connection.ExecuteScalarAsync<bool>(Command("""
+                SELECT EXISTS (SELECT FROM pg_namespace
+                    WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_')
+                    OR EXISTS (SELECT FROM pg_depend WHERE refclassid = 'pg_namespace'::regclass
+                        AND refobjid = 'public'::regnamespace)
+                    OR EXISTS (SELECT FROM pg_extension WHERE extname <> 'plpgsql');
+                """));
+            if (occupied)
+                throw new InvalidOperationException("Unknown non-empty database. Initialize a new empty Server database.");
 
-                skippedVersions.Add(script.Version);
-                continue;
-            }
-
-            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                await connection.ExecuteAsync(new CommandDefinition(
-                    "SET LOCAL synchronous_commit = on;",
-                    transaction: transaction,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-                await connection.ExecuteAsync(new CommandDefinition(
-                    script.Sql,
-                    transaction: transaction,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-                await connection.ExecuteAsync(new CommandDefinition(
-                    """
-                    INSERT INTO public.schema_migrations (version, checksum_sha256)
-                    VALUES (@Version, @ChecksumSha256);
-                    """,
-                    new { script.Version, script.ChecksumSha256 },
-                    transaction: transaction,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-                appliedVersions.Add(script.Version);
-                logger?.LogInformation("Applied PostgreSQL migration '{Version}'.", script.Version);
-            }
-            catch
-            {
-                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-                throw;
-            }
+            await connection.ExecuteAsync(Command("""
+                CREATE TABLE public.schema_migrations (
+                    version text PRIMARY KEY,
+                    checksum_sha256 text NOT NULL,
+                    applied_at_utc timestamptz NOT NULL DEFAULT now()
+                );
+                """));
         }
+
+        var rows = (await connection.QueryAsync<AppliedMigrationRow>(Command("""
+            SELECT version AS Version, checksum_sha256 AS ChecksumSha256
+            FROM public.schema_migrations ORDER BY version COLLATE "C";
+            """))).ToArray();
+        if (scripts.Count == 0 || (hasHistory && rows.Length == 0) ||
+            !rows.Select(r => r.Version).SequenceEqual(scripts.Take(rows.Length).Select(s => s.Version)))
+            throw new InvalidOperationException("Unknown or legacy migration history. Initialize a new empty Server database.");
+
+        foreach (var row in rows)
+        {
+            var script = scripts[skippedVersions.Count];
+            if (!IsMatchingChecksum(row.ChecksumSha256, script.Sql))
+                throw new InvalidOperationException($"Migration '{script.Version}' checksum mismatch.");
+            skippedVersions.Add(script.Version);
+        }
+
+        foreach (var script in scripts.Skip(rows.Length))
+        {
+            await connection.ExecuteAsync(Command(script.Sql));
+            await connection.ExecuteAsync(Command("""
+                INSERT INTO public.schema_migrations (version, checksum_sha256)
+                VALUES (@Version, @ChecksumSha256);
+                """, new { script.Version, script.ChecksumSha256 }));
+            appliedVersions.Add(script.Version);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        foreach (var version in appliedVersions)
+            logger?.LogInformation("Applied PostgreSQL migration '{Version}'.", version);
 
         return new DatabaseMigrationResult(appliedVersions, skippedVersions);
     }

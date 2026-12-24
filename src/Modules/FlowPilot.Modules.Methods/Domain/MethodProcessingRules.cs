@@ -16,6 +16,16 @@ internal static class MethodProcessingRules
         ["Smooth", "Derivative", "Normalize", "Arithmetic", "Difference", "ConvertX", "ConvertY",
             "Interpolate", "PeakTable", "Equation"];
 
+    internal static IEnumerable<MethodCapability> Capabilities(string model, string tier)
+    {
+        foreach (var type in new[] { "Scan", "ScanningQuant", "WavelengthProgram", "WavelengthQuant", "TimeDrive", "ThermalDenaturation" })
+        {
+            if (type == "ThermalDenaturation" && !MethodThermalRampRules.SupportsOfflineConfiguration(model)) continue;
+            yield return new(model, tier, type, AllTypes.Where(t => Allows(type, false, t)).ToArray(),
+                AllTypes.Where(t => Allows(type, true, t)).ToArray(), MaxSteps);
+        }
+    }
+
     private static bool Allows(string methodType, bool post, string type)
     {
         if (post)

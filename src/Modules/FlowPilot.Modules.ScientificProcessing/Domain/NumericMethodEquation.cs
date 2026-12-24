@@ -24,6 +24,19 @@ internal static class NumericMethodEquation
         return ordinate;
     }
 
+    public static bool IsValidSyntax(string formula)
+    {
+        try
+        {
+            new Parser(formula, true).Read();
+            return true;
+        }
+        catch (FormulaError)
+        {
+            return false;
+        }
+    }
+
     public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
         Evaluate(formula, tree => Calculate(tree, inputs.ToDictionary(input => input.Name, StringComparer.OrdinalIgnoreCase)));
 

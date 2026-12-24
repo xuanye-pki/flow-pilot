@@ -3003,7 +3003,7 @@ describe('methodEditorStore', () => {
     controller.setField('startWavelengthInput', '710');
     resolveReplay(revision);
     expect(await replay).toEqual(revision);
-    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String)]);
+    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String), draft.libraryVersion]);
     expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0]);
     expect(controller.store.getState().detail?.draftVersion).toBe(1);
     expect(controller.store.getState().fields.startWavelengthInput).toBe('710');

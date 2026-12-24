@@ -26,12 +26,22 @@ public sealed record ExpressionStepSnapshot(string ProcessorId, string Processor
     IReadOnlyList<ScalarBinding> Bindings, string Output, string? OutputUnit,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? RegisterResult = null);
 
+public sealed record MethodProcessingSource(
+    string BindingMode,
+    Guid MethodRevisionId,
+    Guid MethodId,
+    string MethodName,
+    int MethodRevisionNumber,
+    string InstrumentModel,
+    string MethodType);
+
 public sealed record ProcessingConfigSnapshot(string ConfigId, string FormulaRevision, string NumericPolicy,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ReferencePathLengthMm,
     IReadOnlyList<ExpressionStepSnapshot> Steps,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FormatVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CalculationSpectrumDeclaration? Spectrum = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CalculationSampleField>? SampleFields = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CalculationSampleField>? SampleFields = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodProcessingSource? MethodSource = null);
 
 public sealed record CalculationReading(int WavelengthNm, double Absorbance, double NormalizedAbsorbance);
 
