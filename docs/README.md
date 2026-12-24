@@ -43,6 +43,7 @@ docs/
 | 查找设计决策 | [11 架构决策目录](architecture/11-decision-catalog.md) |
 | 查找稳定规则编号 | [12 领域与执行不变量](architecture/12-invariants.md) |
 | 前端文档、命令与状态所有权 | [13 前端工作台架构](architecture/13-frontend-workbench.md) |
+| 方法库、版本与数据库设计 | [14 方法库领域模型与数据库设计](architecture/14-method-library.md) |
 
 ## 概念说明与图源
 
