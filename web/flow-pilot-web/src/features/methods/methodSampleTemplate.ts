@@ -46,6 +46,12 @@ export function defaultVolumeKeys(mode: string | null | undefined): SampleDefaul
   }
 }
 
+export function sampleDefaultVolume(template: SampleTemplate, columnId: string): string {
+  const key = defaultVolumeKeys(template.preparationMode).find(id => id === columnId);
+  const value = key && template.formatSettings?.defaultVolumes?.[key];
+  return value == null ? '' : String(value);
+}
+
 export type SamplePreparationColumnId =
   | 'weightMg'
   | 'preparationVolumeMl'

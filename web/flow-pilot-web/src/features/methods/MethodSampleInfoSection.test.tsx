@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getGridApi } from 'ag-grid-community';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -445,17 +446,36 @@ describe('Method Sample Info', () => {
     expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
   });
 
+  it('refreshes read-only dilution volumes when table defaults change without changing rows', async () => {
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const value = { ...template, preparationMode: 'Dilution' };
+    const ui = render(<MethodSampleInfoSection methodType="Scan" value={{ ...value,
+      formatSettings: { defaultVolumes: { aliquotVolumeMl: 2.5, finalVolumeMl: 50 } },
+    }} />);
+    const grid = getGridApi('.ag-root')!;
+    const cell = (colKey: string) => grid.getCellValue({ rowNode: grid.getDisplayedRowAtIndex(0)!, colKey });
+    await waitFor(() => expect(cell('aliquotVolumeMl')).toBe('2.5'));
+    expect(cell('finalVolumeMl')).toBe('50');
+    ui.rerender(<MethodSampleInfoSection methodType="Scan" value={value} />);
+    await waitFor(() => expect(cell('finalVolumeMl')).toBe(''));
+  });
+
   it('updates the preparation inspector and permits only supported row edits', () => {
     const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const onChange = vi.fn();
     const section = (methodType: string, preparationMode: string) =>
-      <MethodSampleInfoSection methodType={methodType} value={{ ...template, preparationMode }} onChange={onChange}
+      <MethodSampleInfoSection methodType={methodType} value={{ ...template, preparationMode,
+        formatSettings: { defaultVolumes: { preparationVolumeMl: 10.5, startingVolumeMl: 2, addedVolumeMl: 0.25 } },
+      }} onChange={onChange}
         locate={{ path: `${SAMPLE_PATH}.rows[0].sampleId`, target: { kind: 'row', id: template.rows[0]!.id, field: 'sampleId' } }} />;
     const ui = render(section('Scan', 'DissolvedSolid'));
     expect(screen.getByRole('textbox', { name: 'Weight (mg)' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Preparation volume (mL)' })).toHaveValue('10.5');
     ui.rerender(section('TimeDrive', 'SubstrateConcentration'));
     expect(screen.queryByRole('textbox', { name: 'Weight (mg)' })).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Starting volume (mL)' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Starting volume (mL)' })).toHaveValue('2');
+    expect(screen.getByRole('textbox', { name: 'Added volume (mL)' })).toHaveValue('0.25');
     expect(onChange).not.toHaveBeenCalled();
     ui.rerender(section('WavelengthQuant', 'DissolvedAndDilution'));
     fireEvent.change(screen.getByRole('textbox', { name: 'Weight (mg)' }), { target: { value: '1.230' } });

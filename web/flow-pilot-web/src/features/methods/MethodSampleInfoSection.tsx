@@ -23,7 +23,7 @@ import { FormInput, FormNumberInput, FormSelect, resolveNumberDraftError } from 
 import {
   addSampleRow, exceedsReplicateCapacity, changeSampleGroup, changeSampleRole, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
-  SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId, sampleFactorVisible, sampleRoleRequiresConcentration, usesPreparedConcentration,
+  SAMPLE_PATH, SAMPLE_TYPES, sampleDefaultVolume, sampleGroupId, sampleFactorVisible, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
@@ -745,7 +745,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             })}
             {!quantified && sampleColumns.filter(item => item.preparation).map(({ id, title, unit }) =>
               input(unit ? `${title} (${unit})` : title, `${activeRowPath}.${id}`, {
-                value: '', disabled: true, onChange: () => {},
+                value: sampleDefaultVolume(template, id), disabled: true, onChange: () => {},
               }))}
             {quantified && (['weightMg', 'preparationVolumeMl'] as const).map(field => {
               const path = activeRowPath + '.dissolvedSolid.' + field;

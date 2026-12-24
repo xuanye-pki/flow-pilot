@@ -1,4 +1,5 @@
 import { Activity } from 'react';
+import { getGridApi } from 'ag-grid-community';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -833,6 +834,10 @@ describe('Format Table workspace', () => {
     fireEvent.change(prepVol, { target: { value: '1000000' } });
     expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     fireEvent.change(prepVol, { target: { value: '10.5' } });
+    const grid = getGridApi('.ag-root')!;
+    await waitFor(() => expect(grid.getCellValue({
+      rowNode: grid.getDisplayedRowAtIndex(0)!, colKey: 'preparationVolumeMl',
+    })).toBe('10.5'));
     await user.click(screen.getByRole('checkbox', { name: 'Require complete' }));
     await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledWith(

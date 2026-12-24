@@ -15,7 +15,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, sampleDefaultVolume, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -215,7 +215,11 @@ export function MethodSampleGrid({
         onInspectColumn(key);
         return true;
       } : undefined,
-      valueGetter: ({ data }) => effective ? (data ? effectiveConcentrations?.[data.id] : undefined) : rowValue(data, key),
+      valueGetter: ({ data }) => {
+        if (effective) return data ? effectiveConcentrations?.[data.id] : undefined;
+        if (definition.preparation && !quantified) return sampleDefaultVolume(template, key);
+        return rowValue(data, key);
+      },
       valueFormatter: ({ data, value }) => {
         if (needsConcentration(data)) return t('common.required');
         if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;
