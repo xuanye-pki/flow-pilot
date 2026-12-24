@@ -124,10 +124,16 @@ public sealed class MpWavelengthScanMethodRulesTests
     [Fact]
     public void PercentTransmittanceMethodIsEnabledInCapabilitiesAndPassesValidationWithPercentTUnit()
     {
+        var absCap = Assert.Single(
+            MpWavelengthScanMethodRules.Capabilities.MeasurementModes,
+            m => m.Value == WavelengthScanMethodConstants.AbsorbanceMode);
+        Assert.Equal("Absorbance (A)", absCap.Label);
+
         var cap = Assert.Single(
             MpWavelengthScanMethodRules.Capabilities.MeasurementModes,
             m => m.Value == WavelengthScanMethodConstants.PercentTransmittanceMode);
         Assert.True(cap.Enabled);
+        Assert.Equal("Transmittance (%T)", cap.Label);
         Assert.Equal("%T", cap.Unit);
         Assert.Equal("%T", MpWavelengthScanMethodRules.ResolveResultUnit(WavelengthScanMethodConstants.PercentTransmittanceMode));
 
