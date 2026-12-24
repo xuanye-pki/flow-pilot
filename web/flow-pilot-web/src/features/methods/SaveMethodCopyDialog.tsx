@@ -1,12 +1,13 @@
+import { FormTextField } from '../../shared/ui/form';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
-import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, WavelengthScanMethodDetail } from './methodApi';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
-import { preparedSampleSaveAsRetryNotice, type DraftDestination, type SaveMethodCopyInput } from './methodEditorStore';
+import { adaptConfigurationForModel, isNewMethodModel, nativeScanModel, newMethodModels, preparedSampleSaveAsRetryNotice, type DraftDestination, type SaveMethodCopyInput } from './methodEditorStore';
 import { StagedMethodFolder } from './StagedMethodFolder';
 
 interface Props {
@@ -47,6 +48,13 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
   const [copyScanBaselines, setCopyScanBaselines] = useState(true);
   const [name, setName] = useState(`${workingName.trim().slice(0, 195)}_Copy`);
   const [description, setDescription] = useState(workingDescription);
+  const canChangeModel = !retarget && !recovering && !preparedSampleOnly && !manualDormantCopy;
+  const sourceModel = isNewMethodModel(detail.configuration.instrumentModel)
+    ? detail.configuration.instrumentModel as (typeof newMethodModels)[number]
+    : nativeScanModel;
+  const [targetModel, setTargetModel] = useState<(typeof newMethodModels)[number]>(sourceModel);
+  const crossModel = canChangeModel && targetModel !== detail.configuration.instrumentModel;
+  const droppedItems = crossModel ? adaptConfigurationForModel(detail.configuration, targetModel).droppedItems : [];
   const [source] = useState(() => ({ methodId: detail.methodId, version: detail.draftVersion }));
   const dialogId = useId();
   const sourceCurrent = detail.methodId === source.methodId && detail.draftVersion === source.version;
@@ -98,6 +106,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       if (destination === undefined) return;
       onSave({
         name: name.trim(), description: description.trim(),
+        ...(crossModel ? { targetModel } : {}),
         ...(canOmitCalibrationResponses && !copyCalibrationResponses ? { omitCalibrationResponses: true } : {}),
         ...(canOmitScanBaselines && !copyScanBaselines ? { omitScanBaselines: true } : {}),
         ...(stageFolder ? { newFolder: { name: newFolderName.trim(), parentFolderId: destination } } : { folderId: destination }),
@@ -131,10 +140,24 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
             ? <Typography role="status" variant="caption">{t('dialogs.saveCopy.checkingSource')}</Typography>
             : sourceFolder.isError && <Alert severity="error"
               action={<Button onClick={() => void sourceFolder.refetch()}>{t('dialogs.saveCopy.retryCheck')}</Button>}>{t('dialogs.saveCopy.checkSourceFailed')}</Alert>}
-        <TextField label={t('dialogs.saveCopy.nameLabel')} autoFocus fullWidth size="small" required value={name}
+        <FormTextField label={t('dialogs.saveCopy.nameLabel')} autoFocus fullWidth size="small" required value={name}
           disabled={busy} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
-        <TextField label={t('dialogs.saveCopy.descriptionLabel')} fullWidth size="small" multiline rows={3} value={description}
+        <FormTextField label={t('dialogs.saveCopy.descriptionLabel')} fullWidth size="small" multiline rows={3} value={description}
           disabled={busy} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
+        {canChangeModel && <FormTextField select label={t('dialogs.saveCopy.targetModelLabel')} fullWidth size="small" value={targetModel}
+          disabled={busy} onChange={event => {
+            const value = event.target.value;
+            if (isNewMethodModel(value)) setTargetModel(value as (typeof newMethodModels)[number]);
+          }}>
+          {newMethodModels.map(candidate => (
+            <MenuItem key={candidate} value={candidate} disabled={detail.methodType === 'ThermalDenaturation' && candidate === nativeScanModel}>
+              {candidate}
+            </MenuItem>
+          ))}
+        </FormTextField>}
+        {droppedItems.length > 0 && <Alert severity="warning">
+          {t('dialogs.saveCopy.crossModelAdjusted', { items: droppedItems.join(', ') })}
+        </Alert>}
         <Typography variant="body2" color="text.secondary">
           {t('dialogs.saveCopy.sourceSummary', { code: detail.methodCode, version: detail.draftVersion })}
         </Typography>

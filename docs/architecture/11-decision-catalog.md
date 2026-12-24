@@ -18,8 +18,8 @@
 | ADR-008 | 已确认 | Completed WorkflowInstance 为终态；后续重新分析使用独立 ReprocessingSession，不修改历史执行。 |
 | ADR-009 | 已确认 | 允许从其他工作流、历史记录和外部导入绑定兼容且授权的 Artifact；支持扫描一次、多次调整处理配置的开发方式。 |
 | ADR-010 | 已确认 | 自动正式计算和预览/手动提交使用同一引擎；预览为临时数据、无正式下游副作用。 |
-| ADR-011 | 已确认 | 每次实际 Acquisition 独占一个不可变采集 MethodSnapshot，即使参数内容相同也不共享快照身份；当前 MethodConfiguration 可变；明确不引入 MethodDraft。 |
-| ADR-012 | 已确认 | 方法开发工作空间可独立于工作流生命周期；不增加 MethodDraft 实体。 |
+| ADR-011 | 草稿部分修订 | 每次实际 Acquisition 独占一个不可变采集 MethodSnapshot，即使参数内容相同也不共享快照身份。按[方法库决策](../adr/0006-method-configuration-and-publication.md)，当前配置在一份可选草稿中编辑。 |
+| ADR-012 | 已澄清 | 方法开发工作空间可独立于工作流生命周期。草稿属于 Method，单独存储，无独立聚合身份。 |
 | ADR-013 | 已确认并明确首发口径 | 方法绑定可为 Fixed / CurrentConfig / ExplicitUpdate；不静默影响其他工作流；设备命令前冻结有效参数。 首发绑定策略由设计者逐项配置；启动时选择和核验，已受理的实际采集使用冻结依据。 |
 | ADR-014 | 已确认 | 采集 MethodSnapshot 与正式计算 ProcessingConfigSnapshot 分离，各记录其真实配置；计算可产生多个 Artifact；预览临时。 |
 | ADR-015 | 已确认 | 处理配置按明确定义的覆盖关系解析：MethodDefault < ExecutionContext < SampleOverride < CalculationOverride；动态字段不得隐式覆盖配置。 |
@@ -40,7 +40,7 @@
 | ADR-030 | 已确认 | 统一 SpectrumArtifact；规则/显式坐标、信号语义；对齐策略明确（严格、交集、参考/自定义网格、插值等），默认不外推；原始数据不可变。与 ADR-052 一致解释。 |
 | ADR-031 | 已确认 | 内部中间数据可临时存在；跨异步/重启/人工边界按需物化；逻辑输出槽与不可变 ArtifactId 分离；先可靠数据后提交引用，CAS 和必要通知；保护证据，清理无保护普通中间数据。 |
 | ADR-032 | 已确认 | Workflow Runtime 负责物理、人工、调度；ProcessingPipeline 是单 CalculationExecution 内的纯科学 DAG；内部步骤不强制 NodeExecution，整体输出原子提交。 |
-| ADR-033 | 已确认 | Pipeline 可内联或固定版本模板；实际解析内容写入 ProcessingConfigSnapshot；MVP 优先内联；不新增 MethodDraft。 |
+| ADR-033 | 已澄清 | Pipeline 可内联或固定版本模板，实际解析内容写入 ProcessingConfigSnapshot。MVP 优先内联，处理管线不单设方法草稿。 |
 | ADR-034 | 已确认 | 支持配置/绑定/表达式选择已知 pipeline 变体；显式选择，Unknown/Error 不静默回退；冻结实际选中配置，不修改主工作流拓扑。 |
 | ADR-035 | 已确认 | 稳定公开端口契约，Required/Optional；区分空集合、Absent、Pending、Failed、Stale；原子更新完整输出清单，防止旧可选输出残留。 |
 | ADR-036 | 首发固定集合；动态封闭后移 | Required/Optional 与 Single/Collection 是不同维度；成员键区分 Artifact 身份，正式集合计算固定实际成员及接受清单；通用动态准入/封闭不要求首发实现。 |

@@ -49,8 +49,9 @@ public sealed partial class MethodApiTests
         Assert.Equal(signal, after["configuration"]!["quant"]!["signalStartNm"]!.GetValue<string>());
         Assert.Equal("200.00", after["configuration"]!["quant"]!["basePoint1Nm"]!.GetValue<string>());
         using var publication = await fresh.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
-        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+        Assert.Equal(HttpStatusCode.Created, publication.StatusCode);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
     }
 
     [FolderDeleteAcceptanceFact]

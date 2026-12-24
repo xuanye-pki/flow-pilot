@@ -30,6 +30,14 @@ export type MethodFolderPermissions = Schemas['MethodFolderPermissions'];
 export type MethodFolderDeleteImpact = Schemas['MethodFolderDeleteImpact'];
 export type MethodArchivePreview = Schemas['MethodArchivePreview'];
 export type ArchiveMethodRequest = Schemas['ArchiveMethodRequest'];
+export type MethodLifecycleAction = 'lock' | 'unlock' | 'review' | 'approve';
+export type MethodLifecycleEvent = Schemas['MethodLifecycleEvent'];
+export type MethodLifecycleTransitionRequest = Schemas['MethodLifecycleTransitionRequest'];
+export type MethodLifecycleTransitionResponse = Schemas['MethodLifecycleTransitionResponse'];
+export type MethodLifecycleConflict = Schemas['MethodLifecycleConflict'];
+export type MethodBaselineCorrectionSettings = Schemas['MethodBaselineCorrectionSettings'];
+export type MethodOutputOptionsSettings = Schemas['MethodOutputOptionsSettings'];
+export type MethodSopSettings = Schemas['MethodSopSettings'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -98,11 +106,13 @@ async function runMethodCommand<T>(
       if (error.status === 409 && typeof extensions?.currentDraftVersion === 'number') {
         const currentDraft = isRecord(extensions.currentDraft)
           ? (extensions.currentDraft as unknown as WavelengthScanMethodDetail)
-          : undefined;
+          : isRecord(extensions.currentMethod)
+            ? (extensions.currentMethod as unknown as WavelengthScanMethodDetail)
+            : undefined;
         throw new MethodCommandError(
           error.status,
           error.code,
-          i18n.t('methods:api.draftVersionConflict', { version: extensions.currentDraftVersion }),
+          error.problem?.message ?? i18n.t('methods:api.draftVersionConflict', { version: extensions.currentDraftVersion }),
           [],
           extensions.currentDraftVersion,
           currentDraft,
@@ -175,9 +185,20 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
     },
     browseLibrary: async (query: MethodLibraryQuery): Promise<MethodLibraryPage> =>
       runMethodCommand(http.GET('/api/methods/library', { params: { query } })),
+    restoreMethod: async (methodId: string, body: Schemas['RestoreMethodRequest']) => {
+      await http.POST('/api/methods/{methodId}/restore', { params: { path: { methodId } }, body });
+    },
+    deleteUnpublished: async (methodId: string, expectedLibraryVersion: number) => {
+      await http.DELETE('/api/methods/{methodId}/unpublished', { params: { path: { methodId }, query: { expectedLibraryVersion } } });
+    },
+    moveMethods: async (body: Schemas['MoveMethodsRequest']) => {
+      await http.POST('/api/methods/move', { body });
+    },
     setFavorite: async (methodId: string, isFavorite: boolean): Promise<void> => {
       await http.PUT('/api/methods/{methodId}/favorite', { params: { path: { methodId } }, body: { isFavorite } });
     },
+    methodCapabilities: async (): Promise<Schemas['MethodCapability'][]> =>
+      runMethodCommand(http.GET('/api/methods/capabilities')),
     listFolders: async (): Promise<MethodFolder[]> => runMethodCommand(http.GET('/api/methods/folders')),
     createFolder: async (name: string, parentFolderId: string | null): Promise<MethodFolder> =>
       runMethodCommand(http.POST('/api/methods/folders', { body: { name, parentFolderId } })),
@@ -191,6 +212,12 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.GET('/api/methods/folders/{folderId}/deletion-preview', { params: { path: { folderId } } })),
     deleteFolder: async (folderId: string, reassignFolderId: string | null, expectedImpact: MethodFolderDeleteImpact): Promise<MethodFolderDeleteImpact> =>
       runMethodCommand(http.DELETE('/api/methods/folders/{folderId}', { params: { path: { folderId } }, body: { reassignFolderId, expectedImpact } })),
+    editRevision: async (methodId: string, body: Schemas['EditRevisionRequest']): Promise<void> => {
+      await http.POST('/api/methods/{methodId}/draft/from-revision', { params: { path: { methodId } }, body });
+    },
+    discardDraft: async (methodId: string, body: Schemas['DiscardDraftRequest']): Promise<void> => {
+      await http.POST('/api/methods/{methodId}/draft/discard', { params: { path: { methodId } }, body });
+    },
     getMethodArchivePreview: async (methodId: string): Promise<MethodArchivePreview> =>
       runMethodCommand(http.GET('/api/methods/{methodId}/archive-preview', { params: { path: { methodId } } })),
     archiveMethod: async (methodId: string, body: ArchiveMethodRequest): Promise<Schemas['MethodArchiveReceipt']> =>
@@ -246,10 +273,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       runMethodCommand(http.POST('/api/methods/validate', { body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
     previewCalibration: async (payload: ValidateMethodPayload, signal: AbortSignal): Promise<MethodValidationResult> =>
       runMethodCommand(http.POST('/api/methods/validate', { headers: methodEditorHeaders, body: payload, signal, bodySerializer: () => serializeScanningQuantDraft(payload) })),
-    publish: async (methodId: string, expectedDraftVersion: number, requestId: string): Promise<WavelengthScanMethodRevision> =>
+    publish: async (methodId: string, expectedDraftVersion: number, requestId: string, expectedLibraryVersion?: number | null): Promise<WavelengthScanMethodRevision> =>
       withReceipt(
         () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
-          headers: methodEditorHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId },
+          headers: methodEditorHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId, expectedLibraryVersion },
         })),
         () => getPublishReceipt(requestId),
       ),
@@ -263,9 +290,21 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       });
       return requireData(data);
     },
+    transitionLifecycle: async (
+      methodId: string,
+      payload: MethodLifecycleTransitionRequest,
+    ): Promise<MethodLifecycleTransitionResponse> =>
+      runMethodCommand(http.POST('/api/methods/{methodId}/lifecycle', {
+        params: { path: { methodId } },
+        body: payload,
+      })),
+    listLifecycleEvents: async (methodId: string): Promise<MethodLifecycleEvent[]> =>
+      runMethodCommand(http.GET('/api/methods/{methodId}/lifecycle-events', {
+        params: { path: { methodId } },
+      })),
   };
 }
 
 type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type OptionalMethodCommands = 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration';
+type OptionalMethodCommands = 'restoreMethod' | 'deleteUnpublished' | 'moveMethods' | 'methodCapabilities' | 'editRevision' | 'discardDraft' | 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration' | 'transitionLifecycle' | 'listLifecycleEvents';
 export type MethodApiClient = Omit<FullMethodApiClient, OptionalMethodCommands> & Partial<Pick<FullMethodApiClient, OptionalMethodCommands>>;

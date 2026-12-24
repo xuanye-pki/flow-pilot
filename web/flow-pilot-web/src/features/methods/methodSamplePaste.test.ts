@@ -22,6 +22,16 @@ function setup() {
   return { template, columns: samplePasteColumns(template, false, true), makeId: () => String(id++) };
 }
 
+it('pastes dilution overrides on the selected row and keeps the table defaults', () => {
+  const { template, makeId } = setup();
+  template.preparationMode = 'Dilution';
+  template.formatSettings = { defaultVolumes: { aliquotVolumeMl: 2, finalVolumeMl: 50 } };
+  const result = planSamplePaste(template, '3.400\t60', samplePasteColumns(template, false, true),
+    { rowId: 'existing', columnId: 'aliquotVolumeMl' }, makeId);
+  expect(result.template.rows[0]?.preparationOverrides).toEqual({ aliquotVolumeMl: '3.400', finalVolumeMl: '60' });
+  expect(result.template.formatSettings?.defaultVolumes).toEqual({ aliquotVolumeMl: 2, finalVolumeMl: 50 });
+});
+
 describe('explicit sample identity paste recovery', () => {
   const raw = 'Factor\tSample\nUnknown-01\tBlank';
   const anchor = { rowId: 'existing', columnId: 'sampleId' };
@@ -175,11 +185,11 @@ describe('sample paste', () => {
 
   it('maps headers by unique names, preserves exact numbers, skips bad cells and extends rows once', () => {
     const { template, columns, makeId } = setup();
-    const text = 'Batch,Factor,Sample ID,Path length (mm),Comments\nqc,nope,Base,1.0500,"note, with comma"\nRoutine,1.2500,Second,2.00,';
+    const text = 'Batch,Factor,Sample ID,Path length (mm),Description\nqc,nope,Base,1.0500,"note, with comma"\nRoutine,1.2500,Second,2.00,';
     const plan = planSamplePaste(template, text, columns, { rowId: 'existing', columnId: 'factor' }, makeId);
     expect(plan.issues).toEqual([expect.objectContaining({ sourceRow: 2, sourceColumn: 2, rowId: 'existing', columnId: 'factor' })]);
     expect(plan.template.rows).toEqual([
-      sample('existing', 'Base', { comments: 'note, with comma', values: { batch: 'QC', path: '1.0500' } }),
+      sample('existing', 'Base', { description: 'note, with comma', values: { batch: 'QC', path: '1.0500' } }),
       sample('100', 'Second', { factor: '1.2500', values: { batch: 'Routine', path: '2.00' } }),
     ]);
     expect(plan.addedRows).toBe(1);
@@ -188,11 +198,11 @@ describe('sample paste', () => {
 
   it('maps headerless data from the focused UUID and column; explicit empty clears but does not synthesize missing values', () => {
     const { template, columns, makeId } = setup();
-    const plan = planSamplePaste(template, '1.030\tquoted note\t\n1.2500\tnew row', columns,
+    const plan = planSamplePaste(template, '1.030\t\n1.2500\tQC', columns,
       { rowId: 'existing', columnId: 'factor' }, makeId);
     expect(plan.template.rows).toEqual([
-      sample('existing', 'Base', { factor: '1.030', comments: 'quoted note', values: { batch: null } }),
-      sample('100', 'Sample_1', { factor: '1.2500', comments: 'new row' }),
+      sample('existing', 'Base', { factor: '1.030', values: { batch: null } }),
+      sample('100', 'Sample_1', { factor: '1.2500', values: { batch: 'QC' } }),
     ]);
   });
 
@@ -251,9 +261,9 @@ describe('sample paste', () => {
   it('shares repeat-group identity, reports conflicting names, and moves no unrelated rows', () => {
     const { template, columns, makeId } = setup();
     template.rows.push(sample('another', 'Other'), sample('repeat', 'Base', { groupId: 'existing' }));
-    const plan = planSamplePaste(template, 'Sample ID,Comments\nNew group,first\nOther,ordinary\nConflicting,second', columns,
+    const plan = planSamplePaste(template, 'Sample ID,Description\nNew group,first\nOther,ordinary\nConflicting,second', columns,
       { rowId: 'existing' }, makeId);
-    expect(plan.template.rows.map((row) => [row.id, row.sampleId, row.comments])).toEqual([
+    expect(plan.template.rows.map((row) => [row.id, row.sampleId, row.description])).toEqual([
       ['existing', 'New group', 'first'], ['another', 'Other', 'ordinary'], ['repeat', 'New group', 'second'],
     ]);
     expect(plan.issues[0]).toMatchObject({ rowId: 'repeat', columnId: 'sampleId' });

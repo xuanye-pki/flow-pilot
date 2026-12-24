@@ -143,8 +143,8 @@ describe('processing configuration', () => {
     };
     const view = render(<ProcessingChainSection {...props}
       locate={{ path: 'configuration.processing.preProcessChain[1].name', target: { kind: 'step', id: bad.id, field: 'name' } }} />);
-    expect(screen.getByRole('textbox', { name: 'Step name' })).toHaveValue('');
-    expect(screen.getByRole('textbox', { name: 'Step name' })).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: 'Step name' })).not.toBeInTheDocument();
+    expect(document.activeElement).toHaveAttribute('data-processing-step', bad.id);
     view.rerender(<ProcessingChainSection {...props}
       locate={{ path: 'configuration.processing.preProcessChain[1].parameters', target: { kind: 'step', id: bad.id, field: 'parameters' } }} />);
     expect(screen.getByLabelText('Step Parameters')).toHaveFocus();
@@ -295,8 +295,7 @@ describe('processing configuration', () => {
     expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
     await user.keyboard('{Escape}');
     expect(onChange).not.toHaveBeenCalled();
-    const stepName = screen.getByRole('textbox', { name: 'Step name' });
-    await user.type(stepName, ' revised');
+    await user.click(screen.getByRole('checkbox', { name: /^Enable / }));
     expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual(saved.parameters);
     onChange.mockClear();
     await user.click(unit);
@@ -330,7 +329,7 @@ describe('processing configuration', () => {
     const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
     render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
       scanOrdinate="%T" value={{ preProcessChain: [later], postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
-    const actions = () => screen.getByRole('button', { name: 'Actions for Existing conversion' });
+    const actions = () => screen.getByRole('button', { name: 'Actions for Convert Y' });
     await user.click(actions());
     await user.click(screen.getByRole('menuitem', { name: 'Insert step before…' }));
     await user.click(await screen.findByRole('menuitem', { name: /^Convert Y$/u }));
@@ -346,6 +345,7 @@ describe('processing configuration', () => {
     expect(original).toEqual(later);
     expect(copy?.parameters).toEqual(later.parameters);
     expect(copy?.id).not.toBe(later.id);
+    expect(copy).not.toHaveProperty('name');
   });
 
   it.each([
@@ -372,7 +372,7 @@ describe('processing configuration', () => {
     render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
       scanOrdinate="A" value={{ preProcessChain: [earlier, conversion], postProcessChain: [] }}
       fieldErrors={{}} onChange={onChange} />);
-    await user.click(screen.getByRole('button', { name: /^2\. Later Y conversion/u }));
+    await user.click(screen.getByRole('button', { name: /^2\. Convert Y/u }));
     await user.click(screen.getByRole('button', { name: 'Add Step' }));
     await user.click(screen.getByRole('menuitem', { name: /^Convert Y$/u }));
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -452,7 +452,7 @@ describe('processing configuration', () => {
       const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
       render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
         value={{ preProcessChain: before, postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
-      await user.click(screen.getByRole('button', { name: /^(?:1|2)\. Convert X /u }));
+      await user.click(screen.getByRole('button', { name: new RegExp(`^${before.length}[.] Convert X `, 'u') }));
       await user.click(screen.getByRole('button', { name: 'Add Step' }));
       await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
       expect(onChange).toHaveBeenCalledTimes(1);
@@ -493,7 +493,7 @@ describe('processing configuration', () => {
     const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
     render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
       value={{ preProcessChain: [later], postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
-    const actions = () => screen.getByRole('button', { name: 'Actions for Existing X conversion' });
+    const actions = () => screen.getByRole('button', { name: 'Actions for Convert X' });
     await user.click(actions());
     await user.click(screen.getByRole('menuitem', { name: 'Insert step before…' }));
     await user.click(await screen.findByRole('menuitem', { name: /^Convert X$/u }));
@@ -507,6 +507,7 @@ describe('processing configuration', () => {
     expect(original).toEqual(later);
     expect(copy?.parameters).toEqual(later.parameters);
     expect(copy?.id).not.toBe(later.id);
+    expect(copy).not.toHaveProperty('name');
   });
 
   it('lists only time units for TimeDrive and preserves a legacy wavelength literal until explicit replacement', async () => {
@@ -528,7 +529,7 @@ describe('processing configuration', () => {
     expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
     await user.keyboard('{Escape}');
     expect(onChange).not.toHaveBeenCalled();
-    await user.type(screen.getByRole('textbox', { name: 'Step name' }), ' revised');
+    await user.click(screen.getByRole('checkbox', { name: /^Enable / }));
     expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual(legacy.parameters);
     onChange.mockClear();
     await user.click(unit);
@@ -582,7 +583,7 @@ describe('processing configuration', () => {
     const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
     render(<ProcessingChainSection methodType="TimeDrive" chain="preProcessChain" label="Processing"
       timeAxisUnit="s" value={{ preProcessChain: [next], postProcessChain: [] }} onChange={onChange} fieldErrors={{}} />);
-    await user.click(screen.getByRole('button', { name: 'Actions for Later conversion' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Convert X' }));
     await user.click(screen.getByRole('menuitem', { name: /^Insert step before…$/u }));
     await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
     const steps = onChange.mock.lastCall?.[0].preProcessChain;

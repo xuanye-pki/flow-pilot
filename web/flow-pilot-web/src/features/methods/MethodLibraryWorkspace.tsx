@@ -1,3 +1,6 @@
+import { MethodLibraryActionDialog, type LibraryAction } from './MethodLibraryActionDialog';
+import { processingStepLabel } from './processing/processingChains';
+import { FormTextField } from '../../shared/ui/form';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { setCustomNativeDragPreview } from '@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview';
 import { pointerOutsideOfPreview } from '@atlaskit/pragmatic-drag-and-drop/element/pointer-outside-of-preview';
@@ -6,10 +9,10 @@ import { useTranslation } from 'react-i18next';
 import { getActiveLocale, i18n } from '../../shared/i18n';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack,
-  Divider, InputAdornment, ListSubheader, Snackbar, TextField, Typography,
+  Divider, InputAdornment, ListSubheader, Snackbar, Typography,
 } from '@mui/material';
 import {
-  ArrowDownToLine, Check, CheckCircle2, FilePenLine, Lock, LockOpen, ShieldCheck, ChevronDown, ChevronRight, FolderCheck, ChevronsDownUp, ChevronsUpDown, Copy, Ellipsis, Folder, FolderInput, FolderOpen,
+  ArrowDownToLine, Check, CheckCircle2, ChevronDown, ChevronRight, FolderCheck, ChevronsDownUp, ChevronsUpDown, Copy, Ellipsis, Folder, FolderInput, FolderOpen,
   FolderPlus, GripVertical, PanelLeft, PanelRight, Plus, RotateCcw, Search, SearchX, Star, X, type LucideIcon,
 } from 'lucide-react';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
@@ -28,6 +31,7 @@ import { MethodArchiveDialog, type ArchiveSessionState } from './MethodArchiveDi
 import { folderChain, folderPath, methodFoldersKey, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
 import { rememberFolder, type FolderId } from './methodFolderPreferences';
 import { MethodLibraryGrid, type LibraryEntry, type LibrarySort, type MethodGridRow, type SortKey } from './MethodLibraryGrid';
+import { isMethodLifecycleStatus, METHOD_STATUS_KEYS, MethodStatusBadge } from './MethodStatusBadge';
 
 export const methodsListKey = ['methods', 'list'] as const;
 const pageSize = 25;
@@ -40,26 +44,6 @@ function readTabFavorites(): string[] {
   } catch {
     return [];
   }
-}
-const methodStatuses = {
-  draft: { icon: FilePenLine, tone: 'warning' },
-  unlocked: { icon: LockOpen, tone: 'info' },
-  locked: { icon: Lock, tone: 'neutral' },
-  reviewed: { icon: CheckCircle2, tone: 'info' },
-  approved: { icon: ShieldCheck, tone: 'good' },
-} as const;
-
-function MethodStatusBadge({ status = 'draft' }: { status?: string }) {
-  const { t } = useTranslation('methods');
-  if (!Object.hasOwn(methodStatuses, status)) return <span>{status}</span>;
-  const key = status as keyof typeof methodStatuses;
-  const { icon: Icon, tone } = methodStatuses[key];
-  return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: '4px', px: '6px',
-    height: 20, borderRadius: 'var(--wb-radius)', bgcolor: `var(--wb-${tone}-bg)`, color: `var(--wb-${tone})`,
-    border: '1px solid color-mix(in srgb, currentColor 28%, transparent)', fontSize: 12, lineHeight: '16px',
-    fontWeight: 500, whiteSpace: 'nowrap', verticalAlign: 'middle' }}>
-    <Icon size={12} aria-hidden="true" />{t(`library.status.${key}`)}
-  </Box>;
 }
 const toastButton = {
   minHeight: 24, height: 24, px: 1, fontSize: 12, fontWeight: 600,
@@ -321,14 +305,16 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const toggleFolderExpansionLabel = allFoldersExpanded ? t('library.collapseAllFolders') : t('library.expandAllFolders');
   const folderId = folders.some((folder) => folder.folderId === activeFolder) ? activeFolder : null;
   const breadcrumb = folderChain(folders, folderId);
+  const [archived, setArchived] = useState(false);
+  const [action, setAction] = useState<LibraryAction>();
   const browseQuery = useMemo<MethodLibraryQuery>(() => ({
-    Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
+    ArchivedOnly: archived || undefined, Query: query || undefined, SearchMetadata: query ? true : undefined, FolderOnly: !global, FolderId: !global ? folderId ?? undefined : undefined,
     IncludeDescendants: !global && folderId != null ? true : undefined,
-    LifecycleStatus: Object.hasOwn(methodStatuses, status) ? status : undefined,
+    LifecycleStatus: isMethodLifecycleStatus(status) ? status : undefined,
     Status: status === 'unpublished' ? 'draft' : status === 'published' || status === 'modified' ? status : undefined,
     MethodType: type || undefined, FavoritesOnly: onlyFavorites,
     Sort: sort.field, Descending: sort.direction === 'desc', Page: page, PageSize: pageSize,
-  }), [query, global, folderId, type, status, onlyFavorites, sort, page]);
+  }), [archived, query, global, folderId, type, status, onlyFavorites, sort, page]);
   const browseFocusKey = JSON.stringify([scope, browseQuery]);
   const changeSort = useCallback((field: SortKey, keyboardHeader?: HTMLElement) => {
     cancelHeaderFocus();
@@ -378,7 +364,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const byId = new Map(result?.items.map(item => [item.method.methodId, item]));
   const tabOnly = result?.canFavorite === false;
   const isFavorite = (id: string) => tabOnly ? tabFavorites.includes(id) : Boolean(byId.get(id)?.isFavorite);
-  const canFavorite = tabOnly || !!(result?.canFavorite && api.setFavorite);
+  const canFavorite = !archived && (tabOnly || !!(result?.canFavorite && api.setFavorite));
   const canArchive = !!(result?.canArchive && api.archiveMethod && api.getMethodArchivePreview && checkArchiveSession);
   const pageCount = Math.max(1, Math.ceil((result?.totalCount ?? 0) / pageSize));
   useEffect(() => {
@@ -554,7 +540,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       !folderChain(folders, id).some((ancestor) => ancestor.folderId === source.folderId);
   };
   const canDragMethod = (row: WavelengthScanMethodSummary) =>
-    hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
+    !archived && hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
     !working && !menu && !operation && !newOpen && !deletingFolder && !archivingMethod &&
     Number.isSafeInteger(row.libraryVersion) && (row.libraryVersion ?? 0) > 0;
   const canDropMethod = (id: FolderId) => {
@@ -963,29 +949,33 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><PanelLeft size={16} /></IconButton>}
               <Stack component="search" direction="row" sx={{ gap: 0.75, alignItems: 'center', flex: '1 1 400px', minWidth: 0,
                 '@container (max-width: 640px)': { flexBasis: 364 }, '@container (max-width: 430px)': { flexBasis: 300 } }}>
-                <TextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel'), spellCheck: false },
+                <FormTextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel'), spellCheck: false },
                   input: { startAdornment: <InputAdornment position="start"><Search size={14} /></InputAdornment> } }}
                   placeholder={t('library.searchExample')} size="small" value={search}
                   onChange={(event) => { setSearch(event.target.value); setPage(0); }}
                   sx={{ ...compactControl, flex: '1 1 130px', minWidth: 0, maxWidth: 230 }} />
-                <TextField select size="small" value={type} sx={{ ...compactControl, width: 146, flexShrink: 0, '@container (max-width: 640px)': { width: 124 } }}
+                <FormTextField select size="small" value={type} sx={{ ...compactControl, width: 146, flexShrink: 0, '@container (max-width: 640px)': { width: 124 } }}
                   slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.methodTypeFilter') } }} onChange={(event) => { setType(event.target.value); setPage(0); }}>
                   <MenuItem value="">{t('library.allTypes')}</MenuItem>
                   {Object.entries(methodTypeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-                </TextField>
-                <TextField select size="small" value={status} sx={{ ...compactControl, width: 122, flexShrink: 0, '@container (max-width: 640px)': { width: 108 } }}
+                </FormTextField>
+                <FormTextField select size="small" value={status} sx={{ ...compactControl, width: 122, flexShrink: 0, '@container (max-width: 640px)': { width: 108 } }}
                   slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.statusFilter') } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
                   <MenuItem value="">{t('library.allStatuses')}</MenuItem>
                   <ListSubheader>{t('library.methodStatus')}</ListSubheader>
-                  {(Object.keys(methodStatuses) as (keyof typeof methodStatuses)[]).map(value =>
+                  {METHOD_STATUS_KEYS.map(value =>
                     <MenuItem key={value} value={value}><MethodStatusBadge status={value} /></MenuItem>)}
                   <ListSubheader>{t('library.publication')}</ListSubheader>
                   <MenuItem value="unpublished">{t('library.unpublished')}</MenuItem>
                   <MenuItem value="published">{t('library.publishedFilter')}</MenuItem>
                   <MenuItem value="modified">{t('library.modifiedSincePublication')}</MenuItem>
-                </TextField>
+                </FormTextField>
               </Stack>
               <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 0.75 }}>
+                {api.restoreMethod && <Button size="small" aria-pressed={archived} variant={archived ? 'outlined' : 'text'}
+                  onClick={() => { clearDetail(); openQuickView('all'); setArchived(!archived); setPage(0); }}>{t('library.archivedOnly')}</Button>}
+                {!archived && api.moveMethods && rows.length > 1 && <Button size="small"
+                  onClick={() => setAction({ kind: 'moveMany', rows })}>{t('library.moveMany')}</Button>}
                 <Button variant="contained" startIcon={<Plus size={14} />} sx={toolbarButton} disabled={!ready} onClick={() => begin()}>{t('library.newMethod')}</Button>
                 <Divider orientation="vertical" flexItem />
                 <IconButton size="small" aria-label={t(detailsOpen ? 'library.closeDetails' : 'library.details')}
@@ -1095,7 +1085,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                       {feedback?.methodId === detail.methodId && <Typography variant="caption" sx={{ color: 'var(--wb-good)' }}>
                         {t(feedback.restored ? 'library.restored' : 'library.moved')}
                       </Typography>}
-                      {api.moveMethod && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
+                      {!archived && api.moveMethod && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
                         <FolderInput size={13} />
                       </IconButton>}
                     </Stack>
@@ -1120,7 +1110,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                     <Box component="dl" sx={inspectorSection}>
                       <Box><dt>{t('library.samples')}</dt><dd>{config.sampleTemplate?.rows.length ?? t('common.notFilled')}</dd></Box>
                       <Box><dt>{t('library.accessorySummary')}</dt><dd>{enabledAccessories.join(' · ') || t('common.none')}</dd></Box>
-                      <Box><dt>{t('library.processing')}</dt><dd>{activeSteps.map(step => step.name).join(' · ') || t('common.none')}</dd></Box>
+                      <Box><dt>{t('library.processing')}</dt><dd>{activeSteps.map(processingStepLabel).join(' · ') || t('common.none')}</dd></Box>
                     </Box>
                   </Box>}
                 </>}
@@ -1160,13 +1150,17 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         }}>{cloneUnavailableReason ? t('library.cloneMethodDisabled', { reason: cloneUnavailableReason }) : t('library.cloneMethod')}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>{t('library.goToFolder')}</MenuItem>}
-        {menuMethod && api.moveMethod && ready &&
+        {menuMethod && !archived && api.moveMethod && ready &&
           <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>{t('common.move')}</MenuItem>}
         {menuMethod && canFavorite && <MenuItem disabled={favoriteMutation.isPending}
           onClick={() => { setMenu(undefined); toggleFavorite(menuMethod.methodId); }}>
           {t(isFavorite(menuMethod.methodId) ? 'library.removeFavorite' : 'library.addFavorite')}
         </MenuItem>}
-        {menuMethod && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
+        {menuMethod && archived && result?.canArchive && api.restoreMethod &&
+          <MenuItem onClick={() => { setMenu(undefined); setAction({ kind: 'restoreMethod', method: menuMethod }); }}>{t('library.restoreMethod')}</MenuItem>}
+        {menuMethod && !archived && menuMethod.latestPublishedRevisionNumber == null && !isControlledMethod(menuMethod) && canArchive && api.deleteUnpublished &&
+          <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setAction({ kind: 'deleteMethod', method: menuMethod }); }}>{t('library.deleteMethod')}</MenuItem>}
+        {menuMethod && !archived && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
           onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>{t('library.archiveMethod')}</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>{t('library.openFolder')}</MenuItem>}
         {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}
@@ -1174,6 +1168,14 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>{t('common.move')}</MenuItem>}
         {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>{t('library.deleteFolder')}</MenuItem>}
       </Menu>
+      {action && <MethodLibraryActionDialog action={action} folders={folders} api={api} checkSession={checkArchiveSession}
+        onClose={() => setAction(undefined)} onDone={() => {
+          setAction(undefined);
+          clearDetail();
+          if (action.kind === 'deleteMethod') void onMethodArchived?.(action.method.methodId);
+          void client.invalidateQueries({ queryKey: methodsListKey });
+          void client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] });
+        }} />}
       {archivingMethod && api.getMethodArchivePreview && api.archiveMethod && checkArchiveSession &&
         <MethodArchiveDialog method={archivingMethod} getPreview={api.getMethodArchivePreview} archive={api.archiveMethod}
           checkSession={checkArchiveSession} onClose={() => setArchivingMethod(undefined)}
@@ -1213,7 +1215,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             <Typography variant="caption" color="text.secondary">{t('library.moveMethodHint')}</Typography>
           </>}
           {operation.kind === 'moveFolder' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.folder.name}</Typography>}
-          {wantsName && <TextField required label={t('library.folderNameLabel')} value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
+          {wantsName && <FormTextField required label={t('library.folderNameLabel')} value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />}
           {actionError && <Alert severity="error">{actionError}</Alert>}
           {wantsDestination && picker()}

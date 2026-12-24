@@ -1,9 +1,9 @@
+import { FormTextField } from '../../shared/ui/form';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { getActiveLocale, i18n } from '../../shared/i18n';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
@@ -74,7 +74,7 @@ export function renderFolderPicker(state: FolderPickerState) {
   );
   return (
     <>
-      <TextField size="small" label={i18n.t('methods:folderUi.filterLabel')} value={filter} onChange={(event) => setFilter(event.target.value)}
+      <FormTextField size="small" label={i18n.t('methods:folderUi.filterLabel')} value={filter} onChange={(event) => setFilter(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }} />
       {showPath && destination !== undefined ? (
         <Box aria-label={i18n.t('methods:folderUi.fullPathLabel')} sx={{ minHeight: 0, flex: 1, overflow: 'auto', border: 1, borderColor: 'divider', p: 1, overflowWrap: 'anywhere' }}>

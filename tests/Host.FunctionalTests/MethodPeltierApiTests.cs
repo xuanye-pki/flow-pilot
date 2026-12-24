@@ -29,7 +29,7 @@ public sealed partial class MethodApiTests
         if (string.IsNullOrWhiteSpace(connection)) return;
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
-        foreach (var (model, kind) in new[] { ("Lambda 365+", "PTCK"), ("Lambda 365", "PTCK"), ("Lambda 45", "Routine") })
+        foreach (var (model, kind) in new[] { ("Lambda 365+", "PTCK"), ("Lambda 365", "PTCK") })
         {
             var profile = (await client.GetFromJsonAsync<JsonObject>(MethodsUrl + "/capabilities/reference-scan?instrumentModel=" + Uri.EscapeDataString(model)))!;
             Assert.Equal(kind, (string?)profile["referenceTemperature"]?["controllerKind"]);
@@ -94,8 +94,8 @@ public sealed partial class MethodApiTests
         Assert.Null(record["acquisitionType"]);
         var url = MethodsUrl + "/" + record["methodId"]!.GetValue<Guid>();
         using var denied = await client.PostAsJsonAsync(url + "/revisions", new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 });
-        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        Assert.Contains("MethodTemperatureExecutionUnavailable", await denied.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, denied.StatusCode);
+        Assert.Null((await denied.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
         await using var restarted = await fixture.ReopenAsync();
         using var fresh = restarted.CreateClient();
         var reopened = (await fresh.GetFromJsonAsync<JsonObject>(url))!["configuration"]!["accessories"]!;
@@ -106,88 +106,11 @@ public sealed partial class MethodApiTests
     }
 
     [Fact]
-    public async Task RoutinePreservesDormantRawAndPrecisionButRejectsInvalidAfterReenable()
+    public async Task RemovedModelCannotConfigureRoutineTemperature()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
-        await using var fixture = await MethodApiFixture.StartAsync(connection);
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
         using var client = fixture.CreateClient();
-        var configuration = TemperatureProgram("Lambda 45");
-        var routine = new JsonObject { ["temperatureControl"] = true, ["externalProbe"] = true };
-        var peltier = new JsonObject { ["enabled"] = true, ["kind"] = "Routine", ["targetTemperatureC"] = -5m, ["routine"] = routine };
-        configuration["accessories"] = new JsonObject { ["peltier"] = peltier };
-        JsonObject Row(string name) => new() { ["id"] = Guid.NewGuid(), ["sampleId"] = name, ["type"] = "Sample", ["values"] = new JsonObject() };
-        var zero = Row("Zero");
-        zero["targetTemperatureCOverride"] = "0";
-        var exact = Row("Precise");
-        const string exactText = "37.123456789012345678901230000";
-        exact["targetTemperatureCOverride"] = exactText;
-        var incomplete = Row("Incomplete");
-        const string rowTemperature = "targetTemperatureCOverride";
-        const string lowerBoundary = "-0.5000000000000000000000000000e1";
-        const string innerUpper = "99.999999999999999999999999999999";
-        const string outsideLower = "-5.000000000000000000000000000001";
-        const string outsideUpper = "1.000000000000000000000000000001e2";
-        var lower = Row("Exact lower bound");
-        lower[rowTemperature] = lowerBoundary;
-        var upper = Row("Inside upper bound");
-        upper[rowTemperature] = innerUpper;
-        configuration["sampleTemplate"] = new JsonObject
-        {
-            ["rows"] = new JsonArray(zero, exact, incomplete, Row("Default"), lower, upper),
-            ["columns"] = new JsonArray(),
-        };
-
-        const string name = "Routine targets";
-        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name, configuration });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        var createdBody = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
-        var url = MethodsUrl + "/" + createdBody["methodId"]!.GetValue<Guid>();
-        const string precisePath = "configuration.sampleTemplate.rows[1].targetTemperatureCOverride";
-        foreach (var outside in new[] { outsideLower, outsideUpper })
-        {
-            exact[rowTemperature] = outside;
-            Assert.Contains(precisePath, await TemperatureInvalidFields(client, configuration));
-            using var outsideSave = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name, configuration });
-            Assert.Equal(HttpStatusCode.BadRequest, outsideSave.StatusCode);
-        }
-        exact[rowTemperature] = exactText;
-        routine["temperatureControl"] = false;
-        peltier["targetTemperatureC"] = 999m;
-        const string incompleteText = "37 invalid";
-        const string overridePath = "configuration.sampleTemplate.rows[2].targetTemperatureCOverride";
-        foreach (var unsafeText in new[] { "invalid\0", new string('x', 65) })
-        {
-            incomplete["targetTemperatureCOverride"] = unsafeText;
-            Assert.Contains(overridePath, await TemperatureInvalidFields(client, configuration));
-        }
-        incomplete["targetTemperatureCOverride"] = incompleteText;
-        upper[rowTemperature] = outsideUpper; // Dormant exact bytes still round-trip.
-        Assert.Empty(await TemperatureInvalidFields(client, configuration));
-        using var disabled = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name, configuration });
-        Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
-        peltier["targetTemperatureC"] = 20m;
-        routine["temperatureControl"] = true;
-        exact["targetTemperatureCOverride"] = "100.01";
-        using var rejected = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 2, name, configuration });
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
-        var rejection = await rejected.Content.ReadAsStringAsync();
-        Assert.Contains("configuration.sampleTemplate.rows[1].targetTemperatureCOverride", rejection);
-        Assert.Contains(overridePath, rejection);
-        await using var restarted = await fixture.ReopenAsync();
-        using var fresh = restarted.CreateClient();
-        var reopened = (await fresh.GetFromJsonAsync<JsonObject>(url))!;
-        Assert.Equal(2, (int?)reopened["draftVersion"]);
-        var sampleConfig = reopened["configuration"]!;
-        Assert.Equal(999m, (decimal?)sampleConfig["accessories"]?["peltier"]?["targetTemperatureC"]);
-        var rows = sampleConfig["sampleTemplate"]!["rows"]!.AsArray();
-        Assert.Equal("0", (string?)rows[0]!["targetTemperatureCOverride"]);
-        Assert.Equal(exactText, (string?)rows[1]!["targetTemperatureCOverride"]);
-        Assert.Equal(incompleteText, (string?)rows[2]!["targetTemperatureCOverride"]);
-        Assert.False(rows[3]!.AsObject().ContainsKey(rowTemperature));
-        Assert.Equal(lowerBoundary, (string?)rows[4]![rowTemperature]);
-        Assert.Equal(outsideUpper, (string?)rows[5]![rowTemperature]);
-        Assert.Equal(incomplete["id"]!.GetValue<Guid>(), rows[2]!["id"]!.GetValue<Guid>());
+        Assert.Contains("configuration.instrumentModel", await TemperatureInvalidFields(client, TemperatureProgram("Lambda 45")));
     }
 
     private static JsonObject ExactPtckConfiguration()
@@ -257,9 +180,9 @@ public sealed partial class MethodApiTests
         await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(edited)));
         Assert.DoesNotContain("peltierDecimalText", await resumed.ReadCreateReceiptAsync(id));
         var versions = await resumed.ReadDraftVersionsAsync(id);
-        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
+        Assert.Equal(new long[] { 3 }, versions.Select(row => row.Version));
         var accessories = versions.Select(row => JsonNode.Parse(row.Configuration)!["accessories"]!).ToArray();
-        Assert.Equal(new[] { 0.2500000000000000000000000001m, 0.2500000000000000000000000001m, 0.2500000000000000000000000002m },
+        Assert.Equal(new[] { 0.2500000000000000000000000002m },
             accessories.Select(row => row["peltier"]!["ptck"]!["correction"]!["errorRangeC"]!.GetValue<decimal>()));
         Assert.All(accessories, values =>
         {
@@ -355,80 +278,7 @@ public sealed partial class MethodApiTests
             peltierDecimalText = precise,
         }));
         Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
-        Assert.Equal(new long[] { 1, 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(row => row.Version));
-    }
-
-    [FolderDeleteAcceptanceFact]
-    public async Task WavelengthProgramRoutineCloneKeepsExactTargetAndSampleOverrideAfterRestart()
-    {
-        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
-        using var client = ReceiptClient(fixture, "tenant-a");
-        var config = TemperatureProgram("Lambda 45");
-        var waveId = config["wavelengths"]![0]!["id"]!.GetValue<Guid>();
-        const string exact = "-4.000000000000000000000000001";
-        const string rowOverride = "37.123456789012345678901230000";
-        var rowId = Guid.NewGuid();
-        config["accessories"] = new JsonObject { ["peltier"] = new JsonObject {
-            ["kind"] = "Routine", ["enabled"] = true, ["targetTemperatureC"] = -4m,
-            ["routine"] = new JsonObject { ["temperatureControl"] = true, ["externalProbe"] = false },
-        } };
-        config["sampleTemplate"] = new JsonObject { ["columns"] = new JsonArray(), ["rows"] = new JsonArray(new JsonObject
-        {
-            ["id"] = rowId, ["sampleId"] = "Routine row", ["type"] = "Sample", ["values"] = new JsonObject(),
-            ["targetTemperatureCOverride"] = rowOverride,
-        }) };
-        var wavelengthDecimalText = new[] { new { id = waveId, text = "270" } };
-        var peltierDecimalText = new { targetTemperatureC = exact };
-        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Routine source",
-            configuration = config, wavelengthDecimalText, peltierDecimalText });
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        var sourceId = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
-        using var rename = await client.PutAsJsonAsync($"{MethodsUrl}/{sourceId}/draft", new { expectedDraftVersion = 1, name = "Routine V2",
-            configuration = config, wavelengthDecimalText, peltierDecimalText });
-        Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
-        var source = (await rename.Content.ReadFromJsonAsync<JsonObject>())!;
-
-        var payload = new { requestId = Guid.NewGuid(), name = "Routine copy", configuration = config, wavelengthDecimalText,
-            peltierDecimalText, origin = new { operation = "Clone", sourceMethodId = sourceId, sourceDraftVersion = 2 },
-            newFolder = new { name = "Routine copies" } };
-        await AssertCode(HttpStatusCode.Conflict, "MethodCloneSourceChanged", client.PostAsJsonAsync(MethodsUrl, payload with
-        {
-            requestId = Guid.NewGuid(), origin = payload.origin with { sourceDraftVersion = 1 },
-        }));
-        using var bad = await client.PostAsJsonAsync(MethodsUrl, payload with
-        {
-            requestId = Guid.NewGuid(), peltierDecimalText = new { targetTemperatureC = "-6" },
-        });
-        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        Assert.Contains("InvalidPeltierDecimalText", await bad.Content.ReadAsStringAsync());
-        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
-        Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
-
-        using var cloned = await client.PostAsJsonAsync(MethodsUrl, payload);
-        Assert.Equal(HttpStatusCode.Created, cloned.StatusCode);
-        var copy = (await cloned.Content.ReadFromJsonAsync<JsonObject>())!;
-        var copyId = copy["methodId"]!.GetValue<Guid>();
-        Assert.NotEqual(sourceId, copyId);
-        Assert.Equal(1L, copy["draftVersion"]!.GetValue<long>());
-        Assert.Equal(2L, copy["origin"]!["sourceDraftVersion"]!.GetValue<long>());
-        Assert.Empty(copy["revisions"]!.AsArray());
-        Assert.True(JsonNode.DeepEquals(source["configuration"], copy["configuration"]));
-        Assert.True(JsonNode.DeepEquals(source["wavelengthDecimalText"], copy["wavelengthDecimalText"]));
-        Assert.Equal(exact, (string?)copy["peltierDecimalText"]!["targetTemperatureC"]);
-        Assert.Equal(-4.000000000000000000000000001m,
-            copy["configuration"]!["accessories"]!["peltier"]!["targetTemperatureC"]!.GetValue<decimal>());
-        var row = copy["configuration"]!["sampleTemplate"]!["rows"]![0]!;
-        Assert.Equal(rowId, row["id"]!.GetValue<Guid>());
-        Assert.Equal(rowOverride, (string?)row["targetTemperatureCOverride"]);
-
-        await using var resumed = await fixture.ReopenAsync();
-        using var fresh = ReceiptClient(resumed, "tenant-a-renamed");
-        Assert.True(JsonNode.DeepEquals(source, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{sourceId}")));
-        Assert.True(JsonNode.DeepEquals(copy, await fresh.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/{copyId}")));
-        using var replay = await fresh.PostAsJsonAsync(MethodsUrl, payload);
-        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
-        Assert.True(JsonNode.DeepEquals(copy, await replay.Content.ReadFromJsonAsync<JsonObject>()));
-        Assert.Single((await fresh.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
+        Assert.Equal(new long[] { 2 }, (await restarted.ReadDraftVersionsAsync(sourceId)).Select(row => row.Version));
     }
 
     [FolderDeleteAcceptanceFact]
@@ -477,11 +327,8 @@ public sealed partial class MethodApiTests
             ["id"] = Guid.NewGuid(), ["sampleId"] = "Routine row", ["type"] = "Sample", ["values"] = new JsonObject(),
             ["targetTemperatureCOverride"] = rowOverride }) };
         using var legacy = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Routine old numeric client", configuration = routine });
-        Assert.Equal(HttpStatusCode.Created, legacy.StatusCode);
-        var legacyDetail = (await legacy.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Equal("-4.000000000000000000000000001", (string?)legacyDetail["peltierDecimalText"]?["targetTemperatureC"]);
-        Assert.Null(legacyDetail["peltierDecimalText"]?["ptck"]);
-        Assert.Equal(rowOverride, (string?)legacyDetail["configuration"]?["sampleTemplate"]?["rows"]?[0]?["targetTemperatureCOverride"]);
+        Assert.Equal(HttpStatusCode.BadRequest, legacy.StatusCode);
+        Assert.Contains("UnknownInstrumentModel", await legacy.Content.ReadAsStringAsync());
 
         var dormant = TemperatureProgram("Lambda 365+");
         dormant["accessories"] = new JsonObject { ["peltier"] = new JsonObject { ["enabled"] = false, ["kind"] = "PTCK",

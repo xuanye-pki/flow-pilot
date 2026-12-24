@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
+using FlowPilot.Modules.Instruments.Contracts;
+using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
@@ -21,12 +23,30 @@ public static class MethodEndpoints
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/methods");
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            try
+            {
+                return await next(context);
+            }
+            catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation &&
+                ex.ConstraintName == "uq_active_method_name")
+            {
+                return Results.Conflict(new ApiErrorResponse("MethodNameConflict", "目录中已有同名方法。"));
+            }
+        });
         MapLibrary(group);
+        MapDraftOperations(group);
         MapLibraryBrowse(group);
         MapCommandReceipts(group);
         group.MapProcessingPreview();
         group.MapEquationPreview();
         MapArchive(group);
+        MapLifecycle(group);
+
+        group.MapGet("/capabilities", () => InstrumentModelCatalog.Products
+            .SelectMany(product => MethodsModule.Capabilities(product.Model, product.Tier)).ToArray())
+            .WithName("GetMethodCapabilities").Produces<MethodCapability[]>();
 
         group.MapGet("/capabilities/lambda35-peak", (HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
@@ -65,6 +85,10 @@ public static class MethodEndpoints
         {
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
+            if (request.Configuration is { } config && InstrumentModelCatalog.Products.Any(p =>
+                p.Model == config.InstrumentModel && p.Tier != request.InstrumentTier))
+                return Results.BadRequest(new MethodValidationError("InvalidMethodDraft",
+                    [new("instrumentTier", "InvalidInstrumentTier", "仪器档次与型号不匹配。")]));
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
                 ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
@@ -184,7 +208,8 @@ public static class MethodEndpoints
         {
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
-            var result = await methods.PublishAsync(methodId, request, ct, principal?.Subject, principal);
+            var result = await methods.PublishAsync(methodId, request, ct, principal?.Subject, principal,
+                FlowPilot.Modules.ScientificProcessing.Contracts.MethodEquationPreview.IsValidSyntax);
             if (result.RequestConflict)
                 return Results.Conflict(new MethodPublishConflict("MethodPublishRequestConflict", Message: "此发布请求已用于不同的草稿版本或方法。"));
             if (result.NotFound)
@@ -347,7 +372,7 @@ public static class MethodEndpoints
             var query = new MethodLibraryQuery(parameters.Query, parameters.FolderOnly ?? false, parameters.FolderId,
                 parameters.MethodType, parameters.Status, parameters.FavoritesOnly ?? false, parameters.Sort ?? "name",
                 parameters.Descending ?? false, parameters.Page ?? 0, parameters.PageSize ?? 25, parameters.IncludeDescendants ?? false,
-                parameters.SearchMetadata ?? false, parameters.LifecycleStatus);
+                parameters.SearchMetadata ?? false, parameters.LifecycleStatus, parameters.ArchivedOnly ?? false);
             if (!query.IsValid())
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodLibraryQuery", "方法筛选、排序或分页参数无效。"));
             var page = await methods.BrowseLibraryAsync(query, VerifiedPrincipal(context), ct);
@@ -384,7 +409,33 @@ public static class MethodEndpoints
 
     private sealed record LibrarySearchParameters(
         string? Query, bool? FolderOnly, bool? IncludeDescendants, bool? SearchMetadata, Guid? FolderId, string? MethodType, string? Status,
-        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize, string? LifecycleStatus);
+        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize, string? LifecycleStatus, bool? ArchivedOnly);
+
+    private static void MapDraftOperations(RouteGroupBuilder group)
+    {
+        static IResult Outcome(bool ok) => ok ? Results.NoContent() :
+            Results.Conflict(new ApiErrorResponse("MethodStateConflict", "方法状态或版本不匹配，请重新加载。"));
+
+        group.MapPost("/{methodId:guid}/restore", async (Guid methodId, RestoreMethodRequest request,
+            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            MethodArchiveActor(context.User) is { } actor
+                ? Outcome(await methods.RestoreAsync(methodId, request, actor, ct))
+                : ArchivePermissionDenied(context.User)).WithName("RestoreMethod");
+        group.MapDelete("/{methodId:guid}/unpublished", async (Guid methodId, long expectedLibraryVersion,
+            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            MethodArchiveActor(context.User) is not null
+                ? Outcome(await methods.DeleteUnpublishedAsync(methodId, expectedLibraryVersion, ct))
+                : ArchivePermissionDenied(context.User)).WithName("DeleteUnpublishedMethod");
+        group.MapPost("/move", async (MoveMethodsRequest request, HttpContext context,
+            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Outcome(await methods.MoveManyAsync(request, AuthenticatedActor(context), ct))).WithName("MoveMethods");
+        group.MapPost("/{methodId:guid}/draft/from-revision", async (Guid methodId, EditRevisionRequest request,
+            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Outcome(await methods.EditRevisionAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("EditMethodRevision");
+        group.MapPost("/{methodId:guid}/draft/discard", async (Guid methodId, DiscardDraftRequest request,
+            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Outcome(await methods.DiscardDraftAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("DiscardMethodDraft");
+    }
 
     private static void MapArchive(RouteGroupBuilder group)
     {
@@ -546,6 +597,72 @@ public static class MethodEndpoints
             .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
     }
 
+    private static void MapLifecycle(RouteGroupBuilder group)
+    {
+        group.MapPost("/{methodId:guid}/lifecycle", async (
+            Guid methodId,
+            MethodLifecycleTransitionRequest request,
+            HttpContext context,
+            [FromServices] IWavelengthScanMethods methods,
+            CancellationToken ct) =>
+        {
+            var principal = VerifiedPrincipal(context);
+            if (principal is null && HasAuthenticatedIdentity(context))
+                return CommandIdentityRequired();
+
+            var result = await methods.TransitionLifecycleAsync(
+                methodId,
+                request,
+                ct,
+                AuthenticatedActor(context),
+                principal);
+
+            if (result.NotFound)
+                return MethodNotFound();
+            if (result.Archived)
+                return Results.Conflict(new ApiErrorResponse("MethodArchived", "已归档的方法不能执行生命周期操作。"));
+            if (result.RequestConflict)
+                return Results.Conflict(new MethodLifecycleConflict("MethodLifecycleRequestConflict", "此请求标识已用于不同的生命周期操作。"));
+            if (result.VersionConflict && result.CurrentMethod is { } stale)
+                return Results.Conflict(new MethodLifecycleConflict(
+                    "MethodLifecycleVersionConflict",
+                    "方法版本或草稿版本已变更，请刷新后重试。",
+                    stale.MethodVersion,
+                    stale.DraftVersion,
+                    stale.LifecycleStatus,
+                    stale));
+            if (result.InvalidTransition && result.CurrentMethod is { } current)
+                return Results.Conflict(new MethodLifecycleConflict(
+                    "MethodLifecycleInvalidTransition",
+                    "当前方法状态不支持此生命周期操作。",
+                    current.MethodVersion,
+                    current.DraftVersion,
+                    current.LifecycleStatus,
+                    current));
+            if (result.Method is { } method && result.Event is { } auditEvent)
+                return Results.Ok(new MethodLifecycleTransitionResponse(method, auditEvent));
+
+            return Results.BadRequest(new MethodValidationError("InvalidMethodLifecycleTransition", result.Issues ?? []));
+        })
+            .WithName("TransitionMethodLifecycle")
+            .Produces<MethodLifecycleTransitionResponse>()
+            .Produces<MethodValidationError>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status401Unauthorized)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<MethodLifecycleConflict>(StatusCodes.Status409Conflict);
+
+        group.MapGet("/{methodId:guid}/lifecycle-events", async (
+            Guid methodId,
+            [FromServices] IWavelengthScanMethods methods,
+            CancellationToken ct) =>
+            await methods.ListLifecycleEventsAsync(methodId, ct) is { } events
+                ? Results.Ok(events)
+                : MethodNotFound())
+            .WithName("ListMethodLifecycleEvents")
+            .Produces<IReadOnlyList<MethodLifecycleEvent>>()
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
+    }
+
     private static ClaimsIdentity? MethodFolderAdministrator(ClaimsPrincipal principal) =>
         principal.Identities.FirstOrDefault(identity =>
             identity.IsAuthenticated && identity.HasClaim(identity.RoleClaimType, MethodFolderAdministratorRole));
@@ -627,4 +744,16 @@ public static class MethodEndpoints
         string Code,
         long CurrentDraftVersion,
         WavelengthScanMethodDetail CurrentDraft);
+
+    public sealed record MethodLifecycleConflict(
+        string Code,
+        string Message,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? CurrentMethodVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        long? CurrentDraftVersion = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? CurrentLifecycleStatus = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        WavelengthScanMethodDetail? CurrentMethod = null);
 }

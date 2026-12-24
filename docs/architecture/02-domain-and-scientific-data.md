@@ -6,7 +6,7 @@
 |---|---|---|
 | Workflow | WorkflowDefinition、WorkflowDefinitionRevision、WorkflowInstance、ExecutionScope、NodeExecution、IterationSet、IterationItem | 发布定义与固定执行计划、工作流控制、成员准入与结算、工作流作用域输出 |
 | Samples | 聚合目录待裁决，见下节 | 物理样品身份、实际制样谱系、可复用样品表、实例局部输入及其修订 |
-| Methods | Method | 方法配置、修订与发布；手动保存才能把批内调参形成方法库新版本 |
+| Methods | Method | 方法配置、修订与发布。批内调参须显式保存到草稿并发布才能成为正式修订 |
 | Measurement | Task、TaskWorkItem、AcquisitionRequest、Acquisition | 专业测量任务、行执行、逻辑请求、真实采集与每次实际使用的 MethodSnapshot |
 | Instruments | Instrument、InstrumentRuntime、InstrumentOperation | 设备身份、占用、准入、操作回执、真实物理安全与恢复 |
 | Scientific Processing | CalculationExecution、ReprocessingSession | 冻结计算输入、算法与配置，记录实际计算、科学判定与重处理 |
@@ -47,7 +47,7 @@ ADR-090/091 分别给 Sample、PreparationOperation、SampleTable 和 SampleTabl
 | 模型问题 | 保留下来的边界及原因 |
 | --- | --- |
 | 为什么保留扫描请求、实际采集和 Artifact 三个身份 | 一次逻辑请求可由导入满足；实际扫描也可能已经发生却没有完整数据；同一份原谱可用于多次计算。三个身份分别回答需求、发生与内容。 |
-| 为什么方法开发无需另设 MethodDraft | 可编辑 MethodConfiguration 足以承载开发，发布版本固定可复用配置，采集和计算各自冻结实际参数。三者的可见范围与写入时机已有明确归属。 |
+| 如何区分编辑与发布 | 方法持有至多一份可编辑草稿。发布修订固定可复用配置，采集和计算各自冻结实际参数。 |
 | 为什么校准曲线和报告文件都可用 Artifact | 它们都需要不可变内容、来源和保护。拟合是计算事实；报告另有正式生成、审核、发布与交付责任，分别由处理域和报告域承担。 |
 | 为什么没有统计权重、QC 和人工签名的通用规则聚合 | 权重属于统计观察单位和算法契约，QC 以实际输入产生正式判定，签名由既有安全系统绑定操作与内容。三者的执行和证据要求不同。 |
 | 为什么状态不能压成一个“成功” | 扫描已发生、只收到部分波长点、该算法仍可消费、QC 未通过、报告已保存可以同时成立。每个状态分别依据回执、覆盖、算法契约、判定及业务保存事实查询。 |
@@ -156,7 +156,7 @@ flowchart TB
 
 ## 方法配置、版本与实际冻结
 
-唯一主要 AR：Method。当前可编辑头指向不可变 ConfigurationRevision；PublishedMethodRevision 是明确校验、授权发布的不可变记录，不默认独立 AR。配置修订、正式发布版本、并发版本、实际执行快照均不相同。MethodLifecycle 可为 Active / Archived；发布存在与否独立；不引入 MethodDraft 或强制将方法开发绑定 WorkflowInstance。普通 UI 编辑/预览不产生大量正式发布，正式执行前必须建立可靠有效配置依据。
+Method 是方法聚合根，持有至多一份可编辑草稿，保存时不追加配置历史。PublishedMethodRevision 是明确校验、授权发布的不可变记录。归档与发布相互独立，方法开发无需绑定 WorkflowInstance。配置格式版本、正式修订号、并发版本和实际执行快照各有不同用途，详见[方法库设计](14-method-library.md)。
 
 - AcquisitionConfiguration 与 ProcessingConfiguration 分离：前者为类型化采集模式及科学参数，后者是纯科学 ProcessingPipeline 和参数/校准/QC 绑定。SDK 参数不直接成为方法脚本。
 - MethodParameterDefinition 稳定 key、类型、单位、必要性、范围、覆盖许可。配置基础校验、工作流固定契约兼容、设备真实能力、科学适用性是不同层次；不静默夹紧波长等参数。
@@ -168,7 +168,7 @@ flowchart TB
 - 发布固定配置、静态算法/模板/函数/单位契约及适用条件；动态输入在实际执行时解析。校验 stamp 与实际修订绑定，PublishCurrent CAS；若允许历史指定版本，明确指定而非发布错版本。必要签名/审核复用既有 ES，内容变化不继承旧签名。
 - 配置变更失效按真实依赖判断；固定历史事实不改。保存、发布、采纳、局部修改及冻结为短事务，批量目标明确、幂等及冲突可恢复；不默认自动合并不同 JSON 路径修改。
 
-首发运行中修改扫描参数只产生批内快照，适用于全部未扫描行；显式手动保存才会形成可供外部使用的方法新版本。
+首发运行中修改扫描参数只产生批内快照，适用于全部未扫描行。只有显式手动保存才进入方法草稿，发布后才形成可供外部绑定的修订。
 
 首发自定义工作流按发布修订中的 `processing.processingConfigSnapshot` 执行。每个处理节点只有一个正式计算身份，`CalculationInput.SampleInput` 只记录该节点使用的确认值及来源行与输入修订。`CalculationExecution.Config` 保存冻结步骤及解释器依据；`CalculationExecution.Provenance.Steps` 按原步骤顺序记录实际 Processor、解析器、语义与函数版本。`WorkflowRegistrationExecution.Steps` 以计算和步骤标识关联选中输出；中间值只保存在计算产物。恢复先核验原计算的已提交产物，无产物且原实现不可用时保留阻塞诊断。独立重处理仍按 `configId` 和显式光程使用 v1；无量纲旧记录只在响应显示中省略单位，不改原产物。
 
@@ -296,7 +296,7 @@ flowchart TB
 | IterationSet | 迭代集合 I | 一次循环调用的准入与封闭边界 | 023–024/037 |
 | IterationItem | 迭代成员 I/R | 本次准入身份及结算，不等于 Row | 023/036 |
 | Task | 测量任务 I/E | MeasurementSession 的统一业务名称；批量测量及分析，不是 WorkflowInstance | 048/060/067 |
-| MethodConfiguration | 方法配置 C/E | 当前可变采集与处理配置；不引入 MethodDraft | 011–016 |
+| MethodConfiguration | 方法配置 C/E | 草稿中可编辑，发布时整体冻结 | 011–016 |
 | MethodSnapshot | 实测方法快照 S | 每次物理 Acquisition 的独立有效采集参数 | 011/014/048 |
 | ProcessingConfigSnapshot | 科学处理快照 S | 每次正式计算的有效配置及版本依据 | 014/033/054 |
 | Acquisition | 实际物理采集 I | 实际扫描事实；不是包、数据组、导入或 SDK 回调 | 047/052/061 |

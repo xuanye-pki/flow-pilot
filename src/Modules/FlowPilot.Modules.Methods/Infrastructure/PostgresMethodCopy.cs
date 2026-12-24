@@ -213,10 +213,13 @@ internal sealed partial class PostgresWavelengthScanMethods
         {
             if (origin.Operation is not ("Clone" or "SaveAs") || origin.SourceMethodId == Guid.Empty || origin.SourceDraftVersion <= 0)
                 return InvalidDestination("origin", "InvalidMethodOrigin", "复制来源或来源草稿版本无效。");
-            var source = await connection.QuerySingleOrDefaultAsync<MethodSourceDraft>(new CommandDefinition("""
+            var lockedSource = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+                SELECT method_id FROM methods WHERE method_id = @SourceMethodId FOR SHARE;
+                """, origin, transaction, cancellationToken: ct));
+            var source = lockedSource is null ? null : await connection.QuerySingleOrDefaultAsync<MethodSourceDraft>(new CommandDefinition("""
                 SELECT draft_version AS DraftVersion, archived_at_utc IS NOT NULL AS IsArchived,
                        latest_published_revision_id IS NOT NULL AS IsPublished
-                FROM wavelength_scan_methods WHERE method_id = @SourceMethodId FOR SHARE;
+                FROM method_heads WHERE method_id = @SourceMethodId;
                 """, origin, transaction, cancellationToken: ct));
             if (source is null)
                 return InvalidDestination("origin", "MethodOriginNotFound", "找不到来源方法。");
@@ -225,17 +228,34 @@ internal sealed partial class PostgresWavelengthScanMethods
             if (origin.Operation == "Clone" && source.DraftVersion != origin.SourceDraftVersion)
                 return new(null, new(Conflict: new("MethodCloneSourceChanged", $"来源方法已更新到草稿 r{source.DraftVersion}。请重新选择来源后再克隆。")));
 
+            if (source.DraftVersion != origin.SourceDraftVersion)
+                return new(null, new(Conflict: new(manualDormantCopy ? "MethodManualDormantCopySourceUnavailable" :
+                    configuration.SampleTemplate?.PreparationMode == "Concentration" ? "MethodManualConcentrationCopySourceChanged" :
+                    "MethodPreparedSaveAsSourceChanged", "来源草稿已更新，请重新打开来源。")));
+
             var snapshot = await connection.QuerySingleOrDefaultAsync<MethodOriginSnapshot>(new CommandDefinition("""
-                SELECT draft_configuration->>'methodType' AS MethodType, draft_configuration->>'instrumentModel' AS InstrumentModel,
+                SELECT draft_configuration->>'methodType' AS MethodType, instrument_model AS InstrumentModel,
                        draft_configuration::text AS DraftConfigurationJson
-                FROM wavelength_scan_method_draft_versions
+                FROM method_heads
                 WHERE method_id = @SourceMethodId AND draft_version = @SourceDraftVersion;
                 """, origin, transaction, cancellationToken: ct));
-            if (snapshot is null || snapshot.MethodType != configuration.Type || snapshot.InstrumentModel != configuration.InstrumentModel)
+            if (snapshot is null)
+                return InvalidDestination("origin", "InvalidMethodOriginSnapshot", "找不到对应来源草稿。");
+            var sameIdentity = snapshot.MethodType == configuration.Type && snapshot.InstrumentModel == configuration.InstrumentModel;
+            if (!sameIdentity && origin.Operation != "SaveAs")
                 return InvalidDestination("origin", "InvalidMethodOriginSnapshot", "找不到对应来源草稿，或复制的方法类型和型号与来源不一致。");
 
-            if (configuration is ScanMethodConfiguration &&
-                MethodPeakThresholdPair.HasAny(Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson).Processing))
+            var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
+            if (!sameIdentity)
+            {
+                if (!allowPeakThresholdPair && MethodPeakThresholdPair.HasAny(saved.Processing))
+                    return InvalidDestination("origin", MethodPeakThresholdPair.ClientUnsupportedCode, MethodPeakThresholdPair.ClientUnsupportedMessage);
+                if (saved.SampleTemplate is { RequiresPreparationClient: true } sourceTemplate &&
+                    preparationSupport < sourceTemplate.RequiredPreparationSupport)
+                    return InvalidDestination("origin", "MethodPreparedCopyUnavailable", "此客户端暂不支持另存包含样品制备的定量方法。");
+            }
+            else if (configuration is ScanMethodConfiguration &&
+                MethodPeakThresholdPair.HasAny(saved.Processing))
             {
                 if (!allowPeakThresholdPair)
                     return InvalidDestination("origin", MethodPeakThresholdPair.ClientUnsupportedCode, MethodPeakThresholdPair.ClientUnsupportedMessage);
@@ -244,9 +264,8 @@ internal sealed partial class PostgresWavelengthScanMethods
                         "复制来源包含独立峰阈值。请先保留阈值完成复制，再在副本中删除峰表。");
             }
 
-            if (configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
+            if (sameIdentity && configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration)
             {
-                var saved = Deserialize<MethodConfiguration>(snapshot.DraftConfigurationJson);
                 if (manualDormantCopy)
                 {
                     if (source.IsArchived || source.IsPublished || source.DraftVersion != origin.SourceDraftVersion)
@@ -330,7 +349,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             return new(createdFolder, ExactSource: exactSource);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&
-            (ex.ConstraintName is "ux_method_folders_root_name" or "ux_method_folders_sibling_name"))
+            ex.ConstraintName == "uq_folder_sibling_name")
         {
             return new(null, new(Conflict: new("MethodDestinationFolderConflict", "此目录下已有同名文件夹。请选择现有目录或更改新目录名称。")));
         }

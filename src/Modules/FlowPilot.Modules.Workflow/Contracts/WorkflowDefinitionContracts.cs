@@ -119,6 +119,29 @@ public sealed record WorkflowProcessing(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? PathlengthMm = null,
     WorkflowProcessingConfigSnapshot? ProcessingConfigSnapshot = null);
 
+public sealed record WorkflowProcessingMethodBinding(
+    string BindingMode,
+    Guid MethodRevisionId,
+    Guid MethodId,
+    string MethodName,
+    int MethodRevisionNumber,
+    string InstrumentModel,
+    string MethodType);
+
+public sealed record WorkflowProcessingMethodSource(
+    Guid MethodRevisionId,
+    Guid MethodId,
+    string MethodName,
+    int MethodRevisionNumber,
+    string InstrumentModel,
+    string MethodType,
+    WorkflowFormula Formula);
+
+public sealed record WorkflowProcessingMethodLookupResult(
+    WorkflowMethodLookupStatus Status,
+    WorkflowProcessingMethodSource? Source = null,
+    string? DiagnosticMessage = null);
+
 public sealed record WorkflowProcessingConfigSnapshot(
     int FormatVersion,
     string ConfigId,
@@ -131,7 +154,8 @@ public sealed record WorkflowProcessingConfigSnapshot(
     string ProcessorVersion,
     string ParserVersion,
     string ExpressionSemanticsVersion,
-    IReadOnlyList<WorkflowFunctionVersion> Functions);
+    IReadOnlyList<WorkflowFunctionVersion> Functions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorkflowProcessingMethodBinding? MethodBinding = null);
 
 public sealed record WorkflowSpectrumDeclaration(string Name, string Type, string Unit, WorkflowPortReference Source);
 public sealed record WorkflowFunctionVersion(string Name, int Arity, string Version);
@@ -181,6 +205,9 @@ public interface IWorkflowFormulaValidator
 public interface IWorkflowDependencyLookup
 {
     Task<WorkflowMethodLookupResult> LookupMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default);
+    Task<WorkflowProcessingMethodLookupResult> LookupProcessingMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default) =>
+        Task.FromResult(new WorkflowProcessingMethodLookupResult(
+            WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "未找到指定的已发布处理方法修订。"));
     Task<WorkflowProcessingConfigSummary?> LookupProcessingConfigAsync(string configId, CancellationToken ct = default);
 }
 

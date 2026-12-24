@@ -2,42 +2,57 @@ import { isControlledMethod } from './methodLifecycle';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getActiveLocale } from '../../shared/i18n';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
-import FormControlLabel from '@mui/material/FormControlLabel';
+import IconButton from '@mui/material/IconButton';
+import List from '@mui/material/List';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import { Panel } from 'react-resizable-panels';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Lock,
+  Play,
+  Redo2,
+  Save,
+  SaveAll,
+  ShieldCheck,
+  Undo2,
+  Unlock,
+} from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'zustand';
-import { typography } from '../../shared/tokens/designTokens';
-import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
-import { formControlSx } from '../../shared/ui/forms/formStyles';
+import { spacing, typography } from '../../shared/tokens/designTokens';
+import { FormCardGrid, FormGrid, FormInput, FormSection, FormSectionCard } from '../../shared/ui/form';
+import { PanelToggle, ResizeGroup, ResizeHandle, useWorkspacePanels } from '../../shared/ui/layout/ResizePanels';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
-import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
-import { ReadOnlyField } from '../../shared/ui/inputs/ReadOnlyField';
-import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
-import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from './methodApi';
+import { NumberInput } from '../../shared/ui/inputs/NumberInput';
+import { ApiError, TransportError } from '../../infrastructure/http/apiError';
+import type { components } from '../../infrastructure/http/generated/schema';
+import type { AutoZeroInstrumentRequest, AutoZeroInstrumentResponse } from '../instruments/instrumentApi';
+import type { MethodApiClient, MethodLifecycleEvent, WavelengthScanMethodRevisionSummary } from './methodApi';
+import { MethodESignDialog, type MethodESignRequest } from './MethodESignDialog';
+import { MethodSectionPreview } from './MethodSectionPreview';
+import { MethodStatusBadge } from './MethodStatusBadge';
 import { methodFoldersKey } from './methodFolderUi';
 import { SaveMethodCopyDialog } from './SaveMethodCopyDialog';
-import { currentCalibrationSnapshot, getMethodDraftIssues, isEnergyMode, isMethodDirty, isStagedPreparedClone, isUnsavedMethod, nativeScanModel, ordinaryPreparedSaveAsUnavailableReason, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
+import { currentCalibrationSnapshot, getMethodDraftIssues, isMethodDirty, isStagedPreparedClone, isUnsavedMethod, nativeScanModel, ordinaryPreparedSaveAsUnavailableReason, type MethodEditorController, type MethodFormFields } from './methodEditorStore';
 import { MethodIssuesInspector, methodIssueAnchor, resolveMethodIssueTarget, type MethodEditorIssue, type SampleDockTab } from './MethodIssuesInspector';
 import { methodsListKey } from './MethodLibraryWorkspace';
 import { methodTypeLabel } from './methodTypes';
@@ -45,13 +60,11 @@ import { assignSampleCells, type MethodAccessories } from './methodAccessories';
 import { changePeltier, changeTemperatureHolder, routineTarget, type TemperatureDraftInputs } from './methodTemperature';
 import { changeSamplerRows, samplerLayout, type AutoSampler, type SamplerDraftInputs } from './methodAutoSampler';
 import { activeSipper, type SipperDrafts } from './methodFluidics';
-import { MethodFluidicsSection } from './MethodFluidicsSection';
-import { MethodAutoSamplerSection } from './MethodAutoSamplerSection';
-import { MethodPeltierSection } from './MethodPeltierSection';
-import { MethodAccessoriesSection } from './MethodAccessoriesSection';
+import { MethodAccessoriesWorkspace, type AccessoryPane } from './MethodAccessoriesWorkspace';
+import { MethodCorrectionsSection, MethodOutputOptionsSection } from './MethodSecondarySections';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, canResizeCleanManualSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { canGrowPreparedSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isMultiSampleTemplate, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -67,7 +80,8 @@ import { projectSampleColumns } from './sampleTableDisplay';
 import type { RecordedSpectrumPreviewPorts } from './processing/RecordedSpectrumPreview';
 import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 
-import { MethodScanPreviewCard, ScanCollectionCard, ScanCycleSection, ScanEstimateStrip } from './ScanCycleAndPreview';
+import { ScanDataCollectionSection } from './ScanDataCollectionSection';
+import { ScanSpectrumPreview } from './ScanSpectrumPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection } from './ScanningQuantSection';
@@ -78,14 +92,16 @@ import { calibrationFields, calibrationSection, needsPreparedResponseProjection 
 import { CalibrationModel, MethodCalibrationSection } from './MethodCalibrationSection';
 
 type EditorSection = 'general' | 'acquisition' | 'ramp' | 'rate' | 'quant' | 'calibration' | 'samples' | 'accessories' | 'corrections' | 'output' | 'history' | ChainKey;
-type AccessoryPane = 'holder' | 'sampler' | 'temperature' | 'fluidics';
+
+const paneMin = { sections: 175, editor: 390, dock: 260 };
 
 function accessoryPaneForIssue(path: string): AccessoryPane | undefined {
   const part = /^configuration\.accessories\.([^.[\]]+)/u.exec(path)?.[1];
-  if (part === 'linearCellChanger') return 'holder';
-  if (part === 'legacyAutoSampler') return 'sampler';
-  if (part === 'peltier') return 'temperature';
-  if (part === 'sipper' || part === 'stirrer') return 'fluidics';
+  if (part === 'linearCellChanger') return 'cellChanger';
+  if (part === 'legacyAutoSampler') return 'autoSampler';
+  if (part === 'peltier') return 'peltier';
+  if (part === 'sipper') return 'sipper';
+  if (part === 'stirrer') return 'stirrer';
 }
 
 
@@ -108,7 +124,13 @@ const acquisitionFields = new Set([
 ]);
 
 function fieldSection(field: string): EditorSection | 'global' {
-  if (field === 'use100Baseline' || field === 'use0Baseline') return 'corrections';
+  if (
+    field === 'use100Baseline' ||
+    field === 'use0Baseline' ||
+    field === 'configuration.baselineCorrection' ||
+    field.startsWith('configuration.baselineCorrection.')
+  ) return 'corrections';
+  if (field === 'configuration.outputOptions' || field.startsWith('configuration.outputOptions.')) return 'output';
   if (field.startsWith('configuration.rate.')) return 'rate';
   const calibration = calibrationSection(field);
   if (calibration) return calibration;
@@ -135,11 +157,17 @@ export interface MethodEditorWorkspaceProps {
   previewPorts?: RecordedSpectrumPreviewPorts;
   controller: MethodEditorController;
   instrumentReadiness: MethodInstrumentReadiness;
+  instrumentId?: string;
   visible?: boolean;
   editorFocusRequest?: number;
   onOpenRevision: (revision: WavelengthScanMethodRevisionSummary) => void;
   onOpenMethod?: (method: { methodId: string; name: string }) => void;
-  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'>;
+  onBackToLibrary?: () => void;
+  onAutoZero?: (request: AutoZeroInstrumentRequest) => Promise<AutoZeroInstrumentResponse>;
+  onStartAcquisition?: (
+    payload: components['schemas']['StartAcquisitionHttpRequest'],
+  ) => Promise<Pick<components['schemas']['AcquisitionRecord'], 'acquisitionId'>>;
+  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'> & Partial<Pick<MethodApiClient, 'listLifecycleEvents' | 'editRevision' | 'discardDraft'>>;
   onRestartClone?: () => void;
 }
 
@@ -147,14 +175,19 @@ export function MethodEditorWorkspace({
   previewPorts,
   controller,
   instrumentReadiness,
+  instrumentId,
   visible = true,
   editorFocusRequest,
   onOpenRevision,
   onOpenMethod,
+  onBackToLibrary,
+  onAutoZero,
+  onStartAcquisition,
   methodFolderApi,
   onRestartClone,
 }: MethodEditorWorkspaceProps) {
   const { t } = useTranslation('methods');
+  const { t: tCommon } = useTranslation('common');
   const queryClient = useQueryClient();
   const state = useStore(controller.store);
   const { registerPendingEdit } = controller;
@@ -162,15 +195,37 @@ export function MethodEditorWorkspace({
   const stagedPreparedClone = isStagedPreparedClone(state.detail);
   const section = stagedPreparedClone ? 'general' : requestedSection;
   const [accessoryPane, setAccessoryPane] = useState<AccessoryPane>();
-  const [sampleDockTab, setSampleDockTab] = useState<SampleDockTab>('preview');
+  const [dockTab, setDockTab] = useState<SampleDockTab>('preview');
+  const [rightDockOpen, setRightDockOpen] = useState(true);
   const [sampleInspectorTarget, setSampleInspectorTarget] = useState<HTMLDivElement | null>(null);
+  const [processingPreviewTarget, setProcessingPreviewTarget] = useState<HTMLDivElement | null>(null);
   const [sampleGridEditing, setSampleGridEditing] = useState(false);
   const [wavelengthBatch, setWavelengthBatch] = useState<WavelengthBatchDraft>({ input: '', error: '', notice: '' });
   const [entityLocate, setEntityLocate] = useState<{ issue: MethodEditorIssue; editSeq: number }>();
   const [copyOpen, setCopyOpen] = useState(false);
   const { firstSaveRecovery, firstSaveDestination } = state;
   const [pendingSampler, setPendingSampler] = useState<PendingSamplerChange>();
+  const [draftChange, setDraftChange] = useState<{ revision?: WavelengthScanMethodRevisionSummary; version: number }>();
+  const [changingDraft, setChangingDraft] = useState(false);
+  const [draftChangeError, setDraftChangeError] = useState('');
   const [confirmPublishOpen, setConfirmPublishOpen] = useState(false);
+  const [eSignRequest, setESignRequest] = useState<MethodESignRequest | null>(null);
+  const [autoZeroBusy, setAutoZeroBusy] = useState(false);
+  const [startBusy, setStartBusy] = useState(false);
+  const [commandAlert, setCommandAlert] = useState<{ severity: 'error' | 'warning' | 'info' | 'success'; message: string } | null>(null);
+  const [lifecycleEvents, setLifecycleEvents] = useState<MethodLifecycleEvent[] | null>(null);
+  const [lifecycleEventsError, setLifecycleEventsError] = useState('');
+  const panels = useWorkspacePanels('editor', rightDockOpen, !state.formatTable);
+  const autoZeroRequestRef = useRef(0);
+  const activeInstrumentRef = useRef(instrumentId);
+  const activeMethodIdRef = useRef(state.methodId);
+  const mountedRef = useRef(true);
+  activeInstrumentRef.current = instrumentId;
+  activeMethodIdRef.current = state.methodId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const formatButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFormatFocus = useRef(false);
@@ -189,6 +244,20 @@ export function MethodEditorWorkspace({
   useEffect(() => {
     void controller.load();
   }, [controller]);
+
+  useEffect(() => {
+    if (!visible || section !== 'history' || !state.detail?.methodId || !methodFolderApi?.listLifecycleEvents) return;
+    let disposed = false;
+    setLifecycleEventsError('');
+    void methodFolderApi.listLifecycleEvents(state.detail.methodId)
+      .then((events) => { if (!disposed) setLifecycleEvents(events); })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setLifecycleEventsError(error instanceof ApiError ? error.message : t('lifecycle.failed'));
+        }
+      });
+    return () => { disposed = true; };
+  }, [visible, section, state.detail?.methodId, state.detail?.methodVersion, state.detail?.lifecycleStatus, methodFolderApi, t]);
 
   useEffect(() => {
     if (!visible || section !== 'acquisition' || state.loadState !== 'ready') return;
@@ -247,15 +316,15 @@ export function MethodEditorWorkspace({
 
   const requestSaveAs = useCallback(() => {
     const current = controller.store.getState();
-    if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler ||
+    if (!visible || !methodFolderApi || copyOpen || confirmPublishOpen || pendingSampler || eSignRequest ||
       current.conflictDialogOpen || current.formatTable || current.equationText || current.busy !== null ||
-      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc || isControlledMethod(current.detail) ||
+      current.loadState !== 'ready' || !current.detail || !current.capabilities || current.detail.archivedAtUtc ||
       isUnsavedMethod(current.detail)) return;
     controller.session.commitPendingEdit();
     if (!controller.hasPendingPreparedSampleCopy() && !controller.hasPendingOrdinaryCopyOptions() &&
         ordinaryPreparedSaveAsUnavailableReason(controller.store.getState())) return;
     setCopyOpen(true);
-  }, [controller, copyOpen, confirmPublishOpen, methodFolderApi, pendingSampler, visible]);
+  }, [controller, copyOpen, confirmPublishOpen, eSignRequest, methodFolderApi, pendingSampler, visible]);
 
   useLayoutEffect(() => {
     if (visible) return controller.registerSaveAsAction(requestSaveAs);
@@ -270,6 +339,25 @@ export function MethodEditorWorkspace({
   useLayoutEffect(() => {
     if (equationText && !equationText.stale && section !== equationText.chain) controller.invalidateEquationText();
   }, [controller, equationText, section]);
+
+  const startAcquisitionRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!visible) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'F5' || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      if (target?.closest('[role="dialog"], [role="alertdialog"]')) return;
+      if (eSignRequest || copyOpen || confirmPublishOpen || pendingSampler || state.conflictDialogOpen || state.formatTable || state.equationText) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      startAcquisitionRef.current();
+    }
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [visible, eSignRequest, copyOpen, confirmPublishOpen, pendingSampler, state.conflictDialogOpen, state.formatTable, state.equationText]);
 
   if (state.loadState === 'idle' || state.loadState === 'loading') {
     return (
@@ -312,7 +400,7 @@ export function MethodEditorWorkspace({
   const dirty = isMethodDirty(detail, fields, preparedEffective);
   const archived = Boolean(detail.archivedAtUtc);
   const readOnly = archived || isControlledMethod(detail);
-  const editableSectionActive = section !== 'history' && section !== 'output' && section !== 'samples' && section !== 'accessories';
+  const editableSectionActive = section !== 'history' && section !== 'samples' && section !== 'accessories';
   const sampleEditPending = visible && section === 'samples' && sampleGridEditing;
   const unsaved = isUnsavedMethod(detail);
   const multipleCycles = parseCycleDraft(fields).multiple;
@@ -320,7 +408,7 @@ export function MethodEditorWorkspace({
   const chains = processingSections(detail.configuration.methodType);
   const scan = detail.configuration.methodType === 'Scan';
   const quant = detail.configuration.methodType === 'ScanningQuant' ? fields.scanningQuant : undefined;
-  const samplePreviewSelected = visible && section === 'samples' && sampleDockTab === 'preview';
+  const samplePreviewSelected = visible && section === 'samples' && dockTab === 'preview';
   const quantPlan = (section === 'acquisition' || samplePreviewSelected) && quant
     ? estimateScanningQuantAcquisition(fields, quant.speedInput) : null;
   const discreteQuant = detail.configuration.methodType === 'WavelengthQuant' ? fields.wavelengthQuant : undefined;
@@ -361,10 +449,6 @@ export function MethodEditorWorkspace({
   function sectionIssueCount(section: EditorSection) {
     return issues.filter(({ sectionId }) => sectionId === section).length;
   }
-  function issueBadge(section: EditorSection) {
-    const count = sectionIssueCount(section);
-    return count > 0 ? <Chip component="span" size="small" label={count} aria-hidden="true" sx={{ ml: 'auto' }} /> : null;
-  }
   function issueDescription(section: EditorSection) {
     const count = sectionIssueCount(section);
     return count ? t('editor.issueCountAria', { count }) : undefined;
@@ -373,41 +457,24 @@ export function MethodEditorWorkspace({
   const locateIssue = entityLocate?.editSeq === state.editSeq ? entityLocate.issue : undefined;
   const processingExecutionUnavailable = hasActiveProcessing(fields.processing);
   const latestPublishedRevNumber = detail.latestPublishedRevision?.revisionNumber ?? null;
-  const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
-  const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
-  const useEnergy = isEnergyMode(fields.measurementMode);
-  const energyBaselineNotice = t('editor.energyBaselineNotice', { mode: fields.measurementMode });
+  const prevUndoFields = undoStack.at(-1);
+  const adjustedInterval = prevUndoFields && prevUndoFields.scanSpeedCode !== fields.scanSpeedCode && prevUndoFields.intervalInput !== fields.intervalInput
+    ? { from: prevUndoFields.intervalInput, to: fields.intervalInput }
+    : null;
   const scanOrdinate = fields.measurementMode === 'Absorbance' ? 'A'
     : fields.measurementMode === 'PercentTransmittance' ? '%T' : undefined;
   const model = detail.configuration.instrumentModel;
-  const offline = Boolean(referenceProfile);
   const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant';
   const timeDrive = fields.timeDrive;
   const timeSchedule = timeDrive && readTimeSchedule(timeDrive, model === nativeScanModel);
   const thermal = detail.configuration.methodType === 'ThermalDenaturation';
   const native = detail.configuration.methodType === 'Scan' ? detail.configuration.acquisition : undefined;
-  const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
   const speeds = referenceProfile
     ? referenceProfile.speeds.map((speed) => ({
         ...speed, code: speed.speedNmPerMin, label: `${speed.speedNmPerMin} nm/min`,
       }))
     : capabilities.speeds;
   const selectedSpeed = speeds.find((speed) => speed.code === fields.scanSpeedCode);
-  const intervals = referenceProfile?.speeds.find((speed) => speed.speedNmPerMin === fields.scanSpeedCode)?.intervalsNm;
-  const slits = referenceProfile
-    ? referenceProfile.slits.map((bandwidthNm) => ({ bandwidthNm, label: `${bandwidthNm} nm` }))
-    : capabilities.slits;
-  const options = [
-    ...capabilities.measurementModes,
-    { value: 'PercentReflectance', label: t('editor.reflectanceMode'), enabled: true },
-    { value: 'E1', label: 'E1', enabled: true },
-    { value: 'E2', label: 'E2', enabled: true },
-  ];
-  const waveRange = `${capabilities.minWavelengthNm}–${capabilities.maxWavelengthNm} nm`;
-  const lampMin = referenceProfile?.minLampSwitchWavelengthNm ?? capabilities.minLampSwitchWavelengthNm;
-  const lampMax = referenceProfile?.maxLampSwitchWavelengthNm ?? capabilities.maxLampSwitchWavelengthNm;
-  const LampSwitchInput = offline ? NumberInput : IntegerInput;
-  const lampIsActive = fields.uvLampEnabled || fields.visibleLampEnabled;
   const nextRevisionNumber = (latestPublishedRevNumber ?? 0) + 1;
   const cellChanger = fields.accessories?.linearCellChanger;
   const peltier = fields.accessories?.peltier;
@@ -423,18 +490,23 @@ export function MethodEditorWorkspace({
   const baseCellCounts = accessoryProfile?.linearCellChangerSlotCounts ?? [];
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
     ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
-  const accessoryOptions: { key: AccessoryPane; label: string; enabled: boolean }[] = [];
-  if (baseCellCounts.length || cellChanger)
-    accessoryOptions.push({ key: 'holder', label: t('editor.holderTab'), enabled: cellChanger?.enabled === true });
-  if (samplerCapability || legacyAutoSampler)
-    accessoryOptions.push({ key: 'sampler', label: t('editor.samplerTab'), enabled: legacyAutoSampler?.enabled === true });
-  if (temperature)
-    accessoryOptions.push({ key: 'temperature', label: `${temperature.controllerKind} Peltier`, enabled: peltier?.enabled === true });
-  if (fluidicCapability?.sipperAvailable || fluidicCapability?.stirrerSpeeds?.length || sipper || stirrer)
-    accessoryOptions.push({ key: 'fluidics', label: t('editor.fluidicsTab'), enabled: sipper?.enabled === true || stirrer?.enabled === true });
-  const selectedAccessory = accessoryOptions.find((option) => option.key === accessoryPane)?.key ??
-    accessoryOptions.find((option) => option.key === 'temperature' && option.enabled)?.key ??
-    accessoryOptions.find((option) => option.enabled)?.key ?? accessoryOptions[0]?.key;
+  const availableAccessories: AccessoryPane[] = [];
+  if (baseCellCounts.length || cellChanger) availableAccessories.push('cellChanger');
+  if (samplerCapability || legacyAutoSampler) availableAccessories.push('autoSampler');
+  if (temperature) availableAccessories.push('peltier');
+  if (fluidicCapability?.sipperAvailable || sipper) availableAccessories.push('sipper');
+  if (fluidicCapability?.stirrerSpeeds?.length || stirrer) availableAccessories.push('stirrer');
+  const accessoryEnabledMap: Record<AccessoryPane, boolean> = {
+    cellChanger: cellChanger?.enabled === true,
+    autoSampler: legacyAutoSampler?.enabled === true,
+    peltier: peltier?.enabled === true,
+    sipper: sipper?.enabled === true,
+    stirrer: stirrer?.enabled === true,
+  };
+  const selectedAccessory = (accessoryPane && availableAccessories.includes(accessoryPane) ? accessoryPane : undefined) ??
+    (availableAccessories.includes('peltier') && accessoryEnabledMap.peltier ? 'peltier' : undefined) ??
+    availableAccessories.find((item) => accessoryEnabledMap[item]) ??
+    availableAccessories[0];
   const invalidResizeHolder = cellChanger?.enabled && (!cellCounts.includes(cellChanger.slotCount)
     || !cellChanger.enabledSlots.length || new Set(cellChanger.enabledSlots).size !== cellChanger.enabledSlots.length
     || cellChanger.enabledSlots.some((slot) => !Number.isInteger(slot) || slot < 1 || slot > cellChanger.slotCount)
@@ -455,15 +527,13 @@ export function MethodEditorWorkspace({
   const preparedCopyUnavailable = copyPreparation && !pendingCopyRecovery
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
-  const manualResizeAllowed = canResizeCleanManualSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
-    && Object.values(fields.accessories ?? {}).every(value => value == null);
-  const sampleResizeBlock = preparationPresent && !manualResizeAllowed
+  const preparedResizeAllowed = canGrowPreparedSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
+    && (fields.sampleTemplate?.preparationMode !== 'Concentration' ||
+      Object.values(fields.accessories ?? {}).every(value => value == null));
+  const sampleResizeBlock = preparationPresent && !preparedResizeAllowed
     ? fields.sampleTemplate?.preparationMode === 'Concentration' ? manualSampleResizeUnavailable : t('editor.sampleResizeBlocked.preparation')
     : busy !== null ? t('editor.sampleResizeBlocked.busy')
     : invalidResizeHolder || invalidResizeSampler ? t('editor.sampleResizeBlocked.invalidAccessory') : undefined;
-  const sampleAppendBlock = preparationPresent ? t('editor.sampleAppendBlocked.preparation')
-    : cellChanger?.enabled || legacyAutoSampler?.enabled ? t('editor.sampleAppendBlocked.accessory')
-      : busy !== null ? t('editor.sampleAppendBlocked.busy') : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
@@ -521,21 +591,25 @@ export function MethodEditorWorkspace({
     controller.applyFields(pendingSampler.patch);
     setPendingSampler(undefined);
   }
-  const offlineExecutionMessage = t('editor.offlineExecutionMessage');
-  const publishDisabledReason = archived
-    ? t('editor.publishDisabled.archived')
-    : sipper?.enabled || stirrer?.enabled
+  const alreadyPublishedUnchanged = !dirty && !detail.hasUnpublishedChanges && latestPublishedRevNumber !== null;
+  const startDraftRestriction = sipper?.enabled || stirrer?.enabled
     ? t('editor.publishDisabled.fluidics')
     : accessoryExecutionUnavailable
-    ? t('editor.publishDisabled.accessories')
+      ? t('editor.publishDisabled.accessories')
+      : multipleCycles
+        ? t('editor.publishDisabled.multipleCycles')
+        : processingHasPeakThresholdPair(fields.processing)
+          ? t('editor.publishDisabled.peakThresholdPair')
+          : processingExecutionUnavailable
+            ? t('editor.publishDisabled.processingActive')
+            : '';
+  const publishDisabledReason = archived
+    ? t('editor.publishDisabled.archived')
     : dirty
-    ? t('editor.publishDisabled.dirty')
-    : multipleCycles ? t('editor.publishDisabled.multipleCycles')
-    : !detail.acquisitionType
-      ? offlineExecutionMessage
-      : alreadyPublishedUnchanged ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
-        : processingHasPeakThresholdPair(fields.processing) ? t('editor.publishDisabled.peakThresholdPair')
-        : processingExecutionUnavailable ? t('editor.publishDisabled.processingActive') : '';
+      ? t('editor.publishDisabled.dirty')
+      : alreadyPublishedUnchanged
+        ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
+        : '';
 
   function renderScanningQuantPreview() {
     return quant && <ScanningQuantAcquisitionPreview plan={quantPlan}
@@ -543,27 +617,20 @@ export function MethodEditorWorkspace({
       concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} />;
   }
 
-  // Sample Preview reads only configured draft inputs. The acquisition chart also shows
-  // an illustrative curve, which is not a measurement and does not belong in this dock.
+  // Sample Preview uses MethodSectionPreview (Sequence summary) for Scan methods, matching spectrum-uv.
   function renderSamplePreview() {
     if (quant) return renderScanningQuantPreview();
     if (wavelengthProgram) return <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />;
     if (timeDrive) return <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel} />;
-    if (!scan) return undefined;
+    return undefined;
+  }
 
-    const order = compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, {
-      min: capabilities.minWavelengthNm, max: capabilities.maxWavelengthNm, allowScientificNotation: true,
-    });
-    if (!order || (offline && order > 0)) return (
-      <Typography variant="body2" color="text.secondary">{t('editor.samplePreviewNeedRange')}</Typography>
-    );
-    return <Stack component="section" aria-label={t('editor.samplePreviewRangeAria')} spacing={0.75}>
-      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>{t('editor.samplePreviewRangeTitle')}</Typography>
-      <Typography variant="body2">
-        {fields.startWavelengthInput.trim()} nm → {fields.endWavelengthInput.trim()} nm
-      </Typography>
-      <Typography variant="caption" color="text.secondary">{t('editor.samplePreviewDisclaimer')}</Typography>
-    </Stack>;
+  function pulseElement(el: HTMLElement | null | undefined) {
+    if (!el) return;
+    el.focus?.();
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    el.classList.add('pulse-error');
+    window.setTimeout(() => el.classList.remove('pulse-error'), 1700);
   }
 
   function focusIssue(issue: MethodEditorIssue) {
@@ -579,13 +646,13 @@ export function MethodEditorWorkspace({
           issue.target.kind === 'displayColumn' ? { columnId: issue.target.id, editSeq: state.editSeq } : undefined,
         );
         if (!opened) {
-          setSampleDockTab('inspector');
+          setDockTab('inspector');
           setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
         }
         setSection(nextSection);
         return;
       }
-      setSampleDockTab('inspector');
+      setDockTab('inspector');
       // A repeated click on the same Issue is a new focus request.
       setEntityLocate({ issue: { ...issue }, editSeq: state.editSeq });
       setSection(nextSection);
@@ -594,19 +661,19 @@ export function MethodEditorWorkspace({
       setSection(nextSection);
     } else if (nextSection === 'accessories') {
       const targetAccessory = accessoryPaneForIssue(issue.path);
-      if (targetAccessory && accessoryOptions.some((option) => option.key === targetAccessory) &&
+      if (targetAccessory && availableAccessories.includes(targetAccessory) &&
           (section !== nextSection || targetAccessory !== selectedAccessory)) {
         pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
         setAccessoryPane(targetAccessory);
         setSection(nextSection);
       } else if (section === nextSection) {
-        (fieldRefs.current[field] ?? fieldRefs.current[nextSection])?.focus();
+        pulseElement(fieldRefs.current[field] ?? fieldRefs.current[nextSection]);
       } else {
         pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
         setSection(nextSection);
       }
     } else if (nextSection === section) {
-      (fieldRefs.current[field] ?? fieldRefs.current[nextSection])?.focus();
+      pulseElement(fieldRefs.current[field] ?? fieldRefs.current[nextSection]);
     } else {
       pendingFieldFocus.current = { anchor: field, editSeq: state.editSeq };
       setSection(nextSection);
@@ -622,6 +689,30 @@ export function MethodEditorWorkspace({
   async function handleSave() {
     conflictTriggerKindRef.current = 'save';
     await saveDocumentSession(controller.session);
+  }
+
+  async function applyDraftChange() {
+    if (!draftChange || changingDraft || readOnly || dirty || busy || !detail.libraryVersion ||
+      detail.libraryVersion !== draftChange.version) return;
+    setChangingDraft(true);
+    try {
+      const expectedLibraryVersion = draftChange.version;
+      if (draftChange.revision && methodFolderApi?.editRevision) {
+        await methodFolderApi.editRevision(detail.methodId, {
+          expectedLibraryVersion, revisionId: draftChange.revision.revisionId,
+          replaceDraftVersion: detail.hasUnpublishedChanges ? detail.draftVersion : null,
+        });
+      } else if (!draftChange.revision && methodFolderApi?.discardDraft) {
+        await methodFolderApi.discardDraft(detail.methodId, { expectedLibraryVersion, expectedDraftVersion: detail.draftVersion });
+      } else return;
+      await controller.load(true);
+      void queryClient.invalidateQueries({ queryKey: methodsListKey });
+      setDraftChange(undefined);
+    } catch (error) {
+      setDraftChangeError(error instanceof Error ? error.message : t('editor.reload'));
+    } finally {
+      setChangingDraft(false);
+    }
   }
 
   async function handleConfirmPublish() {
@@ -701,299 +792,816 @@ export function MethodEditorWorkspace({
       onApply={finishFormat} />;
   }
 
+  const lifecycleStatus = detail.lifecycleStatus ?? 'draft';
+  const methodVersion = detail.methodVersion ?? 1;
+  const instrumentReady = Boolean(
+    instrumentReadiness.serverReachable &&
+    instrumentReadiness.canAcceptNewWork &&
+    instrumentReadiness.canExecuteNewScan,
+  );
   const instrumentSummary = !instrumentReadiness.serverReachable
     ? t('editor.serverDisconnected')
     : !instrumentReadiness.linkState
       ? t('editor.readinessUnknown')
-      : instrumentReadiness.canExecuteNewScan && instrumentReadiness.canAcceptNewWork
+      : instrumentReady
         ? t('editor.readinessReady', { state: instrumentReadiness.linkState })
         : t('editor.readinessBlocked', { state: instrumentReadiness.linkState });
 
+  const autoZeroBlockReason = !onAutoZero
+    ? t('workbench.blocks.autoZeroUnavailable')
+    : autoZeroBusy
+      ? t('workbench.blocks.autoZeroInProgress')
+      : !instrumentReadiness.serverReachable || !instrumentReadiness.linkState
+        ? t('workbench.blocks.connectForAutoZero')
+        : !instrumentReady
+          ? t('workbench.blocks.instrumentBlocked', { state: instrumentReadiness.linkState })
+          : null;
+
+  const multiSampleUnsupported = isMultiSampleTemplate(fields.sampleTemplate);
+  const startAcquisitionBlockReason = !onStartAcquisition
+    ? t('workbench.blocks.acquisitionUnavailable')
+    : !detail.acquisitionType
+      ? t('workbench.blocks.offlineOnly')
+      : unsaved
+        ? t('workbench.blocks.unsavedMethod')
+        : dirty
+          ? t('workbench.blocks.saveBeforeStart')
+          : multiSampleUnsupported
+            ? t('run.multiSampleNotSupported')
+            : startDraftRestriction
+              ? startDraftRestriction
+              : !instrumentReady
+                ? instrumentSummary
+                : null;
+
+  const openLifecycleDialog = (action: MethodESignRequest['action']) => {
+    if (action === 'lock' && (dirty || unsaved)) {
+      setCommandAlert({ severity: 'warning', message: t('workbench.es.saveBeforeLock') });
+      return;
+    }
+    setCommandAlert(null);
+    const nextVersion = action === 'unlock' ? methodVersion + 1 : methodVersion;
+    const labelMap = {
+      lock: t('workbench.es.lockAction'),
+      unlock: t('workbench.es.unlockAction'),
+      review: t('workbench.es.reviewAction'),
+      approve: t('workbench.es.approveAction'),
+    } as const;
+    const descMap = {
+      lock: t('workbench.es.lockDesc', { name: detail.name, version: methodVersion }),
+      unlock: t('workbench.es.unlockDesc', { name: detail.name, version: nextVersion }),
+      review: t('workbench.es.reviewDesc', { name: detail.name, version: methodVersion }),
+      approve: t('workbench.es.approveDesc', { name: detail.name, version: methodVersion }),
+    } as const;
+    setESignRequest({
+      action,
+      actionLabel: labelMap[action],
+      description: descMap[action],
+      methodName: detail.name,
+      methodVersion,
+    });
+  };
+
+  async function handleAutoZero() {
+    if (!onAutoZero || autoZeroBlockReason) return;
+    const idempotencyKey = crypto.randomUUID();
+    const targetInstrumentId = instrumentId;
+    const targetMethodId = state.methodId;
+    const requestToken = ++autoZeroRequestRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      requestToken !== autoZeroRequestRef.current ||
+      targetInstrumentId !== activeInstrumentRef.current ||
+      targetMethodId !== activeMethodIdRef.current;
+    setAutoZeroBusy(true);
+    setCommandAlert(null);
+    try {
+      const response = await onAutoZero({
+        ...(targetInstrumentId ? { instrumentId: targetInstrumentId } : {}),
+        mode: 'Percent100',
+        idempotencyKey,
+      });
+      const opRef = response.operationId ?? idempotencyKey;
+      if (isStale()) {
+        if (mountedRef.current) {
+          setCommandAlert({
+            severity: 'info',
+            message: t('autoZero.staleResponse', { operationId: opRef }),
+          });
+        }
+        return;
+      }
+      if (response.status === 'Unknown' || response.executionState === 'Unknown') {
+        setCommandAlert({
+          severity: 'error',
+          message: response.operationId
+            ? t('autoZero.unknownWarning', { operationId: response.operationId })
+            : t('autoZero.unknownNoIdWarning', { idempotencyKey }),
+        });
+      } else if (response.status === 'Completed') {
+        setCommandAlert({
+          severity: 'success',
+          message: t('autoZero.completed', { operationId: opRef }),
+        });
+      } else if (response.status === 'IdempotentReplay') {
+        setCommandAlert({
+          severity: 'info',
+          message: t('autoZero.replay', { operationId: opRef }),
+        });
+      } else if (response.executionState === 'InFlight' || response.executionState === 'PreInvokeJournaled') {
+        setCommandAlert({
+          severity: 'info',
+          message: t('autoZero.pending', {
+            state: response.executionState,
+            operationId: opRef,
+          }),
+        });
+      } else {
+        setCommandAlert({
+          severity: 'error',
+          message: t('autoZero.failed', { detail: `${response.detail || response.status} (operation ${opRef})` }),
+        });
+      }
+    } catch (error) {
+      if (isStale()) {
+        if (mountedRef.current) {
+          setCommandAlert({
+            severity: 'info',
+            message: t('autoZero.staleResponse', { operationId: idempotencyKey }),
+          });
+        }
+        return;
+      }
+      if (error instanceof TransportError && (error.kind === 'timeout' || error.kind === 'network')) {
+        // NEVER auto-retry an uncertain physical command.
+        setCommandAlert({
+          severity: 'error',
+          message: t('autoZero.unknownNoIdWarning', { idempotencyKey }),
+        });
+      } else {
+        setCommandAlert({
+          severity: 'error',
+          message: t('autoZero.failed', {
+            detail: `${error instanceof ApiError ? error.message : String(error)} (key ${idempotencyKey})`,
+          }),
+        });
+      }
+    } finally {
+      if (mountedRef.current && requestToken === autoZeroRequestRef.current) {
+        setAutoZeroBusy(false);
+      }
+    }
+  }
+
+  async function handleStartAcquisition() {
+    if (!onStartAcquisition || startBusy || busy !== null) return;
+    if (dirty || unsaved) {
+      setCommandAlert({
+        severity: 'warning',
+        message: t(unsaved ? 'workbench.blocks.unsavedMethod' : 'workbench.blocks.saveBeforeStart'),
+      });
+      return;
+    }
+    if (errorCount > 0) {
+      setRightDockOpen(true);
+      setDockTab('issues');
+      return;
+    }
+    if (startAcquisitionBlockReason) {
+      setCommandAlert({ severity: 'warning', message: startAcquisitionBlockReason });
+      return;
+    }
+
+    setStartBusy(true);
+    setCommandAlert(null);
+    try {
+      let revision = !detail.hasUnpublishedChanges && detail.latestPublishedRevision
+        ? detail.latestPublishedRevision
+        : null;
+      if (!revision) {
+        setCommandAlert({ severity: 'info', message: t('run.publishRequired') });
+        const published = await controller.publish();
+        if (!published) {
+          setRightDockOpen(true);
+          setDockTab('issues');
+          setCommandAlert(null);
+          return;
+        }
+        revision = published;
+        void queryClient.invalidateQueries({ queryKey: methodsListKey });
+      }
+
+      const params = revision.parameters;
+      if (!params || revision.acquisitionType !== 'MpWavelengthScan') {
+        setCommandAlert({ severity: 'error', message: t('editor.offlineExecutionMessage') });
+        return;
+      }
+      const record = await onStartAcquisition({
+        methodRevisionId: revision.revisionId,
+        startWavelengthNm: params.startWavelengthNm,
+        endWavelengthNm: params.endWavelengthNm,
+        intervalNm: params.intervalNm,
+        scanSpeedCode: params.scanSpeedCode,
+        ...(instrumentId ? { instrumentId } : {}),
+        idempotencyKey: crypto.randomUUID(),
+      });
+      setCommandAlert({
+        severity: 'success',
+        message: t('run.started', { acquisitionId: record.acquisitionId }),
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'MultiSampleAcquisitionNotSupported') {
+        setCommandAlert({
+          severity: 'error',
+          message: t('run.multiSampleServerRejected', { code: error.code, message: error.message }),
+        });
+      } else {
+        setCommandAlert({
+          severity: 'error',
+          message: t('run.failed', {
+            message: error instanceof ApiError ? error.message : String(error),
+          }),
+        });
+      }
+    } finally {
+      setStartBusy(false);
+    }
+  }
+
+  startAcquisitionRef.current = () => {
+    void handleStartAcquisition();
+  };
+
+  const enabledAccessoryCount = [
+    cellChanger?.enabled,
+    legacyAutoSampler?.enabled,
+    peltier?.enabled,
+    sipper?.enabled,
+    stirrer?.enabled,
+  ].filter(Boolean).length;
+  const sampleRowCount = fields.sampleTemplate?.rows.length ?? 0;
+
+  const navGroups: Array<{
+    id: string;
+    title: string;
+    items: Array<{ id: EditorSection; label: string; badge?: number; onSelect?: () => void }>;
+  }> = [
+    {
+      id: 'method',
+      title: t('workbench.navGroups.method'),
+      items: [{ id: 'general', label: t('editor.general') }],
+    },
+    {
+      id: 'samples',
+      title: t('workbench.navGroups.samplesAndSequence'),
+      items: [
+        {
+          id: 'samples',
+          label: t('editor.samples'),
+          badge: sampleRowCount,
+          onSelect: () => {
+            setEntityLocate(undefined);
+            if (section !== 'samples') setDockTab('preview');
+            setSection('samples');
+          },
+        },
+      ],
+    },
+    {
+      id: 'acquisition',
+      title: t('workbench.navGroups.instrumentAndAcquisition'),
+      items: [
+        { id: 'acquisition', label: t('editor.acquisition') },
+        ...(thermal ? [{ id: 'ramp' as const, label: t('editor.ramp') }] : []),
+        {
+          id: 'accessories',
+          label: t('editor.accessories'),
+          badge: enabledAccessoryCount,
+          onSelect: () => {
+            setAccessoryPane(selectedAccessory);
+            setSection('accessories');
+          },
+        },
+        { id: 'corrections', label: t('editor.corrections') },
+      ],
+    },
+    {
+      id: 'analysis',
+      title: t('workbench.navGroups.analysisAndProcessing'),
+      items: analysisSections.map(({ key, label }) => ({
+        id: key,
+        label,
+        badge: key === 'preProcessChain' || key === 'postProcessChain'
+          ? fields.processing?.[key].filter((step) => step.enabled).length ?? 0
+          : undefined,
+        onSelect: () => {
+          setEntityLocate(undefined);
+          setSection(key);
+        },
+      })),
+    },
+    {
+      id: 'reporting',
+      title: t('workbench.navGroups.reporting'),
+      items: [
+        {
+          id: 'output',
+          label: t('editor.output'),
+          onSelect: () => {
+            setEntityLocate(undefined);
+            setSection('output');
+          },
+        },
+      ],
+    },
+    {
+      id: 'revisions',
+      title: t('workbench.navGroups.revisions'),
+      items: [{ id: 'history', label: t('editor.historyCount'), badge: detail.revisions.length }],
+    },
+  ];
+
+  const undoCount = undoStack.length;
+  const redoCount = redoStack.length;
+  const lifecycleBusy = busy === 'lifecycle';
+
   return (
-    <Box className="wb-workspace" onFocusCapture={(event) => {
-      const focused = Object.keys(fieldRefs.current).find((field) => fieldRefs.current[field] === event.target);
-      if (focused) lastFocusedField.current = focused;
-    }}>
-      <header className="wb-workspace-heading">
-        <div>
-          <Box component="h1" sx={{ flexWrap: 'wrap', overflowWrap: 'anywhere' }}>
+    <Box
+      sx={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+      onFocusCapture={(event) => {
+        const focused = Object.keys(fieldRefs.current).find((field) => fieldRefs.current[field] === event.target);
+        if (focused) lastFocusedField.current = focused;
+      }}
+    >
+      {/* Compact Workspace Command Bar */}
+      <Box
+        sx={{
+          minHeight: 'var(--wb-toolbar)',
+          px: 'var(--wb-inset)',
+          py: 0.75,
+          bgcolor: 'var(--wb-surface)',
+          borderBottom: '1px solid var(--wb-rule-header)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.25,
+        }}
+      >
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0, flex: '1 1 330px' }}>
+          {!stagedPreparedClone && (
+            <PanelToggle
+              side="left"
+              name={t('workbench.panelSectionsName')}
+              open={panels.leftOpen}
+              onToggle={panels.toggleLeft}
+            />
+          )}
+          {onBackToLibrary && (
+            <Tooltip title={t('workbench.backToMethods')}>
+              <IconButton aria-label={t('workbench.backToMethods')} onClick={onBackToLibrary}>
+                <ArrowLeft size={16} />
+              </IconButton>
+            </Tooltip>
+          )}
+          <Typography variant="h2" component="h1" noWrap title={detail.name} sx={{ maxWidth: 260, fontSize: 16 }}>
             {detail.name}
-            {!unsaved && <Chip size="small" label={detail.methodCode} sx={{ ...typography.code }} />}
-            <Chip size="small" icon={<LockOutlinedIcon />} label={methodType} variant="outlined" />
-            {dirty && <Chip size="small" color="warning" variant="outlined" label={t('editor.unsavedBadge')} />}
-          </Box>
-          <p>
-            {model}
-            <span>·</span>
-            {t(`library.status.${detail.lifecycleStatus ?? 'draft'}`, { defaultValue: detail.lifecycleStatus ?? 'Draft' })} v{detail.methodVersion ?? 1}
-            <span>·</span>
-            {!unsaved && (
-              <>
-                {t('editor.draftVersion', { version: detail.draftVersion })}
-                <span>·</span>
-              </>
-            )}
-            {detail.latestPublishedRevision
-              ? t('editor.latestPublished', { version: detail.latestPublishedRevision.revisionNumber })
-              : t('editor.unpublished')}
-          </p>
-          {methodFolderApi && !unsaved && preparedCopyUnavailable && <Typography id={preparedCopyReasonId} variant="caption"
-            color="text.secondary">{preparedCopyUnavailable}</Typography>}
-        </div>
-        <div className="wb-command-bar">
-          <Button color="inherit" title={t('editor.undoTitle')} disabled={readOnly || !undoStack.length || busy === 'reload'} onClick={controller.session.undo}>
-            {t('editor.undo')}
-          </Button>
-          <Button color="inherit" title={t('editor.redoTitle')} disabled={readOnly || !redoStack.length || busy === 'reload'} onClick={controller.session.redo}>
-            {t('editor.redo')}
-          </Button>
-          <Button
-            ref={saveButtonRef}
-            variant="outlined"
-            disabled={readOnly || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
-            onClick={() => void handleSave()}
-          >
-            {busy === 'save' ? t('common.saving') : t('editor.saveDraft')}
-          </Button>
-          {methodFolderApi && !isUnsavedMethod(detail) && <Button variant="outlined" disabled={archived || busy !== null || Boolean(preparedCopyUnavailable)}
-            aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
-            onClick={requestSaveAs}>
-            {t('editor.saveAs')}
-          </Button>}
-          {!stagedPreparedClone && <>
-          <Button variant="outlined" disabled={busy !== null} onClick={() => void controller.validate()}>
-            {busy === 'validate' ? t('common.validating') : t('editor.validate')}
-          </Button>
-          <Tooltip title={publishDisabledReason}>
+          </Typography>
+          <Typography variant="body2" sx={{ color: 'var(--wb-muted)' }} className="tabular-nums wb-mono">
+            v{methodVersion}
+          </Typography>
+          <Typography variant="body2" noWrap sx={{ color: 'var(--wb-muted)', flexShrink: 0 }}>
+            {methodType}
+          </Typography>
+          <MethodStatusBadge status={lifecycleStatus} />
+          {!instrumentReady && detail.acquisitionType && (
+            <Tooltip title={instrumentSummary}>
+              <Box
+                component="span"
+                role="status"
+                aria-label={instrumentSummary}
+                sx={{ display: 'inline-flex', alignItems: 'center', color: 'var(--wb-warning)', flexShrink: 0 }}
+              >
+                <AlertTriangle size={14} aria-hidden="true" />
+              </Box>
+            </Tooltip>
+          )}
+        </Stack>
+
+        <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', ml: 'auto', justifyContent: 'flex-end' }}>
+          <Tooltip title={t('workbench.undoTooltip')}>
             <span>
               <Button
-                ref={publishButtonRef}
-                variant="contained"
-                disabled={busy !== null || Boolean(publishDisabledReason)}
-                onClick={() => setConfirmPublishOpen(true)}
+                variant="text"
+                aria-label={t('workbench.undo')}
+                color="inherit"
+                disabled={readOnly || undoCount === 0 || busy === 'reload'}
+                onClick={controller.session.undo}
+                sx={{ minWidth: 36, px: 0.75 }}
               >
-                {busy === 'publish' ? t('common.publishing') : t('editor.publish')}
+                <Undo2 size={14} />
+                {undoCount > 0 && (
+                  <Box component="span" sx={{ ml: 0.5, fontSize: 11 }} className="tabular-nums">
+                    {undoCount}
+                  </Box>
+                )}
               </Button>
             </span>
           </Tooltip>
-          <Button
-            variant="outlined"
-            onClick={() => setSection('history')}
-          >
-            {t('editor.versionHistory')}
-          </Button>
-          </>}
-        </div>
-      </header>
-
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, minHeight: 0 }}>
-        {!stagedPreparedClone && <Box
-          component="nav"
-          aria-label={t('editor.navAria')}
-          sx={{
-            width: { xs: 'auto', sm: 184 },
-            flex: 'none',
-            borderInlineEnd: { sm: '1px solid var(--wb-rule)' },
-            borderBottom: { xs: '1px solid var(--wb-rule)', sm: 'none' },
-            bgcolor: 'var(--wb-subtle)',
-            p: 1,
-            display: 'flex',
-            flexDirection: { xs: 'row', sm: 'column' },
-            flexWrap: 'wrap',
-            gap: 0.5,
-          }}
-        >
-          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
-            {t('editor.configGroup')}
-          </Typography>
-          <Button
-            variant={section === 'general' ? 'outlined' : 'text'}
-            aria-current={section === 'general' ? 'true' : undefined}
-            aria-description={issueDescription('general')}
-            color={section === 'general' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('general')}
-          >
-            {t('editor.general')}{issueBadge('general')}
-          </Button>
-          <Button
-            variant={section === 'acquisition' ? 'outlined' : 'text'}
-            aria-current={section === 'acquisition' ? 'true' : undefined}
-            aria-description={issueDescription('acquisition')}
-            color={section === 'acquisition' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('acquisition')}
-          >
-            {t('editor.acquisition')}{issueBadge('acquisition')}
-          </Button>
-          {thermal && <Button variant={section === 'ramp' ? 'outlined' : 'text'}
-            aria-current={section === 'ramp' ? 'true' : undefined}
-            aria-description={issueDescription('ramp')}
-            color={section === 'ramp' ? 'primary' : 'inherit'} sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('ramp')}>
-            {t('editor.ramp')}{issueBadge('ramp')}
-          </Button>}
-          <Button
-            variant={section === 'samples' ? 'outlined' : 'text'}
-            aria-current={section === 'samples' ? 'true' : undefined}
-            aria-description={issueDescription('samples')}
-            color={section === 'samples' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => {
-              setEntityLocate(undefined);
-              if (section !== 'samples') setSampleDockTab('preview');
-              setSection('samples');
-            }}
-          >
-            {t('editor.samples')}{issueBadge('samples')}
-          </Button>
-          <Button
-            variant={section === 'accessories' ? 'outlined' : 'text'}
-            aria-current={section === 'accessories' ? 'true' : undefined}
-            aria-description={issueDescription('accessories')}
-            color={section === 'accessories' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => {
-              setAccessoryPane(selectedAccessory);
-              setSection('accessories');
-            }}
-          >
-            {t('editor.accessories')}{issueBadge('accessories')}
-          </Button>
-          <Button
-            variant={section === 'corrections' ? 'outlined' : 'text'}
-            aria-current={section === 'corrections' ? 'true' : undefined}
-            aria-description={issueDescription('corrections')}
-            color={section === 'corrections' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('corrections')}
-          >
-            {t('editor.corrections')}{issueBadge('corrections')}
-          </Button>
-          {analysisSections.map(({ key, label }) => <Button
-            key={key}
-            variant={section === key ? 'outlined' : 'text'}
-            aria-current={section === key ? 'true' : undefined}
-            aria-description={issueDescription(key)}
-            color={section === key ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => { setEntityLocate(undefined); setSection(key); }}
-          >
-            {label}{issueBadge(key)}
-          </Button>)}
-          <Button
-            variant={section === 'output' ? 'outlined' : 'text'}
-            aria-current={section === 'output' ? 'true' : undefined}
-            color={section === 'output' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => { setEntityLocate(undefined); setSection('output'); }}
-          >
-            {t('editor.output')}
-          </Button>
-          <Divider sx={{ my: 0.75, display: { xs: 'none', sm: 'block' } }} />
-          <Typography variant="caption" color="text.secondary" sx={{ px: 1, py: 0.5, display: { xs: 'none', sm: 'block' } }}>
-            {t('editor.revisionsGroup')}
-          </Typography>
-          <Button
-            variant={section === 'history' ? 'outlined' : 'text'}
-            aria-current={section === 'history' ? 'true' : undefined}
-            color={section === 'history' ? 'primary' : 'inherit'}
-            sx={{ justifyContent: 'flex-start' }}
-            onClick={() => setSection('history')}
-          >
-            {t('editor.historyCount', { count: detail.revisions.length })}
-          </Button>
-        </Box>}
-
-        <Box sx={{ flex: 1, overflow: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'background.paper' }}>
-          <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'ramp' ? 1000 : currentChain ? 1280 : 720 }}>
-            {archived && (
-              <Alert severity="warning" role="status">
-                {t('editor.archivedBanner')}
-              </Alert>
-            )}
-            {conflict && !conflictDialogOpen && (
-              <Alert
-                severity="warning"
-                action={
-                  <Button color="inherit" size="small" onClick={() => controller.reopenConflictDialog()}>
-                    {t('editor.viewConflict')}
-                  </Button>
-                }
+          <Tooltip title={t('workbench.redoTooltip')}>
+            <span>
+              <Button
+                variant="text"
+                aria-label={t('workbench.redo')}
+                color="inherit"
+                disabled={readOnly || redoCount === 0 || busy === 'reload'}
+                onClick={controller.session.redo}
+                sx={{ minWidth: 32, px: 0.75 }}
               >
-                {t('editor.conflictBanner', { version: conflict.serverDraft.draftVersion })}
-              </Alert>
-            )}
-            {firstSaveRecovery && <Alert severity="error"
-              action={firstSaveRecovery.kind === 'destination' && methodFolderApi
-                ? <Button onClick={() => setCopyOpen(true)}>{t('editor.changeLocation')}</Button>
-                : firstSaveRecovery.kind === 'clone-source' && onRestartClone
-                  ? <Button onClick={onRestartClone}>{t('editor.returnToLibraryClone')}</Button>
-                  : undefined}>{firstSaveRecovery.message}</Alert>}
-            {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
-            {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
-            {stagedPreparedClone && <Alert severity="info">
-              {t('editor.stagedCloneBanner', { version: detail.origin?.sourceDraftVersion })}
-            </Alert>}
+                <Redo2 size={14} />
+              </Button>
+            </span>
+          </Tooltip>
 
-            {/* Draft validation status (independent of instrument readiness) */}
-            {!stagedPreparedClone && (currentValidation === null && issues.length === 0 ? (!currentChain && (
-              <Alert severity="info">{t('editor.validationPending')}</Alert>
-            )) : currentValidation?.isValid ? (
-              <Alert severity="success">
-                {t('editor.validationPassed', { points: currentValidation.expectedPointCount ?? '—' })}
-                {currentValidation.effectiveLampSwitchWavelengthNm !== null && currentValidation.effectiveLampSwitchWavelengthNm !== undefined
-                  ? t('editor.validationLampActive', { wavelength: currentValidation.effectiveLampSwitchWavelengthNm })
-                  : t('editor.validationLampInactive')}
-              </Alert>
-            ) : (
-              <Typography variant="body2" color="error">
-                {t('editor.validationFailed', { count: errorCount })}
-              </Typography>
-            ))}
+          <Divider orientation="vertical" flexItem sx={{ mx: 0.25 }} />
 
-
-            {/* Instrument readiness status (explicitly separated) */}
-            {!stagedPreparedClone && !currentChain && <Box
-              sx={{
-                px: 1.5,
-                py: 1,
-                border: '1px solid var(--wb-rule)',
-                borderRadius: '2px',
-                bgcolor: 'var(--wb-subtle)',
+          <Button
+            ref={saveButtonRef}
+            variant="outlined"
+            color="primary"
+            startIcon={<Save size={14} />}
+            disabled={readOnly || busy !== null || (!dirty && !sampleEditPending) || Boolean(firstSaveRecovery)}
+            onPointerDown={event => {
+              if (sampleEditPending && event.button === 0) controller.session.commitPendingEdit();
+            }}
+            onClick={() => void handleSave()}
+          >
+            {busy === 'save' ? t('common.saving') : t('workbench.saveDraft')}
+          </Button>
+          {methodFolderApi && !isUnsavedMethod(detail) && (
+            <Tooltip title={preparedCopyUnavailable ?? ''}>
+              <span>
+                <Button
+                  variant="text"
+                  color="inherit"
+                  startIcon={<SaveAll size={14} />}
+                  disabled={archived || busy !== null || Boolean(preparedCopyUnavailable)}
+                  aria-describedby={preparedCopyUnavailable ? preparedCopyReasonId : undefined}
+                  onClick={requestSaveAs}
+                >
+                  {t('workbench.saveAs')}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+          {!stagedPreparedClone && (
+            <Button
+              variant="text"
+              color="inherit"
+              disabled={busy !== null}
+              onClick={() => {
+                void controller.validate().then((result) => {
+                  if (result && result.issues.length > 0) {
+                    setRightDockOpen(true);
+                    setDockTab('issues');
+                  }
+                });
               }}
             >
-              <Typography variant="body2" color="text.secondary">
-                {detail.acquisitionType ? t('editor.instrumentReadiness', { summary: instrumentSummary })
-                  : t('editor.methodCapability', { offline: offlineExecutionMessage })}
-              </Typography>
-            </Box>}
+              {busy === 'validate' ? t('common.validating') : t('workbench.validate')}
+            </Button>
+          )}
 
-            {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
-            {section === 'general' && (
-              <FormSection title={t('editor.generalSection')}>
-                <FormGrid columns={1}>
-                  <FormField label={t('editor.nameLabel')} required {...fieldFeedback('name')}>
-                    {({ id, ...attributes }) => (
-                      <TextField id={id} required fullWidth value={fields.name} error={Boolean(fieldErrors.name)}
-                        inputRef={setFieldRef('name')} slotProps={{ htmlInput: attributes }} sx={formControlSx}
-                        onChange={(event) => controller.setField('name', event.target.value)} />
-                    )}
-                  </FormField>
-                  <FormGrid>
-                    <ReadOnlyField label={t('editor.modelLabel')} value={model} />
-                    <ReadOnlyField label={t('editor.typeLabel')} value={methodType} />
-                  </FormGrid>
-                  <FormField label={t('editor.descriptionLabel')} {...fieldFeedback('description')}>
-                    {({ id, ...attributes }) => (
-                      <TextField id={id} multiline minRows={3} fullWidth value={fields.description} error={Boolean(fieldErrors.description)}
-                        inputRef={setFieldRef('description')} slotProps={{ htmlInput: attributes }}
-                        onChange={(event) => controller.setField('description', event.target.value)} />
-                    )}
-                  </FormField>
-                </FormGrid>
-              </FormSection>
-            )}
+          {!stagedPreparedClone && !archived && !unsaved && (
+            !readOnly ? (
+              <Button
+                variant="text"
+                color="inherit"
+                startIcon={<Lock size={13} />}
+                disabled={busy !== null || lifecycleBusy}
+                onClick={() => openLifecycleDialog('lock')}
+              >
+                {t('workbench.lockEs')}
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="text"
+                  color="inherit"
+                  startIcon={<Unlock size={13} />}
+                  disabled={busy !== null || lifecycleBusy}
+                  onClick={() => openLifecycleDialog('unlock')}
+                >
+                  {t('workbench.unlock')}
+                </Button>
+                {lifecycleStatus === 'locked' && (
+                  <Button
+                    variant="text"
+                    color="inherit"
+                    startIcon={<CheckCircle2 size={13} />}
+                    disabled={busy !== null || lifecycleBusy}
+                    onClick={() => openLifecycleDialog('review')}
+                  >
+                    {t('workbench.review')}
+                  </Button>
+                )}
+                {(lifecycleStatus === 'locked' || lifecycleStatus === 'reviewed') && (
+                  <Button
+                    variant="text"
+                    color="success"
+                    startIcon={<ShieldCheck size={13} />}
+                    disabled={busy !== null || lifecycleBusy}
+                    onClick={() => openLifecycleDialog('approve')}
+                  >
+                    {t('workbench.approve')}
+                  </Button>
+                )}
+              </>
+            )
+          )}
+
+          {!stagedPreparedClone && (
+            <>
+              <Divider orientation="vertical" flexItem sx={{ mx: 0.25 }} />
+              <Tooltip title={autoZeroBlockReason ?? ''}>
+                <span>
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    disabled={Boolean(autoZeroBlockReason)}
+                    onClick={() => void handleAutoZero()}
+                  >
+                    {t('workbench.autoZero')}
+                  </Button>
+                </span>
+              </Tooltip>
+              <Tooltip title={startAcquisitionBlockReason ?? ''}>
+                <span>
+                  <Button
+                    variant="contained"
+                    startIcon={<Play size={14} />}
+                    disabled={Boolean(startAcquisitionBlockReason) || startBusy || busy !== null}
+                    onClick={() => void handleStartAcquisition()}
+                  >
+                    {t('workbench.startAcquisition')}
+                  </Button>
+                </span>
+              </Tooltip>
+            </>
+          )}
+
+          <PanelToggle
+            side="right"
+            name={t('workbench.panelDockName')}
+            open={rightDockOpen}
+            onToggle={() => setRightDockOpen((open) => !open)}
+          />
+        </Stack>
+      </Box>
+
+      {archived && (
+        <Alert severity="warning" role="status" sx={{ borderRadius: 0, py: 0.25, borderBottom: '1px solid var(--wb-rule-header)' }}>
+          {t('editor.archivedBanner')}
+        </Alert>
+      )}
+      {readOnly && !archived && (
+        <Alert
+          severity="info"
+          icon={<Lock size={15} />}
+          sx={{
+            borderRadius: 0,
+            py: 0.25,
+            borderBottom: '1px solid var(--wb-rule-header)',
+            bgcolor: 'var(--wb-info-bg)',
+            color: 'var(--wb-text)',
+            '& .MuiAlert-icon': { color: 'var(--wb-info)' },
+          }}
+        >
+          {t('workbench.readOnlyBanner', { status: tCommon(`methodStatus.${lifecycleStatus}`, { defaultValue: lifecycleStatus }) })}
+        </Alert>
+      )}
+
+      {/* Resizable 3-Pane Workbench Body */}
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', overflowX: 'auto', overflowY: 'hidden' }}>
+        <ResizeGroup
+          {...panels.groupProps}
+          style={{
+            minWidth: paneMin.editor
+              + (!stagedPreparedClone && panels.leftOpen ? paneMin.sections + spacing.shell.splitterLine : 0)
+              + (rightDockOpen ? paneMin.dock + spacing.shell.splitterLine : 0),
+            width: '100%',
+            height: '100%',
+          }}
+        >
+          {!stagedPreparedClone && panels.leftOpen && (
+            <>
+              <Panel
+                panelRef={panels.left}
+                groupResizeBehavior="preserve-pixel-size"
+                defaultSize={spacing.shell.navigationWidth}
+                minSize={paneMin.sections}
+                maxSize={300}
+              >
+                <Box
+                  component="nav"
+                  aria-label={t('editor.navAria')}
+                  sx={{ height: '100%', bgcolor: 'var(--wb-surface)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+                >
+                  <Box
+                    sx={{
+                      minHeight: spacing.shell.muiTabMin + spacing.border,
+                      px: 'var(--wb-inset)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      borderBottom: '1px solid var(--wb-rule-header)',
+                    }}
+                  >
+                    <Typography variant="h3">{t('workbench.methodSectionsHeading')}</Typography>
+                  </Box>
+                  <Box sx={{ flex: 1, p: 'var(--wb-inset)', overflowY: 'auto' }}>
+                    <Stack spacing={1.5}>
+                      {navGroups.map((group) => (
+                        <Box key={group.id}>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, px: 1, display: 'block', mb: 0.5 }}>
+                            {group.title}
+                          </Typography>
+                          <List dense disablePadding>
+                            {group.items.map((item) => {
+                              const selected = section === item.id;
+                              const secIssues = sectionIssueCount(item.id);
+                              return (
+                                <ListItemButton
+                                  key={item.id}
+                                  selected={selected}
+                                  aria-current={selected ? 'page' : undefined}
+                                  aria-description={issueDescription(item.id)}
+                                  onClick={() => (item.onSelect ? item.onSelect() : setSection(item.id))}
+                                  sx={{
+                                    position: 'relative',
+                                    borderRadius: 'var(--wb-radius)',
+                                    mb: 0.25,
+                                    py: 0.5,
+                                    px: 1,
+                                    color: selected ? 'var(--wb-accent)' : 'var(--wb-text)',
+                                    '&.Mui-selected': {
+                                      bgcolor: 'var(--wb-selection)',
+                                      color: 'var(--wb-accent)',
+                                      '&:hover': { bgcolor: 'var(--wb-selection)' },
+                                    },
+                                    '&::before': selected
+                                      ? {
+                                          content: '""',
+                                          position: 'absolute',
+                                          left: 0,
+                                          top: 5,
+                                          bottom: 5,
+                                          width: 2,
+                                          borderRadius: 1,
+                                          bgcolor: 'var(--wb-accent)',
+                                        }
+                                      : undefined,
+                                  }}
+                                >
+                                  <ListItemText
+                                    primary={item.label}
+                                    slotProps={{ primary: { sx: { overflowWrap: 'anywhere', fontSize: 13, fontWeight: selected ? 600 : 400 } } }}
+                                  />
+                                  <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                                    {secIssues > 0 && (
+                                      <Box
+                                        title={t('workbench.sectionIssuesTooltip', { count: secIssues })}
+                                        sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'var(--wb-danger)' }}
+                                      />
+                                    )}
+                                    {item.badge !== undefined && (
+                                      <Box
+                                        className="tabular-nums"
+                                        sx={{
+                                          px: 0.75,
+                                          borderRadius: 'var(--wb-radius)',
+                                          fontSize: 11,
+                                          fontWeight: 500,
+                                          border: '1px solid',
+                                          borderColor: selected ? 'var(--wb-selection-border)' : 'var(--wb-rule)',
+                                          bgcolor: selected ? 'var(--wb-surface)' : 'var(--wb-subtle)',
+                                          color: selected ? 'var(--wb-accent)' : 'var(--wb-muted)',
+                                        }}
+                                      >
+                                        {item.badge}
+                                      </Box>
+                                    )}
+                                  </Stack>
+                                </ListItemButton>
+                              );
+                            })}
+                          </List>
+                        </Box>
+                      ))}
+                    </Stack>
+                  </Box>
+                </Box>
+              </Panel>
+              <ResizeHandle />
+            </>
+          )}
+
+          {/* Central Main Editor Canvas */}
+          <Panel minSize={paneMin.editor}>
+            <Box sx={{
+              height: '100%',
+              overflowY: 'auto',
+              p: 'var(--wb-workspace-inset)',
+              bgcolor: 'var(--wb-bg)',
+              ...(section === 'samples' && { display: 'flex', flexDirection: 'column' }),
+            }}>
+              <Stack spacing={2} sx={{
+                ...(section === 'samples' && { flex: 1, minHeight: 0 }),
+                maxWidth: section === 'samples' ? 'none' : section === 'accessories' ? 1160 : section === 'ramp' ? 1000 : currentChain ? 1280 : 960,
+              }}>
+                {commandAlert && (
+                  <Alert severity={commandAlert.severity} role="alert" onClose={() => setCommandAlert(null)}>
+                    {commandAlert.message}
+                  </Alert>
+                )}
+                {methodFolderApi && !unsaved && preparedCopyUnavailable && (
+                  <Typography id={preparedCopyReasonId} variant="caption" color="text.secondary">
+                    {preparedCopyUnavailable}
+                  </Typography>
+                )}
+                {conflict && !conflictDialogOpen && (
+                  <Alert
+                    severity="warning"
+                    action={
+                      <Button color="inherit" size="small" onClick={() => controller.reopenConflictDialog()}>
+                        {t('editor.viewConflict')}
+                      </Button>
+                    }
+                  >
+                    {t('editor.conflictBanner', { version: conflict.serverDraft.draftVersion })}
+                  </Alert>
+                )}
+                {firstSaveRecovery && <Alert severity="error"
+                  action={firstSaveRecovery.kind === 'destination' && methodFolderApi
+                    ? <Button onClick={() => setCopyOpen(true)}>{t('editor.changeLocation')}</Button>
+                    : firstSaveRecovery.kind === 'clone-source' && onRestartClone
+                      ? <Button onClick={onRestartClone}>{t('editor.returnToLibraryClone')}</Button>
+                      : undefined}>{firstSaveRecovery.message}</Alert>}
+                {actionError && !issues.some(({ message }) => message === actionError) && <Alert severity="error">{actionError}</Alert>}
+                {actionNotice && <Alert severity="success" role="status">{actionNotice}</Alert>}
+                {stagedPreparedClone && <Alert severity="info">
+                  {t('editor.stagedCloneBanner', { version: detail.origin?.sourceDraftVersion })}
+                </Alert>}
+
+                {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+                {section === 'general' && (
+                  <FormSectionCard title={t('editor.generalSection')}>
+                    <FormCardGrid minTwoColWidth={560}>
+                      <FormInput
+                        label={t('editor.nameLabel')}
+                        inputRef={setFieldRef('name')}
+                        required
+                        disabled={readOnly}
+                        value={fields.name}
+                        error={fieldErrors.name}
+                        onChange={(event) => controller.setField('name', event.target.value)}
+                      />
+                      <FormInput
+                        label={t('editor.modelLabel')}
+                        readOnly
+                        disabled
+                        value={model}
+                        onChange={() => undefined}
+                      />
+                      <FormInput
+                        label={t('editor.typeLabel')}
+                        readOnly
+                        disabled
+                        value={methodType}
+                        onChange={() => undefined}
+                      />
+                      {!unsaved && (
+                        <FormInput
+                          label="Method Code"
+                          readOnly
+                          disabled
+                          mono
+                          value={detail.methodCode}
+                          onChange={() => undefined}
+                        />
+                      )}
+                    </FormCardGrid>
+                    <FormInput
+                      label={t('editor.descriptionLabel')}
+                      inputRef={setFieldRef('description')}
+                      disabled={readOnly}
+                      multiline
+                      minRows={3}
+                      value={fields.description}
+                      error={fieldErrors.description}
+                      onChange={(event) => controller.setField('description', event.target.value)}
+                    />
+                  </FormSectionCard>
+                )}
 
             {section === 'acquisition' && wavelengthProgram && (
               <WavelengthProgramSection rows={fields.wavelengthRows ?? []}
@@ -1046,120 +1654,37 @@ export function MethodEditorWorkspace({
             )}
 
             {section === 'acquisition' && scan && (
-              <Stack spacing={1.5}>
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-                  <Typography component="h2" variant="h2">{t('editor.scanAcquisitionTitle', { type: methodType })}</Typography>
-                  <ScanEstimateStrip preview={scanPreview} multiple={multipleCycles} />
-                </Box>
-
-                <ScanCollectionCard title={t('editor.measurementCard')} meta={waveRange}>
-                  <FormGrid>
-                    <NumberInput label={t('editor.startWavelength')} required allowScientificNotation value={fields.startWavelengthInput}
-                      inputRef={setFieldRef('startWavelengthNm')} {...fieldFeedback('startWavelengthNm')}
-                      helperText={fieldErrors.startWavelengthNm ?? waveRange}
-                      onChange={(value) => controller.setField('startWavelengthInput', value)} />
-                    <NumberInput label={t('editor.endWavelength')} required allowScientificNotation value={fields.endWavelengthInput}
-                      inputRef={setFieldRef('endWavelengthNm')} {...fieldFeedback('endWavelengthNm')}
-                      helperText={fieldErrors.endWavelengthNm ?? (offline ? t('editor.greaterThanStart', { range: waveRange }) : waveRange)}
-                      onChange={(value) => controller.setField('endWavelengthInput', value)} />
-                  </FormGrid>
-                  <SearchSelect label={t('editor.measurementMode')} required clearable={false} value={fields.measurementMode}
-                    inputRef={setFieldRef('measurementMode')} {...fieldFeedback('measurementMode')}
-                    options={options.map(({ value, label, enabled }) => ({
-                      value, label, disabled: !enabled, disabledReason: enabled ? undefined : t('common.unavailable'),
-                    }))} onChange={(value) => { if (value !== null) controller.setField('measurementMode', value); }} />
-                  {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
-                  {!offline && (fields.use100Baseline || fields.use0Baseline
-                    || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
-                    <Typography variant="caption" color="text.secondary">{t('editor.draftOnlyOpticsNote')}</Typography>
-                  )}
-                </ScanCollectionCard>
-
-                <ScanCollectionCard title={t('editor.acquisitionCard')}>
-                  <Box sx={{ display: 'grid', alignItems: 'start', gap: 1.5,
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' }}>
-                    <SearchSelect label={t('editor.scanSpeed')} required clearable={false} value={String(fields.scanSpeedCode)}
-                      inputRef={setFieldRef(speedField)} {...fieldFeedback(speedField)}
-                      options={speeds.map(({ code, label }) => ({ value: String(code), label }))}
-                      onChange={(value) => { if (value !== null) controller.setField('scanSpeedCode', Number(value)); }} />
-                    {intervals ? (
-                      <SearchSelect label={t('editor.interval')} required clearable={false} value={fields.intervalInput}
-                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
-                        options={intervals.map((interval) => ({ value: String(interval), label: `${interval} nm` }))}
-                        onChange={(value) => { if (value !== null) controller.setField('intervalInput', value); }} />
-                    ) : (
-                      <NumberInput label={t('editor.interval')} required allowScientificNotation value={fields.intervalInput}
-                        inputRef={setFieldRef('intervalNm')} {...fieldFeedback('intervalNm')}
-                        helperText={fieldErrors.intervalNm ?? (selectedSpeed ? `${selectedSpeed.minIntervalNm}–${selectedSpeed.maxIntervalNm} nm` : undefined)}
-                        onChange={(value) => controller.setField('intervalInput', value)} />
-                    )}
-                    {slits.length === 1 ? <ReadOnlyField label={t('editor.slitBandwidth')} value={slits[0].label} /> : (
-                      <SearchSelect label={t('editor.slitBandwidth')} required clearable={false} value={String(fields.slitBandwidthNm)}
-                        inputRef={setFieldRef('slitBandwidthNm')} {...fieldFeedback('slitBandwidthNm')}
-                        options={slits.map(({ bandwidthNm, label }) => ({ value: String(bandwidthNm), label }))}
-                        onChange={(value) => { if (value !== null) controller.setField('slitBandwidthNm', Number(value)); }} />
-                    )}
-                  </Box>
-                </ScanCollectionCard>
-
-                <ScanCollectionCard title={t('editor.lampCard')} meta={t(dualLamp ? 'editor.lampMetaDual' : fields.uvLampEnabled ? 'editor.lampMetaUv' : lampIsActive ? 'editor.lampMetaVisible' : 'editor.lampMetaOff')}>
-                  <Box sx={{ px: 1, bgcolor: 'var(--wb-subtle)', border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)' }}>
-                    <FormGrid>
-                      <FormField {...fieldFeedback('uvLampEnabled')}>
-                        {(attributes) => <FormControlLabel label={t('editor.uvLamp')} control={
-                          <Checkbox checked={fields.uvLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('uvLampEnabled') } }}
-                            onChange={(_, checked) => controller.setField('uvLampEnabled', checked)} />
-                        } />}
-                      </FormField>
-                      <FormField {...fieldFeedback('visibleLampEnabled')}>
-                        {(attributes) => <FormControlLabel label={t('editor.visibleLamp')} control={
-                          <Checkbox checked={fields.visibleLampEnabled} slotProps={{ input: { ...attributes, ref: setFieldRef('visibleLampEnabled') } }}
-                            onChange={(_, checked) => controller.setField('visibleLampEnabled', checked)} />
-                        } />}
-                      </FormField>
-                    </FormGrid>
-                  </Box>
-                  <Box sx={{ maxWidth: 272 }}>
-                    <LampSwitchInput label={t('editor.lampSwitch')} value={fields.lampSwitchWavelengthInput} disabled={!dualLamp}
-                      inputRef={setFieldRef('lampSwitchWavelengthNm')} error={dualLamp && Boolean(fieldErrors.lampSwitchWavelengthNm)}
-                      helperText={dualLamp
-                        ? fieldErrors.lampSwitchWavelengthNm ?? `${lampMin}–${lampMax} nm`
-                        : t(lampIsActive ? 'editor.lampSwitchSingle' : 'editor.lampSwitchOff')}
-                      onChange={(value) => controller.setField('lampSwitchWavelengthInput', value)} />
-                  </Box>
-                </ScanCollectionCard>
-
-                <ScanCollectionCard title={t('editor.cyclesCard')}>
-                  <ScanCycleSection fields={fields} preview={scanPreview} setField={controller.setField}
-                    inputRef={setFieldRef} feedback={fieldFeedback} />
-                </ScanCollectionCard>
-              </Stack>
+              <ScanDataCollectionSection
+                fields={fields}
+                capabilities={capabilities}
+                referenceProfile={referenceProfile}
+                preview={scanPreview}
+                fieldErrors={fieldErrors}
+                readOnly={readOnly}
+                setField={controller.setField}
+                inputRef={setFieldRef}
+                adjustedInterval={adjustedInterval}
+              />
             )}
 
             {section === 'corrections' && (
-              <Stack component="section" aria-label={t('editor.correctionsAria')} tabIndex={-1} ref={setFieldRef('corrections')} spacing={1.5}>
-                <FormSection title={t('editor.correctionsTitle')}>
-                  {scan ? <>
-                    {useEnergy && <Alert severity="info">{energyBaselineNotice}</Alert>}
-                    <FormGrid columns={1}>
-                      {([{ field: 'use100Baseline', label: t('editor.baseline100') },
-                        { field: 'use0Baseline', label: t('editor.baseline0') }] as const).map(({ field, label }) => (
-                        <FormField key={field} {...fieldFeedback(field)}>
-                          {(attributes) => <FormControlLabel label={label} disabled={useEnergy} control={
-                            <Checkbox checked={fields[field] && !useEnergy}
-                              slotProps={{ input: { ...attributes, ref: useEnergy ? undefined : setFieldRef(field) } }}
-                              onChange={(_, checked) => controller.setField(field, checked)} />
-                          } />}
-                        </FormField>
-                      ))}
-                    </FormGrid>
-                    {!offline && !useEnergy && (fields.use100Baseline || fields.use0Baseline) && (
-                      <Typography variant="caption" color="text.secondary">{t('editor.baselineDraftOnly')}</Typography>
-                    )}
-                  </> : <Typography variant="body2" color="text.secondary">{t('editor.baselineUnsupported')}</Typography>}
-                  <Alert severity="info">{t('editor.correctionsUnconnected')}</Alert>
-                </FormSection>
-              </Stack>
+              <MethodCorrectionsSection
+                fields={fields}
+                scan={scan}
+                readOnly={readOnly}
+                fieldErrors={fieldErrors}
+                inputRef={setFieldRef}
+                setField={controller.setField}
+                applyFields={controller.applyFields}
+              />
+            )}
+
+            {section === 'output' && (
+              <MethodOutputOptionsSection
+                fields={fields}
+                readOnly={readOnly}
+                setField={controller.setField}
+              />
             )}
 
             {currentChain && <ProcessingChainSection
@@ -1174,6 +1699,7 @@ export function MethodEditorWorkspace({
               onFormulaSelectionLost={controller.invalidateEquationText}
               revision={detail.processingRevision}
               previewPorts={timeDrive || thermal ? undefined : previewPorts}
+              previewDock={{ open: rightDockOpen, target: processingPreviewTarget }}
               timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
               scanOrdinate={scan ? scanOrdinate : undefined}
               scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
@@ -1188,48 +1714,32 @@ export function MethodEditorWorkspace({
             </Box>}
 
             {section === 'accessories' && (
-              <Stack tabIndex={-1} ref={setFieldRef('accessories')} spacing={2}>
-                {accessoryOptions.length > 1 && <ToggleButtonGroup size="small" exclusive aria-label={t('editor.accessoriesAria')}
-                  value={selectedAccessory} onChange={(_, next: AccessoryPane | null) => { if (next) setAccessoryPane(next); }}
-                  sx={{ flexWrap: 'wrap', alignSelf: 'start' }}>
-                  {accessoryOptions.map(({ key, label, enabled }) =>
-                    <ToggleButton key={key} value={key} aria-label={label} aria-description={t(enabled ? 'common.enabled' : 'common.disabled')}
-                      sx={{ gap: 0.75 }}>
-                      {label}
-                      <Typography component="span" variant="caption" color={enabled ? 'primary.main' : 'text.secondary'}
-                        aria-hidden="true">{t(enabled ? 'common.enabled' : 'common.disabled')}</Typography>
-                    </ToggleButton>)}
-                </ToggleButtonGroup>}
-                <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
-                  {!selectedAccessory && <Typography variant="body2" color="text.secondary">{t('editor.noAccessories')}</Typography>}
-                  {selectedAccessory === 'holder' && <MethodAccessoriesSection accessories={fields.accessories} counts={cellCounts}
-                    fieldErrors={fieldErrors} focusRef={setFieldRef}
-                    onChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))} />}
-                  {selectedAccessory === 'sampler' && <MethodAutoSamplerSection capability={samplerCapability} value={legacyAutoSampler} raw={fields.samplerDraftInputs} exact={fields.autoSamplerDecimalText}
-                    conflict={cellChanger?.enabled === true || (peltier?.enabled === true && peltier.kind === 'PTCK')}
-                    fieldErrors={fieldErrors} focusRef={setFieldRef} onChange={updateAutoSampler} />}
-                  {selectedAccessory === 'temperature' && temperature &&
-                    <MethodPeltierSection capability={temperature} value={peltier} raw={fields.temperatureDraftInputs} exact={fields.temperatureDecimalInputs}
-                      conflictsWithHolder={fields.accessories?.legacyAutoSampler?.enabled === true}
-                      fieldErrors={fieldErrors} focusRef={setFieldRef}
-                      onChange={(next, raw, accepted) => applyAccessories((current) => changePeltier(current, next, temperature, baseCellCounts), raw, accepted)} />}
-                  {selectedAccessory === 'fluidics' && <MethodFluidicsSection capability={fluidicCapability} sipper={sipper} stirrer={stirrer} raw={fields.sipperDrafts} exact={fields.sipperDecimalText}
-                    fieldErrors={fieldErrors} focusRef={setFieldRef}
-                    onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
-                    onStirrerChange={(value) => applyFluidics({ stirrer: value })} />}
-                </Box>
-              </Stack>
-            )}
-
-            {section === 'output' && (
-              <FormSection title={t('editor.outputTitle')}>
-                <Stack spacing={1}>
-                  <Alert severity="info" role="status">
-                    {t('editor.outputUnconnected')}
-                  </Alert>
-                  <Typography variant="body2" color="text.secondary">{t('editor.outputNoReportHint')}</Typography>
-                </Stack>
-              </FormSection>
+              <MethodAccessoriesWorkspace
+                available={availableAccessories}
+                selected={selectedAccessory}
+                onSelect={setAccessoryPane}
+                accessories={fields.accessories}
+                cellCounts={cellCounts}
+                samplerCapability={samplerCapability}
+                temperature={temperature}
+                fluidicCapability={fluidicCapability}
+                samplerDraftInputs={fields.samplerDraftInputs}
+                autoSamplerDecimalText={fields.autoSamplerDecimalText}
+                temperatureDraftInputs={fields.temperatureDraftInputs}
+                temperatureDecimalInputs={fields.temperatureDecimalInputs}
+                sipperDrafts={fields.sipperDrafts}
+                sipperDecimalText={fields.sipperDecimalText}
+                readOnly={readOnly}
+                fieldErrors={fieldErrors}
+                focusRef={setFieldRef}
+                onCellChangerChange={(holder) => applyAccessories((current) => changeTemperatureHolder(current, holder, baseCellCounts))}
+                onAutoSamplerChange={updateAutoSampler}
+                onPeltierChange={(next, raw, accepted) =>
+                  applyAccessories((current) => changePeltier(current, next, temperature!, baseCellCounts), raw, accepted)
+                }
+                onSipperChange={(value, raw, accepted) => applyFluidics({ sipper: value }, raw, accepted)}
+                onStirrerChange={(value) => applyFluidics({ stirrer: value })}
+              />
             )}
 
             {section === 'samples' && (
@@ -1237,20 +1747,8 @@ export function MethodEditorWorkspace({
                 registerPendingEdit={registerPendingEdit}
                 onEditingChange={setSampleGridEditing}
                 effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
-                inspectorDock={{ target: sampleInspectorTarget, selected: sampleDockTab === 'inspector',
-                  open: () => setSampleDockTab('inspector') }}
-                groupAppend={{ blockedReason: sampleAppendBlock, apply: (base, selected) => {
-                  if (!visible || sampleAppendBlock) return;
-                  controller.session.commitPendingEdit();
-                  const current = controller.store.getState();
-                  if (current.loadState !== 'ready' || current.busy !== null || current.editSeq !== state.editSeq
-                      || current.fields.sampleTemplate !== base || current.formatTable || current.equationText
-                      || current.conflictDialogOpen || current.fields.accessories?.linearCellChanger?.enabled
-                      || current.fields.accessories?.legacyAutoSampler?.enabled) return;
-                  const appended = appendOrdinarySampleMember(base, selected);
-                  if (appended) controller.setField('sampleTemplate', appended.template);
-                  return appended?.row;
-                } }}
+                inspectorDock={{ target: sampleInspectorTarget, selected: dockTab === 'inspector',
+                  open: () => setDockTab('inspector') }}
                 resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
                   const current = controller.store.getState();
                   if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null
@@ -1272,7 +1770,30 @@ export function MethodEditorWorkspace({
 
             {section === 'history' && (
               <Stack spacing={1.5}>
-                <Typography variant="h2">{t('editor.versionHistory')}</Typography>
+                <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                  <Typography variant="h2">{t('editor.versionHistory')}</Typography>
+                  {methodFolderApi?.discardDraft && !readOnly && detail.hasUnpublishedChanges && detail.revisions.length > 0 && (
+                    <Button color="error" disabled={dirty || !!busy || !detail.libraryVersion}
+                      onClick={() => { setDraftChangeError(''); setDraftChange({ version: detail.libraryVersion! }); }}>
+                      {t('editor.discardDraft')}
+                    </Button>
+                  )}
+                  {!stagedPreparedClone && (
+                    <Tooltip title={publishDisabledReason}>
+                      <span>
+                        <Button
+                          ref={publishButtonRef}
+                          variant="contained"
+                          size="small"
+                          disabled={busy !== null || Boolean(publishDisabledReason)}
+                          onClick={() => setConfirmPublishOpen(true)}
+                        >
+                          {busy === 'publish' ? t('common.publishing') : t('editor.publish')}
+                        </Button>
+                      </span>
+                    </Tooltip>
+                  )}
+                </Stack>
 
                 {detail.revisions.length === 0 ? (
                   <Alert severity="info">
@@ -1305,6 +1826,12 @@ export function MethodEditorWorkspace({
                             {formatEditorDate(rev.publishedAtUtc)}
                           </TableCell>
                           <TableCell align="right">
+                            {methodFolderApi?.editRevision && !readOnly && (
+                              <Button size="small" disabled={dirty || !!busy || !detail.libraryVersion}
+                                onClick={() => { setDraftChangeError(''); setDraftChange({ revision: rev, version: detail.libraryVersion! }); }}>
+                                {t('editor.editRevision')}
+                              </Button>
+                            )}
                             <Button
                               size="small"
                               variant="outlined"
@@ -1319,25 +1846,135 @@ export function MethodEditorWorkspace({
                     </TableBody>
                   </Table>
                 )}
+                {lifecycleEventsError && (
+                  <Alert severity="error">{lifecycleEventsError}</Alert>
+                )}
+                {lifecycleEvents && lifecycleEvents.length > 0 && (
+                  <Stack spacing={1} sx={{ mt: 1 }}>
+                    <Typography variant="h3">Lifecycle Audit</Typography>
+                    <Table size="small" aria-label="Lifecycle audit events" sx={{ border: '1px solid var(--wb-rule)' }}>
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Action</TableCell>
+                          <TableCell>Transition</TableCell>
+                          <TableCell>Actor</TableCell>
+                          <TableCell>Reason</TableCell>
+                          <TableCell>Timestamp</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {lifecycleEvents.map((ev) => (
+                          <TableRow key={ev.eventId} hover>
+                            <TableCell>{ev.action}</TableCell>
+                            <TableCell sx={{ ...typography.code }}>
+                              {ev.fromStatus} v{ev.fromVersion} → {ev.toStatus} v{ev.toVersion}
+                            </TableCell>
+                            <TableCell>{ev.actorName}</TableCell>
+                            <TableCell>{ev.reason}</TableCell>
+                            <TableCell>{formatEditorDate(ev.createdAtUtc)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </Stack>
+                )}
               </Stack>
             )}
-          </Stack>
-        </Box>
-        <MethodIssuesInspector issues={issues} onLocate={focusIssue}
-          samples={section === 'samples'
-            ? { tab: sampleDockTab, onTabChange: setSampleDockTab, inspectorRef: setSampleInspectorTarget } : undefined}
-          preview={section === 'samples' ? (samplePreviewSelected ? renderSamplePreview() : undefined)
-            : timeDrive && (section === 'acquisition' || section === 'rate')
-            ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
-              onChange={!readOnly && section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
-            : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
-              : scan ? <MethodScanPreviewCard preview={scanPreview} multiple={multipleCycles} />
-              : renderScanningQuantPreview()) : undefined}
-          canLocate={({ sectionId }) => stagedPreparedClone ? sectionId === 'general' : sectionId !== 'global'} />
+              </Stack>
+            </Box>
+          </Panel>
+
+          {rightDockOpen && (
+            <>
+              <ResizeHandle />
+              <Panel
+                panelRef={panels.right}
+                groupResizeBehavior="preserve-pixel-size"
+                defaultSize={320}
+                minSize={paneMin.dock}
+                maxSize={460}
+              >
+                <MethodIssuesInspector
+                  issues={issues}
+                  onLocate={focusIssue}
+                  tab={dockTab}
+                  onTabChange={setDockTab}
+                  inspectorRef={setSampleInspectorTarget}
+                  inspectorActive={section === 'samples'}
+                  processingPreviewRef={setProcessingPreviewTarget}
+                  processingPreviewActive={Boolean(currentChain) && rightDockOpen}
+                  sop={fields.sop}
+                  onSopChange={(next) => controller.setField('sop', next)}
+                  readOnly={readOnly}
+                  fallbackPreview={
+                    <MethodSectionPreview
+                      section={section}
+                      detail={detail}
+                      fields={fields}
+                      issueCount={issues.length}
+                      availableAccessories={availableAccessories}
+                      temperature={temperature}
+                      fluidicCapability={fluidicCapability}
+                    />
+                  }
+                  preview={section === 'samples' ? (samplePreviewSelected ? renderSamplePreview() : undefined)
+                    : timeDrive && (section === 'acquisition' || section === 'rate')
+                    ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
+                      onChange={!readOnly && section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
+                    : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
+                      : scan ? <ScanSpectrumPreview
+                        preview={scanPreview}
+                        measurementMode={fields.measurementMode}
+                        slitBandwidthNm={fields.slitBandwidthNm}
+                        intervalInput={fields.intervalInput}
+                        startWavelengthInput={fields.startWavelengthInput}
+                        endWavelengthInput={fields.endWavelengthInput}
+                        uvLampEnabled={fields.uvLampEnabled}
+                        visibleLampEnabled={fields.visibleLampEnabled}
+                        multiple={multipleCycles}
+                      />
+                      : renderScanningQuantPreview()) : undefined}
+                  canLocate={({ sectionId }) => stagedPreparedClone ? sectionId === 'general' : sectionId !== 'global'}
+                />
+              </Panel>
+            </>
+          )}
+        </ResizeGroup>
       </Box>
 
+      <MethodESignDialog
+        request={eSignRequest}
+        busy={lifecycleBusy}
+        serverError={actionError}
+        onClose={() => setESignRequest(null)}
+        onConfirm={async ({ actorName, reason, requestId }) => {
+          if (!eSignRequest) return false;
+          const result = await controller.transitionLifecycle(eSignRequest.action, actorName, reason, requestId);
+          if (result) {
+            void queryClient.invalidateQueries({ queryKey: methodsListKey });
+            if (section === 'history' && methodFolderApi?.listLifecycleEvents) {
+              setLifecycleEvents((prev) => [result.event, ...(prev ?? [])]);
+            }
+          }
+          return Boolean(result);
+        }}
+      />
+
+      <Dialog open={Boolean(draftChange)} onClose={() => { if (!changingDraft) setDraftChange(undefined); }}>
+        <DialogTitle>{draftChange?.revision
+          ? t('editor.editVersion', { version: draftChange.revision.revisionNumber })
+          : t('editor.discardDraft')}</DialogTitle>
+        {detail.hasUnpublishedChanges && <DialogContent>{t('editor.discardWarning')}</DialogContent>}
+        {draftChangeError && <Alert severity="error">{draftChangeError}</Alert>}
+        <DialogActions>
+          <Button disabled={changingDraft} onClick={() => setDraftChange(undefined)}>{t('common.cancel')}</Button>
+          <Button disabled={changingDraft || dirty || !!busy || detail.libraryVersion !== draftChange?.version}
+            onClick={() => void applyDraftChange()}>{t(draftChange?.revision ? 'editor.editRevision' : 'editor.discardDraft')}</Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog
-        open={confirmPublishOpen && Boolean(native)}
+        open={confirmPublishOpen}
         onClose={() => { if (busy !== 'publish') setConfirmPublishOpen(false); }}
         fullWidth
         maxWidth="sm"
@@ -1360,25 +1997,28 @@ export function MethodEditorWorkspace({
                 <Typography variant="body2">
                   {t('editor.confirmPublish.version', { next: nextRevisionNumber, draft: detail.draftVersion })}
                 </Typography>
-                <Typography variant="body2" sx={{ ...typography.code }}>
-                  {t('editor.confirmPublish.wavelengths', { start: native?.startWavelengthNm, end: native?.endWavelengthNm, interval: native?.intervalNm })}
-                </Typography>
-                <Typography variant="body2" sx={{ ...typography.code }}>
-                  {t('editor.confirmPublish.optics', {
-                    speed: selectedSpeed?.label ?? native?.scanSpeedCode,
-                    slit: native?.slitBandwidthNm,
-                    mode: capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode,
-                  })}
-                </Typography>
-                <Typography variant="body2">
-                  {t('editor.confirmPublish.lamps', {
-                    uv: t(native?.uvLampEnabled ? 'editor.confirmPublish.uvOn' : 'editor.confirmPublish.uvOff'),
-                    vis: t(native?.visibleLampEnabled ? 'editor.confirmPublish.visOn' : 'editor.confirmPublish.visOff'),
-                    switch: native?.uvLampEnabled && native?.visibleLampEnabled
-                      ? t('editor.confirmPublish.switchAt', { wavelength: native?.lampSwitchWavelengthNm })
-                      : t('editor.confirmPublish.switchInactive'),
-                  })}
-                </Typography>
+                <Typography variant="body2">{detail.configuration.instrumentModel} · {detail.methodType}</Typography>
+                {native && <>
+                  <Typography variant="body2" sx={{ ...typography.code }}>
+                    {t('editor.confirmPublish.wavelengths', { start: native?.startWavelengthNm, end: native?.endWavelengthNm, interval: native?.intervalNm })}
+                  </Typography>
+                  <Typography variant="body2" sx={{ ...typography.code }}>
+                    {t('editor.confirmPublish.optics', {
+                      speed: selectedSpeed?.label ?? native?.scanSpeedCode,
+                      slit: native?.slitBandwidthNm,
+                      mode: capabilities.measurementModes.find((m) => m.value === native?.measurementMode)?.label ?? native?.measurementMode,
+                    })}
+                  </Typography>
+                  <Typography variant="body2">
+                    {t('editor.confirmPublish.lamps', {
+                      uv: t(native?.uvLampEnabled ? 'editor.confirmPublish.uvOn' : 'editor.confirmPublish.uvOff'),
+                      vis: t(native?.visibleLampEnabled ? 'editor.confirmPublish.visOn' : 'editor.confirmPublish.visOff'),
+                      switch: native?.uvLampEnabled && native?.visibleLampEnabled
+                        ? t('editor.confirmPublish.switchAt', { wavelength: native?.lampSwitchWavelengthNm })
+                        : t('editor.confirmPublish.switchInactive'),
+                    })}
+                  </Typography>
+                </>}
               </Stack>
             </Box>
             <Typography variant="body2" color="text.secondary">
@@ -1473,7 +2113,7 @@ export function MethodEditorWorkspace({
         conflict={conflict}
         workingFields={fields}
         capabilities={capabilities}
-        busy={busy}
+        busy={busy === 'lifecycle' ? null : busy}
         actionError={conflictActionError}
         onCancelAndKeep={handleCancelConflict}
         onConfirmReload={reviewedVersion => void handleConfirmReload(reviewedVersion)}

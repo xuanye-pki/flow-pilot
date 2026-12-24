@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import Autocomplete, { autocompleteClasses } from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import TextField from '@mui/material/TextField';
-import { FormField } from '../forms/FormLayout';
+import { FormField } from '../form';
 import { formControlSx } from '../forms/formStyles';
 import type { FieldProps } from './FieldProps';
 

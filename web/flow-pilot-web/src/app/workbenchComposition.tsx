@@ -294,18 +294,22 @@ function createWorkbenchComposition(
           controller={controller}
           previewPorts={recordedSpectrumPreviewPorts}
           methodFolderApi={methodsClient}
+          onBackToLibrary={() => openDocument(methodsLibrary)}
           onRestartClone={() => {
             void query.invalidateQueries({ queryKey: methodsListKey });
             openDocument(methodsLibrary);
           }}
           visible={visible}
           editorFocusRequest={editorFocusRequest}
+          instrumentId={runtime.systemStatus?.instrumentId}
           instrumentReadiness={{
             serverReachable: runtime.serverReachable,
             canAcceptNewWork: runtime.systemStatus?.canAcceptNewWork,
             linkState: runtime.systemStatus?.deviceHostReadiness.instrumentLinkState,
             canExecuteNewScan: runtime.systemStatus?.deviceHostReadiness.canExecuteNewScan,
           }}
+          onAutoZero={runtime.api.instruments?.autoZero}
+          onStartAcquisition={runtime.api.startAcquisition}
           onOpenRevision={openRevision}
           onOpenMethod={(method) => openMethod(method, openDocument)}
         />

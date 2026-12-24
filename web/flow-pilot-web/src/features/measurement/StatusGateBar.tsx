@@ -1,3 +1,4 @@
+import { FormTextField } from '../../shared/ui/form';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -7,7 +8,6 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
-import TextField from '@mui/material/TextField';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
@@ -396,7 +396,7 @@ export function StatusGateBar({
           )}
 
           <div className="confirm-fields">
-              <TextField
+              <FormTextField
                 label={t('gate.operatorName')}
                 value={operatorName}
                 onChange={(e) => setOperatorName(e.target.value)}
@@ -404,7 +404,7 @@ export function StatusGateBar({
                 disabled={confirming}
                 required
               />
-              <TextField
+              <FormTextField
                 label={t('gate.confirmReason')}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}

@@ -580,3 +580,166 @@ describe('shared Equation preview vectors', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+describe('Equation inline workspace & preview pane (P1-02)', () => {
+  function twoEquationEditor(options?: {
+    onEditFormula?: (stepId: string) => void;
+    previewPorts?: { listSources: () => Promise<[]>; renderCurve: () => null };
+    includeSmooth?: boolean;
+  }) {
+    const eq1 = newProcessingStep('Equation', []);
+    const eq2 = newProcessingStep('Equation', [eq1]);
+    const initialSteps = options?.includeSmooth
+      ? [newProcessingStep('Smooth', []), eq1, eq2]
+      : [eq1, eq2];
+    function Harness() {
+      const [state, setState] = useState<ProcessingConfiguration>({
+        preProcessChain: initialSteps,
+        postProcessChain: [],
+      });
+      return (
+        <ProcessingChainSection
+          methodType="Scan"
+          chain="preProcessChain"
+          label="Processing"
+          value={state}
+          onChange={setState}
+          onEditFormula={options?.onEditFormula}
+          previewPorts={options?.previewPorts}
+          fieldErrors={{}}
+        />
+      );
+    }
+    return { eq1, eq2, ...render(<Harness />) };
+  }
+
+  it('edits inline, switches between Current and All Results with two Equation steps, shows variable drafts, no-data and Spectrum tab', async () => {
+    const user = userEvent.setup();
+    const onEditFormula = vi.fn();
+    const previewPorts = { listSources: vi.fn().mockResolvedValue([]), renderCurve: () => null };
+    const { eq1 } = twoEquationEditor({ onEditFormula, previewPorts, includeSmooth: true });
+
+    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    expect(screen.getByRole('heading', { name: 'Equation Results' })).toBeInTheDocument();
+    const tabs = screen.getByRole('tablist', { name: 'Equation preview view' });
+    expect(within(tabs).getByRole('tab', { name: 'Current' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(tabs).getByRole('tab', { name: 'All Results (2)' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: 'Spectrum' })).toBeInTheDocument();
+    expect(screen.getByText('No formula entered.')).toBeInTheDocument();
+
+    const formula = screen.getByRole('textbox', { name: 'Formula' });
+    const separateButton = screen.getByRole('button', { name: 'Edit Formula separately' });
+    expect(formula.compareDocumentPosition(separateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.change(formula, { target: { value: '[A] * 2' } });
+    expect(screen.getByText('No preview data calculated.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add input' }));
+    await user.type(screen.getByRole('textbox', { name: 'Name · 1' }), 'A');
+    await user.type(screen.getByRole('textbox', { name: 'Preview value: A' }), '6.25');
+
+    const drafts = within(screen.getByRole('table', { name: 'Equation variable drafts' }));
+    expect(drafts.getByText('6.25')).toBeInTheDocument();
+
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 12.5, unit: 'A' } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(await screen.findByText('12.5', { selector: 'output' })).toBeInTheDocument();
+
+    // Switch to Equation2 inline and calculate a separate preview
+    await user.click(screen.getByRole('button', { name: /^3\. Equation/u }));
+    expect(screen.getByText('No formula entered.')).toBeInTheDocument();
+    expect(screen.queryByText('12.5', { selector: 'output' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '10 + 5' } });
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 15 } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(await screen.findByText('15', { selector: 'output' })).toBeInTheDocument();
+
+    // All Results shows both equations side by side with explicit server batch gap note
+    await user.click(within(tabs).getByRole('tab', { name: 'All Results (2)' }));
+    expect(screen.getByText(/Chain-wide batch equation evaluation is unavailable/)).toBeInTheDocument();
+    const allTable = within(screen.getByRole('table', { name: 'All equation results' }));
+    expect(allTable.getByText('Equation1')).toBeInTheDocument();
+    expect(allTable.getByText('12.5 A')).toBeInTheDocument();
+    expect(allTable.getByText('Equation2')).toBeInTheDocument();
+    expect(allTable.getByText('15')).toBeInTheDocument();
+
+    // Clicking Equation1 row in All Results switches selection back
+    await user.click(allTable.getByText('Equation1'));
+    await user.click(within(tabs).getByRole('tab', { name: 'Current' }));
+    expect(screen.getByText('12.5', { selector: 'output' })).toBeInTheDocument();
+
+    // Optional separate editor button still invokes callback for Equation1
+    await user.click(screen.getByRole('button', { name: 'Edit Formula separately' }));
+    expect(onEditFormula).toHaveBeenCalledWith(eq1.id);
+  });
+
+  it('hides the Spectrum tab when no recorded preview ports are available and shows disabled state', async () => {
+    const user = userEvent.setup();
+    twoEquationEditor();
+
+    const tabs = screen.getByRole('tablist', { name: 'Equation preview view' });
+    expect(within(tabs).queryByRole('tab', { name: 'Spectrum' })).not.toBeInTheDocument();
+
+    await user.click(screen.getAllByRole('checkbox', { name: 'Enable Equation' })[0]);
+    expect(screen.getByText(/disabled and excluded from execution/)).toBeInTheDocument();
+  });
+
+  it('locates a diagnostic span in Equation1 directly from All Results', async () => {
+    const user = userEvent.setup();
+    twoEquationEditor();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '  Sqrt(-1)' } });
+    post.mockResolvedValueOnce({
+      data: {
+        state: 'Invalid',
+        target: 'Sample',
+        diagnostic: { code: 'InvalidNumericDomain', message: 'Sqrt is undefined.', start: 2, length: 4 },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(await screen.findByText('Sqrt is undefined.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    const tabs = screen.getByRole('tablist', { name: 'Equation preview view' });
+    await user.click(within(tabs).getByRole('tab', { name: 'All Results (2)' }));
+    await user.click(screen.getByRole('button', { name: 'Locate issue in Equation1' }));
+
+    const formula = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Formula' });
+    await waitFor(() => {
+      expect(formula).toHaveFocus();
+      expect([formula.selectionStart, formula.selectionEnd]).toEqual([2, 6]);
+    });
+  });
+
+  it('ignores a stale Equation preview response that arrives after switching steps', async () => {
+    const user = userEvent.setup();
+    twoEquationEditor();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '100' } });
+    let resolveEq1: (value: object) => void = () => {};
+    post.mockReturnValueOnce(new Promise((settle) => { resolveEq1 = settle; }));
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
+
+    // Switch to Equation2 while Equation1 preview is still in flight
+    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '20' } });
+    post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 20 } });
+    await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
+    expect(await screen.findByText('20', { selector: 'output' })).toBeInTheDocument();
+
+    // Late response for Equation1 resolves
+    await act(async () => {
+      resolveEq1({ data: { state: 'Ready', target: 'SampleCustom', scalar: 999 } });
+    });
+
+    // Equation2 must stay at 20
+    expect(screen.getByText('20', { selector: 'output' })).toBeInTheDocument();
+    expect(screen.queryByText('999', { selector: 'output' })).not.toBeInTheDocument();
+
+    // Switching back to Equation1 must not show the discarded stale result or stay calculating
+    await user.click(screen.getByRole('button', { name: /^1\. Equation/u }));
+    expect(screen.queryByText('999', { selector: 'output' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Calculating…')).not.toBeInTheDocument();
+    expect(screen.getByText('No preview data calculated.')).toBeInTheDocument();
+  });
+});

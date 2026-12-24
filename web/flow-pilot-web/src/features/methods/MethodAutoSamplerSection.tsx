@@ -1,21 +1,27 @@
-import { useTranslation } from 'react-i18next';
+import type { ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import Switch from '@mui/material/Switch';
-import TextField from '@mui/material/TextField';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
-import { formControlSx } from '../../shared/ui/forms/formStyles';
-import { NumberInput } from '../../shared/ui/inputs/NumberInput';
-import { accessoryDefaultText } from './methodAccessoryDecimals';
-import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
+import { useTranslation } from 'react-i18next';
 import {
-  AUTO_SAMPLER_PATH, changeSamplerTray, defaultAutoSampler,
-  type AutoSampler, type AutoSamplerCapability, type AutoSamplerDecimalText, type SamplerDraftInputs, type SamplerValue,
+  FormCardGrid,
+  FormInput,
+  FormNumberInput,
+  FormSectionCard,
+  FormSegmented,
+  FormSelect,
+} from '../../shared/ui/form';
+import { accessoryDefaultText } from './methodAccessoryDecimals';
+import {
+  AUTO_SAMPLER_PATH,
+  changeSamplerTray,
+  defaultAutoSampler,
+  type AutoSampler,
+  type AutoSamplerCapability,
+  type AutoSamplerDecimalText,
+  type SamplerDraftInputs,
+  type SamplerValue,
 } from './methodAutoSampler';
 
 interface Props {
@@ -23,95 +29,205 @@ interface Props {
   value?: AutoSampler | null;
   raw?: SamplerDraftInputs;
   exact?: AutoSamplerDecimalText | null;
+  readOnly?: boolean;
   conflict: boolean;
   fieldErrors: Record<string, string>;
   focusRef: (anchor: string) => (node: HTMLElement | null) => void;
   onChange: (value: AutoSampler, raw?: SamplerDraftInputs, accepted?: SamplerDraftInputs) => void;
 }
 
-export function MethodAutoSamplerSection({ capability, value, raw, exact, conflict, fieldErrors, focusRef, onChange }: Props) {
+function Fields({ children, count = 2 }: { children: ReactNode; count?: number }) {
+  return (
+    <Box sx={{ containerType: 'inline-size' }}>
+      <Box
+        sx={{
+          display: 'grid',
+          gap: 'var(--wb-field-gap)',
+          gridTemplateColumns: 'minmax(0, 1fr)',
+          [`@container (min-width: ${count * 127}px)`]: {
+            gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
+          },
+        }}
+      >
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
+export function MethodAutoSamplerSection({
+  capability,
+  value,
+  raw,
+  exact,
+  readOnly = false,
+  conflict,
+  fieldErrors,
+  focusRef,
+  onChange,
+}: Props) {
   const { t } = useTranslation('methods');
   const settings = value == null ? defaultAutoSampler() : {
-    ...defaultAutoSampler(), ...value,
-    probeDepthMm: value.probeDepthMm, fillSeconds: value.fillSeconds,
-    purgeSeconds: value.purgeSeconds, delaySeconds: value.delaySeconds,
+    ...defaultAutoSampler(),
+    ...value,
+    probeDepthMm: value.probeDepthMm,
+    fillSeconds: value.fillSeconds,
+    purgeSeconds: value.purgeSeconds,
+    delaySeconds: value.delaySeconds,
   };
   const model = capability?.models.find((item) => item.model === settings.model);
   const trayCounts = model?.trayPositions ?? [];
   const count = settings.trayPositions ?? 0;
+  const disabled = readOnly || !settings.enabled;
   const err = (name: string) => fieldErrors[`${AUTO_SAMPLER_PATH}.${name}`];
   const anchor = (name: string) => focusRef(`${AUTO_SAMPLER_PATH}.${name}`);
   const patch = (change: Partial<AutoSampler>) => onChange({ ...settings, ...change });
   const layout = (change: Partial<AutoSampler>) => capability && onChange(changeSamplerTray(settings, change, capability));
+  const unknown = capability != null && !model;
+
   const number = (field: SamplerValue, label: string) => {
-    const depth = field === 'probeDepthMm';
     if (!capability) return null;
+    const depth = field === 'probeDepthMm';
     const min = depth ? capability.minProbeDepthMm : capability.minDurationSeconds;
     const max = depth ? capability.maxProbeDepthMm : capability.maxDurationSeconds;
-    return <NumberInput label={label} unitLabel={depth ? 'mm' : 's'} required allowScientificNotation min={min} max={max}
-      value={raw?.[field] ?? exact?.[field] ?? String(settings[field] ?? '')}
-      error={!!err(field)} helperText={err(field)} inputRef={anchor(field)}
-      onChange={(text) => {
-        const next = accessoryDefaultText(text, min, max);
-        onChange(next === undefined ? settings : { ...settings, [field]: Number(next) }, { ...raw, [field]: text },
-          next === undefined ? undefined : { [field]: next });
-      }} />;
+    return (
+      <FormNumberInput
+        id={`acc-as-${field}`}
+        label={label}
+        unit={depth ? 'mm' : 's'}
+        required
+        disabled={disabled}
+        min={min}
+        max={max}
+        value={raw?.[field] ?? exact?.[field] ?? String(settings[field] ?? '')}
+        error={err(field)}
+        inputRef={anchor(field)}
+        onValueChange={(text) => {
+          const next = /[eE]/.test(text) ? undefined : accessoryDefaultText(text, min, max);
+          onChange(
+            next === undefined ? settings : { ...settings, [field]: Number(next) },
+            { ...raw, [field]: text },
+            next === undefined ? undefined : { [field]: next },
+          );
+        }}
+      />
+    );
   };
-  const unknown = capability != null && !model;
-  return <FormSection title={t('autoSampler.title')}>
+
+  const totalFluidic = Number(
+    (
+      (Number(settings.fillSeconds ?? 0) || 0) +
+      (Number(settings.purgeSeconds ?? 0) || 0) +
+      (Number(settings.delaySeconds ?? 0) || 0)
+    ).toFixed(6),
+  );
+
+  return (
     <Stack spacing={1.5}>
-      <Box sx={{ border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)', px: 1.5 }}>
-        <FormControlLabel label={t('autoSampler.enable')}
-          control={<Switch checked={settings.enabled} disabled={!settings.enabled && (conflict || !model)}
-            slotProps={{ input: { ref: anchor('enabled') } }}
-            onChange={(_, enabled) => { if (enabled) layout({ enabled }); else patch({ enabled }); }} />} />
-      </Box>
       {!capability && <Alert severity="info">{t('autoSampler.unavailable')}</Alert>}
-      {unknown && <Alert severity="warning">{t('autoSampler.unknownModel', { model: settings.model || t('autoSampler.unspecifiedModel') })}</Alert>}
-      {(err('enabled') || conflict) && <Alert severity={err('enabled') ? 'error' : 'info'}>
-        {err('enabled') ?? t('autoSampler.conflictHint')}
-      </Alert>}
-      {capability && (settings.enabled || unknown) && <FormGrid>
-        <SearchSelect label={t('autoSampler.modelLabel')} value={settings.model ?? ''} clearable={false} inputRef={anchor('model')}
-          error={!!err('model')} helperText={err('model')} options={capability.models.map(({ model: value }) => ({ value, label: value }))}
-          onChange={(model) => { if (model) layout({ model }); }} />
-        {settings.enabled && model && <>
-          <SearchSelect label={t('autoSampler.trayLayout')} value={String(count)} clearable={false} inputRef={anchor('trayPositions')}
-            error={!!err('trayPositions')} helperText={err('trayPositions')}
-            options={trayCounts.map((value) => ({ value: String(value), label: t('autoSampler.trayPositionsOption', { count: value }) }))}
-            onChange={(trayPositions) => { if (trayPositions) layout({ trayPositions: Number(trayPositions) }); }} />
-          <SearchSelect label={t('autoSampler.autozeroPosition')} value={String(settings.autozeroPosition ?? '')} clearable={false} inputRef={anchor('autozeroPosition')}
-            error={!!err('autozeroPosition')} helperText={err('autozeroPosition')}
-            options={trayCounts.includes(count) ? Array.from({ length: count }, (_, i) => ({ label: String(i + 1), value: String(i + 1) })) : []}
-            onChange={(autozeroPosition) => { if (autozeroPosition) layout({ autozeroPosition: Number(autozeroPosition) }); }} />
-          {number('probeDepthMm', t('autoSampler.probeDepth'))}
-        </>}
-      </FormGrid>}
-      {(settings.enabled || err('description')) && <TextField label={t('autoSampler.description')} size="small" value={settings.description ?? ''}
-        error={!!err('description')} helperText={err('description')} inputRef={anchor('description')}
-        slotProps={{ htmlInput: { maxLength: 1000 } }} sx={formControlSx}
-        onChange={(event) => patch({ description: event.target.value || null })} />}
-      {settings.enabled && model && <>
-        <FormSection title={t('autoSampler.flowTimingTitle')}>
-          <Stack spacing={1}>
-            <Stack spacing={0.5}>
-              <Typography variant="caption" color="text.secondary">{t('autoSampler.afterSampling')}</Typography>
-              <ToggleButtonGroup exclusive size="small" aria-label={t('autoSampler.afterSampling')} value={settings.flush == null ? null : settings.flush ? 'flush' : 'return'}
-                onChange={(_, mode: string | null) => { if (mode) patch({ flush: mode === 'flush' }); }}>
-                <ToggleButton value="flush" ref={anchor('flush')}>{t('autoSampler.flush')}</ToggleButton>
-                <ToggleButton value="return">{t('autoSampler.return')}</ToggleButton>
-              </ToggleButtonGroup>
-              {err('flush') && <Typography variant="caption" color="error">{err('flush')}</Typography>}
-            </Stack>
-            <FormGrid>
-              {number('fillSeconds', t('autoSampler.fillSeconds'))}
-              {number('purgeSeconds', settings.flush ? t('autoSampler.purgeSecondsFlush') : t('autoSampler.purgeSecondsReturn'))}
-              {number('delaySeconds', t('autoSampler.delaySeconds'))}
-            </FormGrid>
-          </Stack>
-        </FormSection>
-        <Alert severity="info">{t('autoSampler.offlineNotice')}</Alert>
-      </>}
+      {unknown && (
+        <Alert severity="warning">
+          {t('autoSampler.unknownModel', { model: settings.model || t('autoSampler.unspecifiedModel') })}
+        </Alert>
+      )}
+      {(err('enabled') || conflict) && (
+        <Alert severity={err('enabled') ? 'error' : 'info'}>
+          {err('enabled') ?? t('autoSampler.conflictHint')}
+        </Alert>
+      )}
+      {settings.enabled && model && <Alert severity="info">{t('autoSampler.offlineNotice')}</Alert>}
+
+      <FormInput
+        label={t('accessories.description')}
+        value={settings.description ?? ''}
+        disabled={readOnly || (!settings.enabled && !err('description'))}
+        error={err('description')}
+        inputRef={anchor('description')}
+        maxLength={1000}
+        onChange={(event) => patch({ description: event.target.value || null })}
+      />
+
+      {capability && (
+        <FormCardGrid minTwoColWidth={700} sx={{ alignItems: 'start' }}>
+          <FormSectionCard title={t('accessories.autoSampler.cardTray')}>
+            <Fields>
+              <FormSelect<string>
+                label={t('accessories.autoSampler.model')}
+                disabled={disabled && !unknown}
+                value={settings.model ?? ''}
+                inputRef={anchor('model')}
+                error={err('model')}
+                options={capability.models.map(({ model: val }) => ({ value: val, label: val }))}
+                onChange={(nextModel) => { if (nextModel) layout({ model: nextModel }); }}
+              />
+              {model && (
+                <>
+                  <FormSelect<string>
+                    label={t('accessories.autoSampler.trayLayout')}
+                    disabled={disabled}
+                    value={String(count)}
+                    inputRef={anchor('trayPositions')}
+                    error={err('trayPositions')}
+                    options={trayCounts.map((val) => ({
+                      value: String(val),
+                      label: t('accessories.autoSampler.trayPositions', { count: val }),
+                    }))}
+                    onChange={(trayPositions) => {
+                      if (trayPositions) layout({ trayPositions: Number(trayPositions) });
+                    }}
+                  />
+                  <FormSelect<string>
+                    label={t('accessories.autoSampler.autozeroPosition')}
+                    disabled={disabled}
+                    value={String(settings.autozeroPosition ?? '')}
+                    inputRef={anchor('autozeroPosition')}
+                    error={err('autozeroPosition')}
+                    options={trayCounts.includes(count)
+                      ? Array.from({ length: count }, (_, i) => ({ label: String(i + 1), value: String(i + 1) }))
+                      : []}
+                    onChange={(autozeroPosition) => {
+                      if (autozeroPosition) layout({ autozeroPosition: Number(autozeroPosition) });
+                    }}
+                  />
+                  {number('probeDepthMm', t('accessories.autoSampler.probeDepth'))}
+                </>
+              )}
+            </Fields>
+          </FormSectionCard>
+
+          {model && (
+            <FormSectionCard title={t('accessories.fluidic.cardTiming')}>
+              <FormSegmented<'flush' | 'return'>
+                label={t('accessories.fluidic.afterSampling')}
+                disabled={disabled}
+                inputRef={anchor('flush')}
+                value={settings.flush ? 'flush' : 'return'}
+                options={[
+                  { value: 'flush', label: t('accessories.fluidic.flush') },
+                  { value: 'return', label: t('accessories.fluidic.return') },
+                ]}
+                onChange={(mode) => patch({ flush: mode === 'flush' })}
+              />
+              {err('flush') && (
+                <Typography variant="caption" color="error">
+                  {err('flush')}
+                </Typography>
+              )}
+              <Fields count={3}>
+                {number('fillSeconds', t('accessories.fluidic.fillTime'))}
+                {number(
+                  'purgeSeconds',
+                  settings.flush ? t('accessories.fluidic.flushTime') : t('accessories.fluidic.returnTime'),
+                )}
+                {number('delaySeconds', t('accessories.fluidic.delayTime'))}
+              </Fields>
+              <Typography variant="body2" color="text.secondary" className="tabular-nums">
+                {t('accessories.fluidic.defaultTime', { seconds: totalFluidic })}
+              </Typography>
+            </FormSectionCard>
+          )}
+        </FormCardGrid>
+      )}
     </Stack>
-  </FormSection>;
+  );
 }

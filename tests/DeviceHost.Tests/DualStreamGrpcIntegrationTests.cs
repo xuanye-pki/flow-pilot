@@ -1987,6 +1987,231 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         public Task<T> WaitNextWrittenAsync(CancellationToken ct) => _written.Reader.ReadAsync(ct).AsTask();
     }
 
+    [Fact]
+    public async Task AutoZeroDispatchesOverControlStreamToSimulatorAndRespectsIdempotency()
+    {
+        var sim = StartSimulator(out _);
+        var autoZeroCalls = 0;
+        sim.CommandReceived += id =>
+        {
+            if (id == PhoenixCommandIds.SetAutoZeroMode)
+            {
+                Interlocked.Increment(ref autoZeroCalls);
+            }
+        };
+
+        var session = await StartPhoenixSessionAsync(sim.Port, "grpc-autozero.db");
+        var socketPath = Path.Combine(_tempDir, "grpc-autozero.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = socketPath },
+            new DeviceHostRegistration("host-1"));
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = socketPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        var connect = await client.ConnectAsync();
+        Assert.True(connect.ControlAccepted);
+        Assert.True(connect.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
+
+        var opId = Guid.NewGuid().ToString("D");
+        var cmdId = $"autozero-{opId}";
+        var digest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent100));
+        var req = new Contracts.AutoZeroCommandRequest(
+            OperationId: opId,
+            DeviceCommandId: cmdId,
+            ActionType: "AutoZero",
+            ActionVersion: "v1",
+            SemanticDigest: digest,
+            Mode: Contracts.DeviceAutoZeroMode.Percent100);
+
+        var first = await coordinator.DispatchAutoZeroAsync(req);
+        Assert.Equal(Contracts.DeviceCommandStatus.Accepted, first.Status);
+        Assert.Equal(Contracts.DeviceOperationState.Completed, first.ExecutionState);
+        Assert.Equal(opId, first.OperationId);
+        Assert.Equal(PhoenixAutoZeroMode.Percent100, sim.State.GetAutoZeroMode());
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+
+        var replay = await coordinator.DispatchAutoZeroAsync(req);
+        Assert.Equal(Contracts.DeviceCommandStatus.IdempotentReplay, replay.Status);
+        Assert.Equal(Contracts.DeviceOperationState.Completed, replay.ExecutionState);
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+
+        var conflictDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent0));
+        var conflict = await coordinator.DispatchAutoZeroAsync(req with
+        {
+            Mode = Contracts.DeviceAutoZeroMode.Percent0,
+            SemanticDigest = conflictDigest,
+        });
+        Assert.Equal(Contracts.DeviceCommandStatus.SemanticConflict, conflict.Status);
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+
+        // P2-01: Coordinator rejects unknown AutoZero ActionVersion with NotExecuted and zero physical writes.
+        var unknownVersionOpId = Guid.NewGuid().ToString("D");
+        var unknownVersion = await coordinator.DispatchAutoZeroAsync(req with
+        {
+            OperationId = unknownVersionOpId,
+            DeviceCommandId = $"autozero-{unknownVersionOpId}",
+            ActionVersion = "v2",
+            SemanticDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v2", "inst-1", nameof(Contracts.DeviceAutoZeroMode.Percent100)),
+        });
+        Assert.Equal(Contracts.DeviceCommandStatus.Rejected, unknownVersion.Status);
+        Assert.Equal(Contracts.DeviceOperationState.NotExecuted, unknownVersion.ExecutionState);
+        Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
+    }
+
+    [Fact]
+    public async Task AutoZeroCoordinatorRejectsWhenHostMissingAutoZeroV1Capability()
+    {
+        var registry = new SingleRegisteredDeviceHostRegistry(new DeviceHostRegistration("host-1"));
+        var coordinator = new DeviceHostBridgeCoordinator(registry);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        var controlReader = new TestAsyncStreamReader<ControlHostMessage>();
+        var spectrumReader = new TestAsyncStreamReader<SpectrumHostMessage>();
+        var controlWriter = new ControllableServerStreamWriter<ControlServerMessage>();
+        var spectrumWriter = new ControllableServerStreamWriter<SpectrumServerMessage>();
+
+        var controlTask = coordinator.HandleControlStreamAsync(
+            controlReader, controlWriter, "conn-ctrl-cap", isTls: false, clientCertificate: null, cts.Token);
+
+        var hello = new ControlHello
+        {
+            ProtocolVersion = DeviceHostProtocolVersion.Current,
+            DeviceHostId = "host-1",
+            HostSessionId = "host-sess-cap",
+            HostGeneration = 1,
+            ConnectionSessionId = "conn-sess-cap",
+            ConnectionGeneration = 1,
+            HardwareIdentity = new HardwareIdentityInfo
+            {
+                SerialNumber = "SIM-CAP-1",
+                Model = "GA",
+                FirmwareVersion = "0.4.5.18",
+                HardwareVersion = "1.0",
+            },
+            HasUnreconciledState = false,
+            StatusSnapshot = new HostStatusSnapshot
+            {
+                HostSessionId = "host-sess-cap",
+                HostGeneration = 1,
+                ConnectionSessionId = "conn-sess-cap",
+                ConnectionGeneration = 1,
+                InstrumentLinkState = FlowPilot.DeviceHost.Protocol.V1.InstrumentLinkState.Connected,
+                InstrumentState = InstrumentStateCode.Idle,
+                CanExecuteNewScan = true,
+            },
+        };
+        // Advertise PassiveScan.v1 ONLY (no AutoZero.v1).
+        hello.Capabilities.Add("PassiveScan.v1");
+
+        controlReader.Enqueue(new ControlHostMessage { CorrelationId = "hello-cap", Hello = hello });
+        var welcome = await controlWriter.WaitNextWrittenAsync(cts.Token);
+        Assert.True(welcome.Welcome.Accepted);
+
+        var spectrumTask = coordinator.HandleRawSpectrumStreamAsync(
+            spectrumReader, spectrumWriter, "conn-spec-cap", isTls: false, clientCertificate: null, cts.Token);
+        spectrumReader.Enqueue(new SpectrumHostMessage
+        {
+            CorrelationId = "bind-cap",
+            Bind = new SpectrumBindRequest
+            {
+                ProtocolVersion = DeviceHostProtocolVersion.Current,
+                DeviceHostId = "host-1",
+                HostSessionId = "host-sess-cap",
+                HostGeneration = 1,
+                AccessSessionId = welcome.Welcome.BoundAccessSessionId,
+                AccessGeneration = welcome.Welcome.BoundAccessGeneration,
+            },
+        });
+        Assert.True((await spectrumWriter.WaitNextWrittenAsync(cts.Token)).BindResponse.Accepted);
+        Assert.True(coordinator.TryReopenAcceptanceAfterReconciliation(coordinator.GetSessionSnapshot(), 1));
+
+        var opId = Guid.NewGuid().ToString("D");
+        var missingCap = await coordinator.DispatchAutoZeroAsync(new Contracts.AutoZeroCommandRequest(
+            OperationId: opId,
+            DeviceCommandId: opId,
+            ActionType: "AutoZero",
+            ActionVersion: "v1",
+            SemanticDigest: SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", "inst-1", nameof(Contracts.DeviceAutoZeroMode.Percent100)),
+            Mode: Contracts.DeviceAutoZeroMode.Percent100), cts.Token);
+
+        Assert.Equal(Contracts.DeviceCommandStatus.Rejected, missingCap.Status);
+        Assert.Equal(Contracts.DeviceOperationState.NotExecuted, missingCap.ExecutionState);
+        Assert.Contains("AutoZero.v1", missingCap.Detail, StringComparison.Ordinal);
+
+        controlReader.Complete();
+        spectrumReader.Complete();
+        await Task.WhenAll(controlTask, spectrumTask);
+    }
+
+    [Fact]
+    public async Task AutoZeroDualStreamClientRejectsUnknownActionVersionWithZeroPhysicalWrites()
+    {
+        var sim = StartSimulator(out _);
+        var autoZeroCalls = 0;
+        sim.CommandReceived += id =>
+        {
+            if (id == PhoenixCommandIds.SetAutoZeroMode)
+            {
+                Interlocked.Increment(ref autoZeroCalls);
+            }
+        };
+
+        var session = await StartPhoenixSessionAsync(sim.Port, "grpc-az-v2-client.db");
+        var socketPath = Path.Combine(_tempDir, "grpc-az-v2-client.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = socketPath },
+            new DeviceHostRegistration("host-1"));
+
+        var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions
+            {
+                DeviceHostId = "host-1",
+                Transport = "uds",
+                UdsSocketPath = socketPath,
+            },
+            session);
+        _asyncDisposables.Add(client);
+
+        var connect = await client.ConnectAsync();
+        Assert.True(connect.ControlAccepted);
+        Assert.True(connect.SpectrumAccepted);
+        await VerifyCleanSessionAsync(coordinator);
+
+        var method = typeof(DeviceHostDualStreamClient).GetMethod(
+            "HandleDispatchCommandAsync",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        var snap = coordinator.GetSessionSnapshot();
+        var opId = Guid.NewGuid().ToString("D");
+        var rawReq = new DispatchCommandRequest
+        {
+            OperationId = opId,
+            DeviceCommandId = opId,
+            ActionType = "AutoZero",
+            ActionVersion = "v2",
+            SemanticDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v2", "inst-1", nameof(Contracts.DeviceAutoZeroMode.Percent100)),
+            ExpectedHostSessionId = session.Store.HostSessionId,
+            ExpectedConnectionSessionId = session.Store.ConnectionSessionId,
+            ExpectedAccessSessionId = snap.AccessSessionId ?? string.Empty,
+            AuthorityEpoch = snap.AuthorityEpoch,
+            AutoZero = new AutoZeroParameters { Mode = AutoZeroMode.Percent100 },
+        };
+
+        await (Task)method!.Invoke(client, ["corr-v2", rawReq, CancellationToken.None])!;
+        Assert.Equal(0, Volatile.Read(ref autoZeroCalls));
+        Assert.Null(await session.Store.GetOperationAsync(opId));
+    }
+
     private sealed class EnvVarCleanup(string name) : IDisposable
     {
         public void Dispose() => Environment.SetEnvironmentVariable(name, null);

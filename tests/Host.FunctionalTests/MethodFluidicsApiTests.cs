@@ -47,7 +47,7 @@ public sealed partial class MethodApiTests
         foreach (var (model, hasSipper, hasSpeed, hasStirrer) in new[]
         {
             ("Lambda 365+", true, true, true), ("Lambda 365", true, true, false),
-            ("Lambda 45", true, false, false), ("Lambda 35 Peak", false, false, false),
+            ("Lambda 35 Peak", false, false, false),
         })
         {
             var response = await client.GetFromJsonAsync<JsonObject>(MethodsUrl + (hasSipper
@@ -97,9 +97,8 @@ public sealed partial class MethodApiTests
         Assert.Contains(SipperPath + "pumpSpeedRpm", await FluidicInvalidFields(client, profile));
         Assert.Contains(StirrerPath + "speed", await FluidicInvalidFields(client, profile));
         profile["instrumentModel"] = "Lambda 45";
-        Assert.Equal([StirrerPath + "enabled"], await FluidicInvalidFields(client, profile)); // Hidden RPM is retained, not an active requirement.
+        Assert.Contains("configuration.instrumentModel", await FluidicInvalidFields(client, profile));
         stirrer["enabled"] = false;
-        Assert.Empty(await FluidicInvalidFields(client, profile));
         profile["instrumentModel"] = "Lambda 365";
         Assert.Equal([SipperPath + "pumpSpeedRpm"], await FluidicInvalidFields(client, profile));
         profile["instrumentModel"] = "Lambda 35 Peak";
@@ -147,8 +146,8 @@ public sealed partial class MethodApiTests
         Assert.Null(body["acquisitionType"]);
         var url = MethodsUrl + "/" + body["methodId"]!.GetValue<Guid>();
         using var denied = await client.PostAsJsonAsync(url + "/revisions", new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 });
-        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-        Assert.Contains("MethodFluidicsExecutionUnavailable", await denied.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, denied.StatusCode);
+        Assert.Null((await denied.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
 
         sipper["enabled"] = false;
         sipper["pumpSpeedRpm"] = 200m;
@@ -279,8 +278,8 @@ public sealed partial class MethodApiTests
         await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(second)));
         Assert.DoesNotContain("sipperDecimalText", await restarted.ReadCreateReceiptAsync(id));
         var versions = await restarted.ReadDraftVersionsAsync(id);
-        Assert.Equal(new long[] { 1, 2, 3 }, versions.Select(row => row.Version));
-        Assert.Equal(new[] { 25.0000000000000000000000001m, 25.0000000000000000000000001m, 25.0000000000000000000000002m },
+        Assert.Equal(new long[] { 3 }, versions.Select(row => row.Version));
+        Assert.Equal(new[] { 25.0000000000000000000000002m },
             versions.Select(row => JsonNode.Parse(row.Configuration)!["accessories"]!["sipper"]!["pumpSpeedRpm"]!.GetValue<decimal>()));
     }
 
@@ -390,10 +389,8 @@ public sealed partial class MethodApiTests
         sipper["pumpSpeedRpm"] = decimal.MaxValue;
         var hidden = exact.DeepClone().AsObject();
         hidden["pumpSpeedRpm"] = "79228162514264337593543950335";
-        Assert.Empty(await Issues(hidden));
-        using var legacy = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Legacy hidden numeric", configuration });
-        Assert.Equal(HttpStatusCode.Created, legacy.StatusCode);
-        Assert.True(JsonNode.DeepEquals(hidden, (await legacy.Content.ReadFromJsonAsync<JsonObject>())!["sipperDecimalText"]));
+        Assert.NotEmpty(await Issues(hidden));
+        configuration["instrumentModel"] = "Lambda 365";
         sipper.Clear();
         sipper["enabled"] = false;
         using var absent = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Sparse legacy Sipper", configuration });

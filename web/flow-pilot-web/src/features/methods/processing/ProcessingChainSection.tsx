@@ -1,7 +1,16 @@
 import { useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react';
-import AddIcon from '@mui/icons-material/Add';
-import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
-import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { createPortal } from 'react-dom';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Copy,
+  CornerUpLeft,
+  GripVertical,
+  MoreVertical,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,27 +19,39 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
+import ListItemIcon from '@mui/material/ListItemIcon';
+import ListItemText from '@mui/material/ListItemText';
 import ListSubheader from '@mui/material/ListSubheader';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { parseNumberDraft, shiftDecimal } from '../../../shared/ui/inputs/numberDraft';
-import { FormGrid } from '../../../shared/ui/forms/FormLayout';
+import { FormCardGrid, FormInput, FormNumberInput, FormSelect } from '../../../shared/ui/form';
 import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ProcessingReferenceField, referenceFields, referenceRequired } from './ProcessingReferenceField';
-import { EquationFormulaFields } from './EquationFormulaFields';
+import {
+  emptyEquationFormula,
+  emptyEquationPreviewEntry,
+  EquationFormulaFields,
+  equationPreviewKey,
+  requestEquationPreview,
+  type EquationPreviewDiagnostic,
+  type EquationPreviewEntry,
+} from './EquationFormulaFields';
+import { EquationPreviewPane, type EquationPreviewTab } from './EquationPreviewPane';
 import { hasPeakThresholdPair } from './peakThresholdPair';
-import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import type { TimeUnit } from '../timeDriveDraft';
 import {
   allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain, processingSections,
-  newProcessingStep, processingInputRange, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
+  newProcessingStep, processingInputRange, processingStepLabel, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
 } from './processingChains';
 
 interface Props {
@@ -44,6 +65,7 @@ interface Props {
   timeAxisUnit?: TimeUnit;
   scanOrdinate?: 'A' | '%T';
   previewPorts?: RecordedSpectrumPreviewPorts;
+  previewDock?: { open: boolean; target: HTMLDivElement | null };
   scanPeakThresholdPairVersion?: number | null;
   fieldErrors: Record<string, string>;
   focusRef?: (element: HTMLElement | null) => void;
@@ -54,13 +76,83 @@ interface Props {
 }
 
 function PanelHeading({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
-  return <Stack direction="row"
-    sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, minHeight: 38, px: 1.25, py: 0.5, bgcolor: 'var(--wb-subtle)', borderBottom: '1px solid var(--wb-rule)' }}>
-    <Typography variant="subtitle2">{children}</Typography>{action}
-  </Stack>;
+  return (
+    <Box
+      sx={{
+        minHeight: 'var(--wb-panel-header)',
+        px: 'var(--wb-inset)',
+        py: 0.75,
+        borderBottom: '1px solid var(--wb-rule)',
+        bgcolor: 'var(--wb-subtle)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 0.75,
+      }}
+    >
+      <Typography variant="h3" noWrap>{children}</Typography>
+      {action}
+    </Box>
+  );
 }
 
-const panelSx = { border: '1px solid var(--wb-rule)', borderRadius: 1, minWidth: 0, overflow: 'hidden' };
+const panelSx = {
+  minWidth: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  borderColor: 'var(--wb-rule)',
+};
+
+const unitBadgeSx = {
+  px: 0.5,
+  borderRadius: '2px',
+  border: '1px solid var(--wb-info)',
+  color: 'var(--wb-info)',
+  fontSize: 10,
+  fontWeight: 600,
+  flexShrink: 0,
+  lineHeight: '16px',
+};
+
+const shortAxisUnit = (unit: string) => (unit === 'A' ? 'Å' : parameterOptionLabel(unit));
+
+function resolveStepUnitBadge(
+  step: ProcessingStep,
+  preceding: readonly ProcessingStep[],
+  methodType: string,
+  timeAxisUnit?: TimeUnit,
+  scanOrdinate?: 'A' | '%T',
+): string | null {
+  if (step.type === 'ConvertX') {
+    let fromUnit: string | undefined = methodType === 'TimeDrive' ? timeAxisUnit : methodType === 'Scan' || methodType === 'ScanningQuant' || methodType === 'ThermalDenaturation' ? 'nm' : undefined;
+    for (const prev of preceding) {
+      if (prev.enabled && prev.type === 'ConvertX' && prev.parameters.unit) {
+        fromUnit = prev.parameters.unit;
+      }
+    }
+    const toUnit = step.parameters.unit;
+    if (!toUnit) return null;
+    return fromUnit ? `${shortAxisUnit(fromUnit)} → ${shortAxisUnit(toUnit)}` : shortAxisUnit(toUnit);
+  }
+  if (step.type === 'ConvertY') {
+    let fromUnit: string | undefined = scanOrdinate;
+    for (const prev of preceding) {
+      if (prev.enabled && prev.type === 'ConvertY' && prev.parameters.unit) {
+        fromUnit = prev.parameters.unit;
+      }
+    }
+    const toUnit = step.parameters.unit;
+    if (!toUnit) return null;
+    return fromUnit ? `${fromUnit} → ${toUnit}` : toUnit;
+  }
+  return null;
+}
+
+const numericParamKeys = new Set([
+  'start', 'end', 'delta', 'value', 'factor', 'abscissaPoint', 'manualVal',
+  'threshold', 'thresholdA', 'thresholdT', 'topCount',
+]);
 
 const pairedThresholdFields = [
   { key: 'thresholdA', label: 'Peak threshold (A)', initial: '', hint: '0.00001–10 A' },
@@ -177,7 +269,7 @@ const isDormantSmoothBound = (step: ProcessingStep, key: string) =>
   step.type === 'Smooth' && step.parameters.overRange !== 'true' && (key === 'start' || key === 'end');
 
 export function ProcessingChainSection({
-  methodType, chain, label, value, onChange, revision, range, timeAxisUnit, scanOrdinate, previewPorts, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
+  methodType, chain, label, value, onChange, revision, range, timeAxisUnit, scanOrdinate, previewPorts, previewDock, scanPeakThresholdPairVersion, fieldErrors, focusRef, locate,
   onEditFormula, editingFormulaStep, onFormulaSelectionLost,
 }: Props) {
   const [selectedId, setSelectedId] = useState<string>();
@@ -190,6 +282,15 @@ export function ProcessingChainSection({
   const [pendingInsert, setPendingInsert] = useState<{ anchor: HTMLElement; beforeId: string }>();
   const [deleteId, setDeleteId] = useState<string>();
   const [draggedId, setDraggedId] = useState<string>();
+  const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+  const [equationPreviews, setEquationPreviews] = useState<Record<string, EquationPreviewEntry>>({});
+  const [equationPreviewTab, setEquationPreviewTab] = useState<EquationPreviewTab>('current');
+  const [equationSpectrumOpen, setEquationSpectrumOpen] = useState(false);
+  const equationFormulaInputRef = useRef<HTMLTextAreaElement>(null);
+  const equationTokenRef = useRef(0);
+  const activeEquationTokensRef = useRef<Record<string, number>>({});
+  const selectedStepIdRef = useRef<string | undefined>(undefined);
+  const pendingFormulaLocateRef = useRef<{ stepId: string; issue?: EquationPreviewDiagnostic } | null>(null);
   const configuration = value ?? emptyProcessing;
   const steps = configuration[chain];
   const recordedPreview = chain === 'preProcessChain' && steps.some((step) =>
@@ -197,12 +298,36 @@ export function ProcessingChainSection({
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
   const referenceLabels = new Map(processingSections(methodType).flatMap(({ key, label }) =>
-    configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
+    configuration[key].map((step, index) => [step.id, `${processingStepLabel(step)} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
   const selectedStepId = selected?.id;
+  selectedStepIdRef.current = selectedStepId;
   useLayoutEffect(() => {
     setFocusedSmoothBound(current => current?.stepId === selectedStepId ? current : undefined);
+  }, [selectedStepId]);
+  useLayoutEffect(() => {
+    setEquationSpectrumOpen(false);
+    return () => {
+      if (!selectedStepId) return;
+      // Invalidate any in-flight equation preview when switching away from this step.
+      equationTokenRef.current += 1;
+      activeEquationTokensRef.current[selectedStepId] = equationTokenRef.current;
+      setEquationPreviews((current) => {
+        const entry = current[selectedStepId];
+        if (!entry?.running) return current;
+        return { ...current, [selectedStepId]: { ...entry, running: false } };
+      });
+    };
+  }, [selectedStepId]);
+  useLayoutEffect(() => {
+    const pending = pendingFormulaLocateRef.current;
+    if (!pending || pending.stepId !== selectedStepId) return;
+    const field = equationFormulaInputRef.current;
+    if (!field) return;
+    pendingFormulaLocateRef.current = null;
+    field.focus();
+    if (pending.issue) field.setSelectionRange(pending.issue.start, pending.issue.start + pending.issue.length);
   }, [selectedStepId]);
   const pairedPeak = selected?.type === 'PeakTable' && hasPeakThresholdPair(selected);
   const canEditPeakPair = methodType === 'Scan' && chain === 'preProcessChain' && scanPeakThresholdPairVersion === 1;
@@ -300,22 +425,64 @@ export function ProcessingChainSection({
       label={parameter.label} control={<Switch size="small" checked={current === 'true'}
         slotProps={{ input: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLInputElement> }}
         onChange={(_, checked) => set(String(checked))} />} />;
-    return <TextField
-      key={parameter.key} label={parameter.label} size="small" select={Boolean(options)}
-      value={current} sx={formControlSx}
-      error={Boolean(fieldErrors[`${activePath}.parameters`] || fieldError)}
-      helperText={input || repairingDormantSmoothBound ? fieldError || input?.hint : undefined}
-      onFocus={repairingDormantSmoothBound ? () => setFocusedSmoothBound({ stepId: step.id, key: parameter.key }) : undefined}
-      onBlur={repairingDormantSmoothBound ? () => setFocusedSmoothBound(current =>
-        current?.stepId === step.id && current.key === parameter.key ? undefined : current) : undefined}
-      onChange={(event) => set(event.target.value)}
-      slotProps={options
-        ? { select: { SelectDisplayProps: { 'data-processing-field': `parameters.${parameter.key}` } as HTMLAttributes<HTMLDivElement> } }
-        : { htmlInput: { maxLength: 100, readOnly: input?.readOnly, 'data-processing-field': `parameters.${parameter.key}` } }}>
-      {options?.map((option) => <MenuItem key={option} value={option}>{step.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}</MenuItem>)}
-      {options && current && !options.includes(current) &&
-        <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>}
-    </TextField>;
+    const hasGroupError = Boolean(fieldErrors[`${activePath}.parameters`]);
+    const errorProp = fieldError || (hasGroupError ? true : undefined);
+    const hintProp = input || repairingDormantSmoothBound ? (fieldError ? undefined : input?.hint) : undefined;
+    if (options) {
+      return (
+        <FormSelect
+          key={parameter.key}
+          label={parameter.label}
+          value={current}
+          error={errorProp}
+          hint={hintProp}
+          onChange={set}
+          selectDisplayProps={{ 'data-processing-field': `parameters.${parameter.key}` }}
+        >
+          {options.map((option) => (
+            <MenuItem key={option} value={option}>
+              {step.type === 'ConvertX' && option === 'A' ? 'Å' : parameterOptionLabel(option)}
+            </MenuItem>
+          ))}
+          {current && !options.includes(current) && (
+            <MenuItem value={current} disabled>{current} (unsupported)</MenuItem>
+          )}
+        </FormSelect>
+      );
+    }
+    if (numericParamKeys.has(parameter.key)) {
+      return (
+        <FormNumberInput
+          key={parameter.key}
+          label={parameter.label}
+          value={current}
+          integer={parameter.key === 'topCount'}
+          readOnly={input?.readOnly}
+          error={errorProp}
+          hint={hintProp}
+          onValueChange={set}
+          onFocus={repairingDormantSmoothBound ? () => setFocusedSmoothBound({ stepId: step.id, key: parameter.key }) : undefined}
+          onBlur={repairingDormantSmoothBound ? () => setFocusedSmoothBound(cur =>
+            cur?.stepId === step.id && cur.key === parameter.key ? undefined : cur) : undefined}
+          htmlInputProps={{ maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` }}
+        />
+      );
+    }
+    return (
+      <FormInput
+        key={parameter.key}
+        label={parameter.label}
+        value={current}
+        readOnly={input?.readOnly}
+        error={errorProp}
+        hint={hintProp}
+        onChange={(event) => set(event.target.value)}
+        onFocus={repairingDormantSmoothBound ? () => setFocusedSmoothBound({ stepId: step.id, key: parameter.key }) : undefined}
+        onBlur={repairingDormantSmoothBound ? () => setFocusedSmoothBound(cur =>
+          cur?.stepId === step.id && cur.key === parameter.key ? undefined : cur) : undefined}
+        htmlInputProps={{ maxLength: 100, 'data-processing-field': `parameters.${parameter.key}` }}
+      />
+    );
   }
 
   function update(items: ProcessingStep[]) {
@@ -371,90 +538,328 @@ export function ProcessingChainSection({
     else remove(id);
   }
 
+  function updateEquationValues(
+    stepId: string,
+    updater: (current: Record<string, string | undefined>) => Record<string, string | undefined>,
+  ) {
+    setEquationPreviews((current) => {
+      const entry = current[stepId] ?? emptyEquationPreviewEntry;
+      return { ...current, [stepId]: { ...entry, values: updater(entry.values) } };
+    });
+  }
+
+  function resetEquationPreview(stepId: string) {
+    equationTokenRef.current += 1;
+    activeEquationTokensRef.current[stepId] = equationTokenRef.current;
+    setEquationPreviews((current) => {
+      const entry = current[stepId];
+      if (!entry || (!entry.running && !entry.preview)) return current;
+      return { ...current, [stepId]: { ...entry, running: false, preview: undefined } };
+    });
+  }
+
+  async function calculateEquationPreview(step: ProcessingStep, values: Record<string, string | undefined>) {
+    const stepId = step.id;
+    const definition = step.equation ?? emptyEquationFormula;
+    const requestKey = equationPreviewKey(definition, values);
+    const token = ++equationTokenRef.current;
+    activeEquationTokensRef.current[stepId] = token;
+    setEquationPreviewTab('current');
+    setEquationPreviews((current) => ({
+      ...current,
+      [stepId]: { values, running: true, preview: undefined },
+    }));
+    try {
+      const result = await requestEquationPreview(definition, values);
+      if (selectedStepIdRef.current !== stepId || activeEquationTokensRef.current[stepId] !== token) return;
+      setEquationPreviews((current) => {
+        const entry = current[stepId] ?? { values, running: false };
+        return { ...current, [stepId]: { ...entry, running: false, preview: { key: requestKey, result } } };
+      });
+    } catch (error) {
+      if (selectedStepIdRef.current !== stepId || activeEquationTokensRef.current[stepId] !== token) return;
+      setEquationPreviews((current) => {
+        const entry = current[stepId] ?? { values, running: false };
+        return {
+          ...current,
+          [stepId]: {
+            ...entry,
+            running: false,
+            preview: { key: requestKey, error: error instanceof Error ? error.message : 'Equation preview failed.' },
+          },
+        };
+      });
+    }
+  }
+
+  function locateEquationIssue(stepId: string, issue?: EquationPreviewDiagnostic) {
+    if (selected?.id !== stepId) {
+      pendingFormulaLocateRef.current = { stepId, issue };
+      setSelectedId(stepId);
+      return;
+    }
+    const field = equationFormulaInputRef.current;
+    field?.focus();
+    if (issue) field?.setSelectionRange(issue.start, issue.start + issue.length);
+  }
+
+  const showInlinePreview = !previewDock?.open;
+  const hasPreviewSurface = showInlinePreview || Boolean(previewDock?.target);
+  const isEquationSelected = selected?.type === 'Equation';
+  const previewHeading = isEquationSelected
+    ? 'Equation Results'
+    : recordedPreview
+      ? 'Spectrum Preview'
+      : 'Configuration Preview';
+  const previewBody = isEquationSelected ? (
+    <Stack spacing={0.75}>
+      <EquationPreviewPane
+        steps={steps}
+        selectedStep={selected}
+        selectedFieldError={fieldErrors[`${activePath}.equation`]}
+        entries={equationPreviews}
+        tab={equationPreviewTab}
+        onTabChange={setEquationPreviewTab}
+        spectrumOpen={equationSpectrumOpen}
+        recordedPreview={recordedPreview}
+        onSelectStep={setSelectedId}
+        onLocateIssue={locateEquationIssue}
+      />
+      {revision && <Typography variant="caption" color="text.secondary" className="tabular-nums" title={revision}>
+        Saved processing revision · {revision.slice(0, 15)}
+      </Typography>}
+    </Stack>
+  ) : (
+    <Stack spacing={0.75}>
+      {recordedPreview && <>
+        <RecordedSpectrumPreview steps={steps} selectedId={selected?.id} ports={recordedPreview} />
+        <Typography variant="h3" sx={{ borderTop: '1px solid var(--wb-rule)', pt: 1 }}>
+          Configuration &amp; impact
+        </Typography>
+      </>}
+      {!recordedPreview && <Typography variant="caption" color="text.secondary">
+        Configuration and impact only. No data is processed.
+      </Typography>}
+      {selected && <>
+        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{processingStepLabel(selected)} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
+        {Object.entries(selected.parameters).filter(([key]) => !referenceFields.some(field => field === key)).map(([key, val]) =>
+          <Typography key={key} variant="caption" className="tabular-nums" sx={{ overflowWrap: 'anywhere' }}>{key}: {val || '—'}</Typography>)}
+        <Typography variant="h3">Downstream order</Typography>
+        {later.length ? later.map((step) => <Typography key={step.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+          {processingStepLabel(step)}{step.enabled ? '' : ' (disabled)'}
+        </Typography>) : <Typography variant="caption" color="text.secondary">No later steps.</Typography>}
+        {affected.length > 0 && <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
+          Explicit dependents: {affected.map(step => referenceLabels.get(step.id) ?? processingStepLabel(step)).join(', ')}
+        </Typography>}
+      </>}
+      {revision && <Typography variant="caption" color="text.secondary" className="tabular-nums" title={revision}>
+        Saved processing revision · {revision.slice(0, 15)}
+      </Typography>}
+    </Stack>
+  );
+
   return <Stack spacing={1.5} tabIndex={-1} ref={(node) => { sectionRef.current = node; focusRef?.(node); }} sx={{ containerType: 'inline-size', outlineOffset: 3 }}>
-    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
+    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
       <Typography variant="h2">{label}</Typography>
-      <Typography variant="caption" color="text.secondary">{activeCount} / {steps.length} active</Typography>
+      <Typography variant="caption" color="text.secondary" className="tabular-nums">{activeCount} / {steps.length} active</Typography>
     </Stack>
     {pathErrors.length > 0 && <Alert severity="error">
       {pathErrors.map(([field, issue]) => <Button
         key={field} size="small" color="error" sx={{ display: 'block', textAlign: 'left', whiteSpace: 'normal', p: 0 }}
         onClick={() => { setSelectedId(steps[Number(field.match(/\[(\d+)\]/)?.[1])]?.id); }}>{issue}</Button>)}
     </Alert>}
-    <Box sx={{
-      display: 'grid', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)', alignItems: 'start',
-      '@container (min-width: 49rem)': { gridTemplateColumns: 'minmax(0, 1fr) clamp(210px, 29cqw, 320px)' },
-    }}>
-      <Box sx={{
-        display: 'grid', gap: 1.5, minWidth: 0, alignItems: 'start',
-        gridTemplateColumns: 'minmax(0, 1fr)',
-        '@container (min-width: 68rem)': { gridTemplateColumns: 'minmax(210px, 0.65fr) minmax(0, 1fr)' },
-      }}>
-        <Box sx={panelSx}>
-          <PanelHeading action={<Button variant="contained" size="small" startIcon={<AddIcon />}
-            aria-haspopup={types.length > 1 ? 'menu' : undefined}
-            aria-expanded={addMenu && beforeIndex === undefined ? true : undefined}
-            disabled={types.length === 0 || steps.length >= maxStepsPerChain}
-            onClick={(event) => {
-              if (types.length === 1) insert(types[0], selected ? selectedIndex : -1);
-              else setAddMenu({ anchor: event.currentTarget });
-            }}>{types.length === 1 ? `Add ${stepTypes[types[0]].label}` : 'Add Step'}</Button>}>Pipeline</PanelHeading>
-          <Box sx={{ p: 1 }}>
-            {steps.length === 0 && <Typography color="text.secondary" variant="body2" sx={{ px: 0.5, py: 1 }}>No processing steps.</Typography>}
-            <Box component="ol" aria-label={`${label} pipeline steps`}
-              sx={{ display: 'grid', gap: 0.5, m: 0, p: 0, listStyle: 'none' }}>
-              {steps.map((step, index) => <Box component="li" key={step.id}
-                onDragOver={(event) => { if (draggedId) event.preventDefault(); }}
-                onDrop={(event) => {
-                  if (!draggedId) return;
-                  event.preventDefault();
-                  move(steps.findIndex(({ id }) => id === draggedId), index);
-                  setDraggedId(undefined);
-                }}
-                sx={{
-                  display: 'flex', alignItems: 'center', borderRadius: 1, gap: 0.25, minWidth: 0,
-                  border: '1px solid', borderColor: selected?.id === step.id ? 'primary.main' : 'var(--wb-rule)',
-                  backgroundColor: selected?.id === step.id ? 'action.selected' : 'background.paper',
-                }}>
-                <Box component="span" draggable
-                  title="Drag to reorder" aria-hidden="true"
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', step.id);
-                    setDraggedId(step.id);
-                  }} onDragEnd={() => setDraggedId(undefined)} sx={{ display: 'flex', cursor: 'grab', ml: 0.25 }}>
-                  <DragIndicatorIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-                </Box>
-                <Checkbox size="small" checked={step.enabled} onChange={(_, enabled) => edit(step.id, { enabled })}
-                  slotProps={{ input: { 'aria-label': `Enable ${step.name}` } }} sx={{ p: 0.5 }} />
-                <Button size="small" color="inherit" aria-pressed={selected?.id === step.id} data-processing-step={step.id}
-                  onClick={() => setSelectedId(step.id)}
-                  sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left', py: 0.5,
-                    textTransform: 'none', color: step.enabled ? 'text.primary' : 'text.secondary' }}>
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography component="span" variant="body2" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{index + 1}. {step.name || '(Unnamed step)'}</Typography>
-                    <Typography component="span" variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.2, overflowWrap: 'anywhere' }}>
-                      {stepSummary(step)}
-                      {step.dependsOn.length ? ` · ${step.dependsOn.length} reference${step.dependsOn.length === 1 ? '' : 's'}` : ''}
-                    </Typography>
-                  </Box>
-                </Button>
-                <IconButton size="small" aria-label={`Actions for ${step.name}`} aria-haspopup="menu"
-                  onClick={(event) => setStepMenu({ anchor: event.currentTarget, id: step.id })}>
-                  <MoreHorizIcon fontSize="small" />
-                </IconButton>
-              </Box>)}
-            </Box>
+    <Box
+      sx={
+        showInlinePreview
+          ? {
+              minHeight: 400,
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr)',
+              gap: 1.5,
+              alignItems: 'start',
+              '@container (min-width: 640px) and (max-width: 959px)': {
+                gridTemplateColumns: 'minmax(230px, 270px) minmax(0, 1fr)',
+                '& > :nth-of-type(3)': { gridColumn: '1 / -1' },
+              },
+              '@container (min-width: 960px)': {
+                gridTemplateColumns: '256px minmax(300px, 1.05fr) minmax(260px, 0.95fr)',
+              },
+            }
+          : {
+              minHeight: 400,
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr)',
+              gap: 1.5,
+              alignItems: 'start',
+              '@container (min-width: 600px)': {
+                gridTemplateColumns: 'minmax(225px, 260px) minmax(0, 1fr)',
+              },
+            }
+      }
+    >
+      <Paper variant="outlined" sx={panelSx}>
+        <PanelHeading action={<Button variant="contained" size="small" startIcon={<Plus size={14} />}
+          endIcon={types.length > 1 ? <ChevronDown size={13} /> : undefined}
+          aria-haspopup={types.length > 1 ? 'menu' : undefined}
+          aria-expanded={addMenu && beforeIndex === undefined ? true : undefined}
+          disabled={types.length === 0 || steps.length >= maxStepsPerChain}
+          onClick={(event) => {
+            if (types.length === 1) insert(types[0], selected ? selectedIndex : -1);
+            else setAddMenu({ anchor: event.currentTarget });
+          }}>{types.length === 1 ? `Add ${stepTypes[types[0]].label}` : 'Add Step'}</Button>}>Pipeline</PanelHeading>
+        <Box sx={{ p: 'var(--wb-inset)' }}>
+          {steps.length === 0 && <Typography color="text.secondary" variant="body2" sx={{ px: 0.5, py: 1 }}>No processing steps.</Typography>}
+          <Box component="ol" aria-label={`${label} pipeline steps`}
+            sx={{ display: 'grid', gap: 0.75, m: 0, p: 0, listStyle: 'none' }}>
+            {steps.map((step, index) => {
+              const isSelected = selected?.id === step.id;
+              const summary = stepSummary(step);
+              const unitBadge = resolveStepUnitBadge(step, steps.slice(0, index), methodType, timeAxisUnit, scanOrdinate);
+              const displayName = `${index + 1}. ${processingStepLabel(step)}`;
+              return (
+                <Paper
+                  component="li"
+                  variant="outlined"
+                  key={step.id}
+                  onDragOver={(event) => {
+                    if (!draggedId) return;
+                    event.preventDefault();
+                    setDropTargetIndex(index);
+                  }}
+                  onDragLeave={() => setDropTargetIndex((cur) => (cur === index ? null : cur))}
+                  onDrop={(event) => {
+                    if (!draggedId) return;
+                    event.preventDefault();
+                    move(steps.findIndex(({ id }) => id === draggedId), index);
+                    setDraggedId(undefined);
+                    setDropTargetIndex(null);
+                  }}
+                  sx={{
+                    px: 0.75,
+                    py: 0.65,
+                    borderRadius: 'var(--wb-radius)',
+                    minWidth: 0,
+                    borderColor: isSelected ? 'var(--wb-selection-border)' : 'var(--wb-rule)',
+                    bgcolor: isSelected ? 'var(--wb-selection)' : 'var(--wb-surface)',
+                    boxShadow:
+                      dropTargetIndex === index
+                        ? 'inset 0 -2px var(--wb-accent)'
+                        : isSelected
+                          ? 'inset 2px 0 var(--wb-accent)'
+                          : undefined,
+                  }}
+                >
+                  <Stack direction="row" spacing={0.25} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
+                    <Stack direction="row" spacing={0.25} sx={{ alignItems: 'center', minWidth: 0, flex: 1 }}>
+                      <Box
+                        component="span"
+                        draggable
+                        title="Drag to reorder"
+                        aria-hidden="true"
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = 'move';
+                          event.dataTransfer.setData('text/plain', step.id);
+                          setDraggedId(step.id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedId(undefined);
+                          setDropTargetIndex(null);
+                        }}
+                        sx={{ display: 'flex', cursor: 'grab', color: 'var(--wb-muted)', flexShrink: 0 }}
+                      >
+                        <GripVertical size={13} aria-hidden="true" />
+                      </Box>
+                      <Checkbox
+                        size="small"
+                        checked={step.enabled}
+                        onChange={(_, enabled) => edit(step.id, { enabled })}
+                        slotProps={{ input: { 'aria-label': `Enable ${processingStepLabel(step)}` } }}
+                        sx={{ p: 0.25 }}
+                      />
+                      <Button
+                        size="small"
+                        color="inherit"
+                        aria-pressed={isSelected}
+                        data-processing-step={step.id}
+                        onClick={() => setSelectedId(step.id)}
+                        sx={{
+                          flex: 1,
+                          minWidth: 0,
+                          justifyContent: 'flex-start',
+                          textAlign: 'left',
+                          px: 0.5,
+                          py: 0.25,
+                          textTransform: 'none',
+                          display: 'block',
+                          color: 'var(--wb-text)',
+                        }}
+                      >
+                        <Tooltip title={displayName} enterDelay={450} placement="top-start">
+                          <Typography
+                            component="span"
+                            variant="body2"
+                            noWrap
+                            sx={{
+                              display: 'block',
+                              fontWeight: isSelected ? 600 : 500,
+                              textDecoration: step.enabled ? 'none' : 'line-through',
+                              opacity: step.enabled ? 1 : 0.55,
+                            }}
+                          >
+                            {displayName}
+                          </Typography>
+                        </Tooltip>
+                        <Stack direction="row" spacing={0.5} sx={{ mt: 0.25, alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
+                          <Tooltip title={summary} enterDelay={450} placement="bottom-start">
+                            <Typography
+                              component="span"
+                              variant="caption"
+                              color="text.secondary"
+                              noWrap
+                              className="tabular-nums"
+                              sx={{ fontSize: 11, lineHeight: 1.2, opacity: step.enabled ? 1 : 0.6, minWidth: 0 }}
+                            >
+                              {summary}
+                              {step.dependsOn.length ? ` · ${step.dependsOn.length} reference${step.dependsOn.length === 1 ? '' : 's'}` : ''}
+                            </Typography>
+                          </Tooltip>
+                          {unitBadge && (
+                            <Box component="span" sx={unitBadgeSx}>
+                              {unitBadge}
+                            </Box>
+                          )}
+                        </Stack>
+                      </Button>
+                    </Stack>
+                    <IconButton
+                      size="small"
+                      aria-label={`Actions for ${processingStepLabel(step)}`}
+                      aria-haspopup="menu"
+                      onClick={(event) => setStepMenu({ anchor: event.currentTarget, id: step.id })}
+                      sx={{ p: 0.25, flexShrink: 0, color: 'var(--wb-muted)' }}
+                    >
+                      <MoreVertical size={13} />
+                    </IconButton>
+                  </Stack>
+                </Paper>
+              );
+            })}
           </Box>
         </Box>
-        {selected && <Box sx={panelSx}>
-          <PanelHeading>Step Parameters · {selectedSpec?.label ?? selected.type}</PanelHeading>
-          <Stack sx={{ p: 1.25 }} spacing={1.25} tabIndex={-1} aria-label="Step Parameters" data-processing-parameters>
-            <FormGrid>
-              <TextField label="Step name" size="small" value={selected.name} sx={formControlSx}
+      </Paper>
+
+      <Paper variant="outlined" sx={panelSx}>
+        <PanelHeading>Step Parameters{selected ? ` · ${selectedSpec?.label ?? selected.type}` : ''}</PanelHeading>
+        {selected ? (
+          <Stack sx={{ p: 'var(--wb-card-pad)' }} spacing={1.25} tabIndex={-1} aria-label="Step Parameters" data-processing-parameters>
+            <FormCardGrid minTwoColWidth={520}>
+              {selected.type === 'Equation' && <FormInput
+                label="Equation name"
+                value={selected.name ?? ''}
                 onChange={(event) => edit(selected.id, { name: event.target.value })}
-                error={Boolean(fieldErrors[`${activePath}.name`])} helperText={fieldErrors[`${activePath}.name`]}
-                slotProps={{ htmlInput: { maxLength: 100, 'data-processing-field': 'name' } }} />
+                error={fieldErrors[`${activePath}.name`]}
+                htmlInputProps={{ maxLength: 100, 'data-processing-field': 'name' }}
+              />}
               {visibleParameters.filter(({ group }) => !group).flatMap(parameter =>
                 pairedPeak && parameter.key === 'threshold' ? [
                   ...pairedThresholdFields.map(field => renderParameter(field, selected,
@@ -462,13 +867,13 @@ export function ProcessingChainSection({
                   ...(Object.hasOwn(selected.parameters, 'threshold') || fieldErrors[`${activePath}.parameters.threshold`]
                     ? [renderParameter({ ...parameter, label: 'Legacy threshold (unused)', initial: '' }, selected, { readOnly: true })] : []),
                 ] : [renderParameter(parameter, selected)])}
-            </FormGrid>
+            </FormCardGrid>
             {recordedPreview && selected.type === 'Interpolate' && earlier.some(step => step.enabled && step.type === 'ConvertX') &&
               <Typography variant="caption" color="text.secondary">
                 Converted bounds depend on the recorded spectrum. Select the preceding enabled step and calculate an Up to selected step preview before entering Start and End.
               </Typography>}
             {selected.type === 'PeakTable' && !pairedPeak && canEditPeakPair &&
-              <Button size="small" sx={{ alignSelf: 'flex-start' }} onClick={() => edit(selected.id, {
+              <Button size="small" variant="outlined" color="inherit" sx={{ alignSelf: 'flex-start' }} onClick={() => edit(selected.id, {
                 parameters: { ...selected.parameters, thresholdA: '0.1', thresholdT: '1' },
               })}>Use separate A and %T thresholds</Button>}
             {pairedPeak && !canEditPeakPair && <Typography variant="caption" color="text.secondary">
@@ -477,8 +882,8 @@ export function ProcessingChainSection({
             {selected.type === 'PeakTable' && (
               <Box component="fieldset" sx={{ border: '1px solid var(--wb-rule)', borderRadius: 'var(--wb-radius)', m: 0, p: 1, minWidth: 0 }}>
                 <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>Formatting</Typography>
-                <FormGrid>{visibleParameters.filter(({ group }) => group === 'formatting')
-                  .map(parameter => renderParameter(parameter, selected))}</FormGrid>
+                <FormCardGrid minTwoColWidth={520}>{visibleParameters.filter(({ group }) => group === 'formatting')
+                  .map(parameter => renderParameter(parameter, selected))}</FormCardGrid>
               </Box>
             )}
             {previewPorts && referenceRequired(selected.type, selected.parameters) && <ProcessingReferenceField
@@ -490,12 +895,24 @@ export function ProcessingChainSection({
                 edit(selected.id, { parameters: { ...parameters, ...pin } });
               }} />}
             {selected.type === 'Equation' && <>
-              {onEditFormula && <Button size="small" sx={{ alignSelf: 'flex-start' }}
+              <EquationFormulaFields
+                key={selected.id}
+                formula={selected.equation}
+                fieldError={fieldErrors[`${activePath}.equation`]}
+                inputRef={equationFormulaInputRef}
+                previewEntry={equationPreviews[selected.id] ?? emptyEquationPreviewEntry}
+                onValuesChange={(updater) => updateEquationValues(selected.id, updater)}
+                onRequestResetPreview={() => resetEquationPreview(selected.id)}
+                onCalculatePreview={(values) => void calculateEquationPreview(selected, values)}
+                spectrumOpen={equationSpectrumOpen}
+                onSpectrumOpenChange={setEquationSpectrumOpen}
+                showResult={!hasPreviewSurface}
+                onChange={(equation) => edit(selected.id, { equation })}
+              />
+              {onEditFormula && <Button size="small" variant="outlined" color="inherit" sx={{ alignSelf: 'flex-start' }}
                 onClick={() => onEditFormula(selected.id)}>Edit Formula separately</Button>}
-              <EquationFormulaFields key={selected.id} formula={selected.equation}
-                fieldError={fieldErrors[`${activePath}.equation`]} onChange={(equation) => edit(selected.id, { equation })} />
             </>}
-            <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, borderRadius: 1, minWidth: 0 }}>
+            <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, pb: 0.5, borderRadius: 'var(--wb-radius)', minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
               {candidateIds.size === 0 && invalidDependencies.length === 0 &&
                 <Typography variant="caption" color="text.secondary">No available earlier steps.</Typography>}
@@ -505,7 +922,7 @@ export function ProcessingChainSection({
                   <Checkbox size="small" checked={checked} sx={{ p: 0.5 }} onChange={(_, on) => edit(selected.id, {
                     dependsOn: on ? [...selected.dependsOn, step.id] : selected.dependsOn.filter((id) => id !== step.id),
                   })} />
-                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{referenceLabels.get(step.id) ?? step.name}</Typography>
+                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{referenceLabels.get(step.id) ?? processingStepLabel(step)}</Typography>
                 </Box>;
               })}
               {invalidDependencies.map((id) => {
@@ -522,41 +939,29 @@ export function ProcessingChainSection({
               })}
             </Box>
           </Stack>
-        </Box>}
-      </Box>
-      <Box sx={panelSx}>
-        <PanelHeading>{recordedPreview ? 'Spectrum Preview' : 'Configuration Preview'}</PanelHeading>
-        <Stack spacing={0.75} sx={{ p: 1.25 }}>
-          {recordedPreview && <>
-            <RecordedSpectrumPreview steps={steps} selectedId={selected?.id} ports={recordedPreview} />
-            <Typography variant="subtitle2" sx={{ borderTop: '1px solid var(--wb-rule)', pt: 1 }}>
-              Configuration &amp; impact
-            </Typography>
-          </>}
-          {!recordedPreview && <Typography variant="caption" color="text.secondary">
-            Configuration and impact only. No data is processed.
-          </Typography>}
-          {selected && <>
-            <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{selected.name || '(Unnamed step)'} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
-            {Object.entries(selected.parameters).filter(([key]) => !referenceFields.some(field => field === key)).map(([key, value]) =>
-              <Typography key={key} variant="caption" sx={{ overflowWrap: 'anywhere' }}>{key}: {value || '—'}</Typography>)}
-            <Typography variant="subtitle2">Downstream order</Typography>
-            {later.length ? later.map((step) => <Typography key={step.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-              {step.name || '(Unnamed step)'}{step.enabled ? '' : ' (disabled)'}
-            </Typography>) : <Typography variant="caption" color="text.secondary">No later steps.</Typography>}
-            {affected.length > 0 && <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
-              Explicit dependents: {affected.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')}
-            </Typography>}
-          </>}
-          {revision && <Typography variant="caption" color="text.secondary" title={revision}>
-            Saved processing revision · {revision.slice(0, 15)}
-          </Typography>}
-        </Stack>
-      </Box>
+        ) : (
+          <Box sx={{ p: 'var(--wb-card-pad)' }}>
+            <Typography variant="body2" color="text.secondary">Select or add a step to edit parameters.</Typography>
+          </Box>
+        )}
+      </Paper>
+
+      {showInlinePreview && (
+        <Paper variant="outlined" sx={panelSx}>
+          <PanelHeading>{previewHeading}</PanelHeading>
+          <Box sx={{ p: 'var(--wb-inset)' }}>{previewBody}</Box>
+        </Paper>
+      )}
     </Box>
+    {!showInlinePreview && previewDock?.target && createPortal(previewBody, previewDock.target)}
     <Menu anchorEl={addMenu?.anchor ?? null} open={Boolean(addMenu?.anchor.isConnected) && beforeIndex !== -1}
-      onClose={() => setAddMenu(undefined)}>
-      {beforeIndex !== undefined && beforeIndex >= 0 && <ListSubheader>Insert before step {beforeIndex + 1}</ListSubheader>}
+      onClose={() => setAddMenu(undefined)}
+      slotProps={{ paper: { sx: { minWidth: 200 } } }}>
+      {beforeIndex !== undefined && beforeIndex >= 0 && (
+        <ListSubheader sx={{ lineHeight: '24px', fontSize: 11, color: 'var(--wb-accent)', bgcolor: 'var(--wb-subtle)' }}>
+          Insert before step {beforeIndex + 1}
+        </ListSubheader>
+      )}
       {types.map((type) => <MenuItem key={type} disabled={!canInsert(type)}
         onClick={() => {
           if (!addMenu?.anchor.isConnected) return;
@@ -566,21 +971,27 @@ export function ProcessingChainSection({
         }}>{stepTypes[type].label}</MenuItem>)}
     </Menu>
     <Menu anchorEl={stepMenu?.anchor ?? null} open={Boolean(stepMenu)} onClose={() => setStepMenu(undefined)}
-      slotProps={{ transition: { onExited: () => {
-        // Release the row menu's focus trap before opening the next popover or dialog.
-        if (pendingDeleteId) {
-          setDeleteId(pendingDeleteId);
-          setPendingDeleteId(undefined);
-        } else if (pendingInsert) {
-          if (pendingInsert.anchor.isConnected) setAddMenu((current) => current ?? pendingInsert);
-          setPendingInsert(undefined);
-        }
-      } } }}>
+      slotProps={{
+        paper: { sx: { minWidth: 175 } },
+        transition: { onExited: () => {
+          // Release the row menu's focus trap before opening the next popover or dialog.
+          if (pendingDeleteId) {
+            setDeleteId(pendingDeleteId);
+            setPendingDeleteId(undefined);
+          } else if (pendingInsert) {
+            if (pendingInsert.anchor.isConnected) setAddMenu((current) => current ?? pendingInsert);
+            setPendingInsert(undefined);
+          }
+        } },
+      }}>
       <MenuItem disabled={!stepAction || stepAction.type === 'PeakTable' || steps.length >= maxStepsPerChain}
         onClick={() => {
           if (stepAction) insert(stepAction.type as StepType, stepActionIndex, stepAction);
           setStepMenu(undefined);
-        }}>Duplicate</MenuItem>
+        }}>
+        <ListItemIcon sx={{ minWidth: 26 }}><Copy size={13} /></ListItemIcon>
+        <ListItemText primary="Duplicate" slotProps={{ primary: { sx: { fontSize: 12 } } }} />
+      </MenuItem>
       <MenuItem disabled={!stepAction || types.length === 0 || steps.length >= maxStepsPerChain}
         onClick={() => {
           if (stepAction && stepMenu) {
@@ -588,23 +999,42 @@ export function ProcessingChainSection({
             else setPendingInsert({ anchor: stepMenu.anchor, beforeId: stepAction.id });
           }
           setStepMenu(undefined);
-        }}>{types.length === 1 ? `Insert ${stepTypes[types[0]].label} before` : 'Insert step before…'}</MenuItem>
-      <MenuItem disabled={stepActionIndex < 1} onClick={() => { move(stepActionIndex, stepActionIndex - 1); setStepMenu(undefined); }}>Move up</MenuItem>
+        }}>
+        <ListItemIcon sx={{ minWidth: 26 }}><CornerUpLeft size={13} /></ListItemIcon>
+        <ListItemText
+          primary={types.length === 1 ? `Insert ${stepTypes[types[0]].label} before` : 'Insert step before…'}
+          slotProps={{ primary: { sx: { fontSize: 12 } } }}
+        />
+      </MenuItem>
+      <Divider sx={{ my: 0.5 }} />
+      <MenuItem disabled={stepActionIndex < 1} onClick={() => { move(stepActionIndex, stepActionIndex - 1); setStepMenu(undefined); }}>
+        <ListItemIcon sx={{ minWidth: 26 }}><ArrowUp size={13} /></ListItemIcon>
+        <ListItemText primary="Move up" slotProps={{ primary: { sx: { fontSize: 12 } } }} />
+      </MenuItem>
       <MenuItem disabled={stepActionIndex < 0 || stepActionIndex >= steps.length - 1} onClick={() => {
         move(stepActionIndex, stepActionIndex + 1); setStepMenu(undefined);
-      }}>Move down</MenuItem>
-      <MenuItem onClick={() => { if (stepAction) requestRemove(stepAction.id); setStepMenu(undefined); }}>Delete</MenuItem>
+      }}>
+        <ListItemIcon sx={{ minWidth: 26 }}><ArrowDown size={13} /></ListItemIcon>
+        <ListItemText primary="Move down" slotProps={{ primary: { sx: { fontSize: 12 } } }} />
+      </MenuItem>
+      <Divider sx={{ my: 0.5 }} />
+      <MenuItem sx={{ color: 'var(--wb-danger)' }} onClick={() => { if (stepAction) requestRemove(stepAction.id); setStepMenu(undefined); }}>
+        <ListItemIcon sx={{ minWidth: 26, color: 'var(--wb-danger)' }}><Trash2 size={13} /></ListItemIcon>
+        <ListItemText primary="Delete" slotProps={{ primary: { sx: { fontSize: 12, color: 'var(--wb-danger)' } } }} />
+      </MenuItem>
     </Menu>
     <Dialog open={Boolean(deleteId)} onClose={() => setDeleteId(undefined)} fullWidth maxWidth="xs" aria-labelledby="processing-delete-title">
-      <DialogTitle id="processing-delete-title">Delete referenced step?</DialogTitle>
-      <DialogContent>
+      <DialogTitle id="processing-delete-title" sx={{ py: 1.25, px: 2, borderBottom: '1px solid var(--wb-rule)' }}>
+        <Typography variant="h3" component="span">Delete referenced step?</Typography>
+      </DialogTitle>
+      <DialogContent sx={{ p: 2 }}>
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {directRefs.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')} will have unresolved references. Resolve them before saving.
+          {directRefs.map(step => referenceLabels.get(step.id) ?? processingStepLabel(step)).join(', ')} will have unresolved references. Resolve them before saving.
         </Typography>
       </DialogContent>
-      <DialogActions>
-        <Button autoFocus onClick={() => setDeleteId(undefined)}>Cancel</Button>
-        <Button color="error" onClick={() => { if (deleteId) remove(deleteId); }}>Delete step</Button>
+      <DialogActions sx={{ px: 2, py: 1.25, borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
+        <Button autoFocus variant="outlined" color="inherit" onClick={() => setDeleteId(undefined)}>Cancel</Button>
+        <Button variant="contained" color="error" onClick={() => { if (deleteId) remove(deleteId); }}>Delete step</Button>
       </DialogActions>
     </Dialog>
   </Stack>;

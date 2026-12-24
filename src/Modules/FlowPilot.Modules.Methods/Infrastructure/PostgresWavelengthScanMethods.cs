@@ -21,7 +21,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         lifecycle_status AS LifecycleStatus,
         method_version AS MethodVersion,
         draft_configuration::text AS DraftConfigurationJson,
-        processing_revision AS ProcessingRevision,
+        has_draft AS HasDraft,
         latest_published_revision_id AS LatestPublishedRevisionId,
         latest_published_revision_number AS LatestPublishedRevisionNumber,
         latest_published_draft_version AS LatestPublishedDraftVersion,
@@ -39,33 +39,37 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     private const string RevisionSummaryColumns = """
         revision_id AS RevisionId,
         method_id AS MethodId,
-        method_code AS MethodCode,
+        method_id::text AS MethodCode,
         method_name AS MethodName,
         acquisition_type AS AcquisitionType,
         method_type AS MethodType,
         revision_number AS RevisionNumber,
         draft_version AS DraftVersion,
+        (configuration || jsonb_build_object('instrumentModel', instrument_model))::text AS ConfigurationJson,
+        base_revision_id AS BaseRevisionId,
         parameters::text AS ParametersJson,
         effective_lamp_switch_wavelength_nm AS EffectiveLampSwitchWavelengthNm,
         expected_point_count AS ExpectedPointCount,
         publication::text AS PublicationJson,
         published_at_utc AS PublishedAtUtc,
         EXISTS (
-            SELECT 1 FROM wavelength_scan_methods m
-            WHERE m.method_id = wavelength_scan_method_revisions.method_id AND m.archived_at_utc IS NOT NULL
+            SELECT 1 FROM method_heads m
+            WHERE m.method_id = method_revisions.method_id AND m.archived_at_utc IS NOT NULL
         ) AS IsArchived
         """;
 
     private const string RevisionFullColumns = """
         revision_id AS RevisionId,
         method_id AS MethodId,
-        method_code AS MethodCode,
+        method_id::text AS MethodCode,
         method_name AS MethodName,
         method_description AS MethodDescription,
         acquisition_type AS AcquisitionType,
         method_type AS MethodType,
         revision_number AS RevisionNumber,
         draft_version AS DraftVersion,
+        (configuration || jsonb_build_object('instrumentModel', instrument_model))::text AS ConfigurationJson,
+        base_revision_id AS BaseRevisionId,
         parameters::text AS ParametersJson,
         effective_lamp_switch_wavelength_nm AS EffectiveLampSwitchWavelengthNm,
         expected_point_count AS ExpectedPointCount,
@@ -172,7 +176,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Value: saved);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&
-            (ex.ConstraintName is "ux_method_folders_root_name" or "ux_method_folders_sibling_name"))
+            ex.ConstraintName == "uq_folder_sibling_name")
         {
             return new(Error: MethodLibraryError.FolderNameConflict);
         }
@@ -212,12 +216,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Error: MethodLibraryError.FolderDeleteImpactChanged);
         }
 
-        var moved = await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE wavelength_scan_methods
-            SET folder_id = @FolderId, updated_at_utc = NOW(), updated_by = @UpdatedBy, library_version = library_version + 1
-            WHERE method_id = ANY(@MethodIds) AND folder_id = ANY(@FolderIds);
-            """, new { FolderId = request.ReassignFolderId, impact.MethodIds, impact.FolderIds, UpdatedBy = updatedBy }, transaction, cancellationToken: ct));
-        if (moved != impact.MethodIds.Length)
+        if (impact.MethodIds.Length != 0 || impact.FolderIds.Length != 1 || request.ReassignFolderId is not null)
             return new(Error: MethodLibraryError.FolderDeleteImpactChanged);
 
         await connection.ExecuteAsync(new CommandDefinition("""
@@ -232,7 +231,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         await using var command = new NpgsqlCommand(FolderSubtree + "\n" + """
             SELECT ARRAY(SELECT folder_id FROM descendants ORDER BY folder_id),
-                   ARRAY(SELECT m.method_id FROM wavelength_scan_methods m
+                   ARRAY(SELECT m.method_id FROM method_heads m
                          JOIN descendants d ON m.folder_id = d.folder_id ORDER BY m.method_id);
             """, connection, transaction);
         command.Parameters.AddWithValue("FolderId", folderId);
@@ -260,9 +259,12 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         await using var transaction = await connection.BeginTransactionAsync(ct);
         await LockFolderAssignmentsAsync(connection, transaction, ct);
 
-        var existing = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
-            SELECT {MethodColumns} FROM wavelength_scan_methods WHERE method_id = @MethodId FOR NO KEY UPDATE;
+        var lockedId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+            SELECT method_id FROM methods WHERE method_id = @MethodId FOR NO KEY UPDATE;
             """, new { MethodId = methodId }, transaction, cancellationToken: ct));
+        if (lockedId is null)
+            return new(Error: MethodLibraryError.MethodNotFound);
+        var existing = await ReadMethodRowAsync(connection, methodId, ct, transaction);
         if (existing is null)
             return new(Error: MethodLibraryError.MethodNotFound);
         if (existing.ArchivedAtUtc is not null)
@@ -275,7 +277,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new(Error: MethodLibraryError.DestinationFolderNotFound);
 
         var updated = await connection.QuerySingleAsync<MethodRow>(new CommandDefinition($"""
-            UPDATE wavelength_scan_methods
+            UPDATE method_heads
             SET folder_id = @FolderId, updated_at_utc = NOW(), updated_by = @UpdatedBy, library_version = library_version + 1
             WHERE method_id = @MethodId
             RETURNING {MethodColumns};
@@ -390,7 +392,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         {
             rows = await connection.QueryAsync<MethodRow>(new CommandDefinition($"""
                 SELECT {MethodColumns}
-                FROM wavelength_scan_methods WHERE archived_at_utc IS NULL
+                FROM method_heads WHERE archived_at_utc IS NULL
                 ORDER BY updated_at_utc DESC, method_code ASC;
                 """, cancellationToken: ct));
         }
@@ -404,7 +406,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
             rows = await connection.QueryAsync<MethodRow>(new CommandDefinition($"""
                 SELECT {MethodColumns}
-                FROM wavelength_scan_methods
+                FROM method_heads
                 WHERE archived_at_utc IS NULL AND (
                     name ILIKE @Pattern ESCAPE '\' OR method_code ILIKE @Pattern ESCAPE '\'
                 )
@@ -545,7 +547,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         // Never take an old receipt as evidence for a guessed issuer, or repeat a verified
         // operation in the legacy lane after authentication was lost.
         if (await connection.QuerySingleAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (SELECT 1 FROM wavelength_scan_methods
+            SELECT EXISTS (SELECT 1 FROM method_create_receipts
                 WHERE create_request_id = @RequestId AND (
                     (create_issuer IS NULL) <> @Legacy
                     OR (create_issuer IS NULL AND create_request->>'actor' IS NOT NULL)
@@ -553,6 +555,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             """, new { request.RequestId, Legacy = principal is null }, transaction, cancellationToken: ct)))
             return new(RequestConflict: true);
 
+        if (request.InstrumentTier != "mid-range")
+            return new(Issues: [new("instrumentTier", "InvalidInstrumentTier", "仪器档次与型号不匹配。")]);
         var validation = MethodConfigurationRules.Validate(name, description, configuration, draftOnly: true);
         if (!validation.IsValid)
             return new(Issues: validation.Issues);
@@ -571,13 +575,14 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         if (destination.Error is { } error) return error;
         configuration = destination.ExactSource ?? configuration;
 
-        var identity = await connection.QuerySingleAsync<NewMethodIdentity>(new CommandDefinition(
-            "SELECT nextval('wavelength_scan_method_code_seq') AS SequenceNumber, now() AS TimestampUtc;",
-            transaction: transaction, cancellationToken: ct));
+        var id = Guid.NewGuid();
+        var timestamp = await connection.QuerySingleAsync<DateTime>(new CommandDefinition(
+            "SELECT now()", transaction: transaction, cancellationToken: ct));
         var row = new MethodRow
         {
-            MethodId = Guid.NewGuid(),
-            MethodCode = $"M-{identity.SequenceNumber:D3}",
+            MethodId = id,
+            MethodCode = id.ToString(),
+            HasDraft = true,
             Name = name,
             Description = description,
             AcquisitionType = MethodConfigurationRules.IsExecutableScan(configuration) ? WavelengthScanMethodConstants.MpAcquisitionType : null,
@@ -585,9 +590,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             DraftVersion = 1,
             LibraryVersion = 1,
             DraftConfigurationJson = JsonSerializer.Serialize(configuration, JsonOptions),
-            ProcessingRevision = MethodProcessingRules.Revision(configuration.Processing),
-            CreatedAtUtc = identity.TimestampUtc,
-            UpdatedAtUtc = identity.TimestampUtc,
+            CreatedAtUtc = timestamp,
+            UpdatedAtUtc = timestamp,
             FolderId = destination.FolderId,
             UpdatedBy = updatedBy,
             CopiedFromMethodId = origin?.SourceMethodId,
@@ -595,30 +599,33 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             CopyOperation = origin?.Operation,
         };
         var originalResponse = ToDetail(row, [], projectDecimalText: false);
-        await connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO wavelength_scan_methods (
-                method_id, method_code, acquisition_type, method_type, name, description,
-                draft_version, draft_configuration, processing_revision, create_request_id, create_request, create_response,
-                created_at_utc, updated_at_utc, folder_id, updated_by, create_issuer, create_subject, create_request_digest,
-                copied_from_method_id, copied_from_draft_version, copy_operation
-            )
-            VALUES (
-                @MethodId, @MethodCode, @AcquisitionType, @MethodType, @Name, @Description,
-                @DraftVersion, CAST(@DraftConfigurationJson AS jsonb), @ProcessingRevision, @RequestId, CAST(@RequestJson AS jsonb),
-                CAST(@ResponseJson AS jsonb), @CreatedAtUtc, @UpdatedAtUtc, @FolderId, @UpdatedBy, @Issuer, @Subject, @Digest,
-                @CopiedFromMethodId, @CopiedFromDraftVersion, @CopyOperation
-            );
+        var created = await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO methods (method_id, instrument_model, acquisition_type, method_type, name, description,
+                created_at_utc, updated_at_utc, folder_id, updated_by, copied_from_method_id, copied_from_draft_version, copy_operation,
+                source_revision_id)
+            VALUES (@MethodId, @InstrumentModel, @AcquisitionType, @MethodType, @Name, @Description,
+                @CreatedAtUtc, @UpdatedAtUtc, @FolderId, @UpdatedBy, @CopiedFromMethodId, @CopiedFromDraftVersion, @CopyOperation,
+                (SELECT revision_id FROM method_revisions WHERE method_id = @CopiedFromMethodId AND draft_version = @CopiedFromDraftVersion))
+            ON CONFLICT DO NOTHING;
             """, new
         {
-            row.MethodId, row.MethodCode, row.AcquisitionType, row.MethodType, row.Name, row.Description,
-            row.DraftVersion, row.DraftConfigurationJson, row.ProcessingRevision, request.RequestId,
-            RequestJson = JsonSerializer.Serialize(requestContent, JsonOptions),
-            ResponseJson = JsonSerializer.Serialize(originalResponse, JsonOptions),
+            row.MethodId, configuration.InstrumentModel, row.AcquisitionType, row.MethodType, row.Name, row.Description,
             row.CreatedAtUtc, row.UpdatedAtUtc, row.FolderId, row.UpdatedBy, Issuer = principal?.Issuer, Subject = principal?.Subject, Digest = requestDigest,
             row.CopiedFromMethodId, row.CopiedFromDraftVersion, row.CopyOperation,
         }, transaction: transaction, cancellationToken: ct));
 
-        await AppendDraftVersionAsync(connection, transaction, row, ct);
+        if (created != 1)
+            return new(Conflict: new("MethodNameConflict", "目录中已有同名方法。"));
+        await connection.ExecuteAsync(new CommandDefinition("""
+            INSERT INTO method_create_receipts (create_request_id, create_request, create_response, create_issuer, create_subject, create_request_digest)
+            VALUES (@RequestId, CAST(@RequestJson AS jsonb), CAST(@ResponseJson AS jsonb), @Issuer, @Subject, @Digest);
+            """, new
+        {
+            request.RequestId, RequestJson = JsonSerializer.Serialize(requestContent, JsonOptions),
+            ResponseJson = JsonSerializer.Serialize(originalResponse, JsonOptions),
+            Issuer = principal?.Issuer, Subject = principal?.Subject, Digest = requestDigest,
+        }, transaction, cancellationToken: ct));
+        await WriteDraftAsync(connection, transaction, row, ct);
         await transaction.CommitAsync(ct);
         return new(Method: ProjectDecimalWire(originalResponse));
     }
@@ -633,7 +640,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         NpgsqlTransaction? transaction = null) =>
         connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
             SELECT {MethodColumns}
-            FROM wavelength_scan_methods
+            FROM method_heads
             WHERE method_id = @MethodId;
             """, new { MethodId = methodId }, transaction: transaction, cancellationToken: ct));
 
@@ -700,30 +707,29 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         await using var transaction = await connection.BeginTransactionAsync(ct);
         var updated = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
-            UPDATE wavelength_scan_methods
+            UPDATE method_heads
             SET name = @Name,
                 description = @Description,
                 draft_version = draft_version + 1,
-                draft_configuration = CAST(@DraftConfigurationJson AS jsonb),
+                library_version = library_version + 1,
                 acquisition_type = @AcquisitionType,
-                processing_revision = @ProcessingRevision,
                 updated_at_utc = NOW(),
                 updated_by = @UpdatedBy
             WHERE method_id = @MethodId
               AND archived_at_utc IS NULL
               AND draft_version = @ExpectedDraftVersion
+              AND library_version = COALESCE(@ExpectedLibraryVersion, library_version)
               AND lifecycle_status IN ('draft', 'unlocked')
               AND method_type = @MethodType
-              AND draft_configuration ->> 'instrumentModel' = @InstrumentModel
+              AND instrument_model = @InstrumentModel
             RETURNING {MethodColumns};
             """, new
         {
             MethodId = methodId,
-            ExpectedDraftVersion = request.ExpectedDraftVersion,
+            request.ExpectedDraftVersion, request.ExpectedLibraryVersion,
             Name = normalizedName,
             Description = normalizedDescription,
             DraftConfigurationJson = JsonSerializer.Serialize(configuration, JsonOptions),
-            ProcessingRevision = MethodProcessingRules.Revision(configuration.Processing),
             MethodType = configuration.Type,
             AcquisitionType = MethodConfigurationRules.IsExecutableScan(configuration)
                 ? WavelengthScanMethodConstants.MpAcquisitionType : null,
@@ -745,21 +751,29 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 : new(CurrentMethod: current);
         }
 
-        await AppendDraftVersionAsync(connection, transaction, updated, ct);
+        updated.DraftConfigurationJson = JsonSerializer.Serialize(configuration, JsonOptions);
+        updated.HasDraft = true;
+        await WriteDraftAsync(connection, transaction, updated, ct);
         var revisions = await ListMethodRevisionSummariesAsync(connection, transaction, methodId, ct);
         await transaction.CommitAsync(ct);
         return new SaveWavelengthScanMethodDraftResult(Method: ToDetail(updated, revisions));
     }
 
-    private static Task AppendDraftVersionAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, MethodRow row, CancellationToken ct) =>
+    private static Task WriteDraftAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, MethodRow row, CancellationToken ct) =>
         connection.ExecuteAsync(new CommandDefinition("""
-            INSERT INTO wavelength_scan_method_draft_versions (
-                method_id, draft_version, name, description, draft_configuration, processing_revision, saved_at_utc, saved_by
-            )
-            VALUES (
-                @MethodId, @DraftVersion, @Name, @Description, CAST(@DraftConfigurationJson AS jsonb), @ProcessingRevision, @UpdatedAtUtc, @UpdatedBy
-            );
-            """, row, transaction: transaction, cancellationToken: ct));
+            INSERT INTO method_drafts (method_id, draft_version, configuration, updated_at_utc, updated_by, base_revision_id)
+            SELECT @MethodId, @DraftVersion, CAST(@Configuration AS jsonb) - 'instrumentModel', @UpdatedAtUtc, @UpdatedBy,
+                (SELECT revision_id FROM method_revisions WHERE method_id = @MethodId ORDER BY revision_number DESC LIMIT 1)
+            ON CONFLICT (method_id) DO UPDATE SET draft_version = excluded.draft_version,
+                configuration = excluded.configuration, updated_at_utc = excluded.updated_at_utc, updated_by = excluded.updated_by;
+            """, new
+        {
+            row.MethodId, row.DraftVersion, row.UpdatedAtUtc, row.UpdatedBy,
+            Configuration = JsonSerializer.Serialize(WithProcessing(Deserialize<MethodConfiguration>(row.DraftConfigurationJson)), JsonOptions),
+        }, transaction, cancellationToken: ct));
+
+    private static MethodConfiguration WithProcessing(MethodConfiguration configuration) =>
+        configuration with { Processing = configuration.Processing ?? new([], []) };
 
     public async Task<MethodValidationResult?> ValidateMethodDraftAsync(
         Guid methodId,
@@ -797,14 +811,14 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         PublishWavelengthScanMethodRequest request,
         CancellationToken ct = default,
         string? updatedBy = null,
-        MethodVerifiedPrincipal? principal = null)
+        MethodVerifiedPrincipal? principal = null, Func<string, bool>? validateEquation = null)
     {
         if (request.RequestId == Guid.Empty || request.ExpectedDraftVersion <= 0)
             return new(Issues: [new("requestId", "InvalidPublishRequest", "发布需要有效的请求标识和草稿版本。")]);
 
         var actorKey = principal is not null ? VerifiedActorKey : AnonymousActorKey;
         var requestDigest = principal is null ? null : CommandDigest(JsonSerializer.SerializeToElement(
-            new { methodId, request.ExpectedDraftVersion }, JsonOptions));
+            new { methodId, request.ExpectedDraftVersion, request.ExpectedLibraryVersion }, JsonOptions));
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -816,7 +830,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         var receipt = await ReadPublicationReceiptAsync(connection, transaction, request.RequestId, actorKey, principal, ct);
         if (receipt is not null)
         {
-            if (receipt.MethodId != methodId || receipt.DraftVersion != request.ExpectedDraftVersion ||
+            if (receipt.ExpectedLibraryVersion != request.ExpectedLibraryVersion || receipt.MethodId != methodId || receipt.DraftVersion != request.ExpectedDraftVersion ||
                 requestDigest is not null && !requestDigest.AsSpan().SequenceEqual(receipt.Digest))
                 return new(RequestConflict: true);
 
@@ -826,19 +840,21 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         }
 
         if (await connection.QuerySingleAsync<bool>(new CommandDefinition("""
-            SELECT EXISTS (SELECT 1 FROM wavelength_scan_method_publish_receipts
+            SELECT EXISTS (SELECT 1 FROM method_publish_receipts
                 WHERE request_id = @RequestId AND (
                     (issuer IS NULL) <> @Legacy OR (issuer IS NULL AND actor_key <> @AnonymousKey)
                 ));
             """, new { request.RequestId, Legacy = principal is null, AnonymousKey = AnonymousActorKey }, transaction, cancellationToken: ct)))
             return new(RequestConflict: true);
 
-        var methodRow = await connection.QuerySingleOrDefaultAsync<MethodRow>(new CommandDefinition($"""
-            SELECT {MethodColumns}
-            FROM wavelength_scan_methods
-            WHERE method_id = @MethodId
-            FOR UPDATE;
+        var lockedId = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
+            SELECT method_id FROM methods WHERE method_id = @MethodId FOR UPDATE;
             """, new { MethodId = methodId }, transaction: transaction, cancellationToken: ct));
+        if (lockedId is null)
+        {
+            return new PublishWavelengthScanMethodResult(NotFound: true);
+        }
+        var methodRow = await ReadMethodRowAsync(connection, methodId, ct, transaction);
 
         if (methodRow is null)
         {
@@ -847,7 +863,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
         if (methodRow.ArchivedAtUtc is not null) return new(Archived: true);
 
-        if (methodRow.DraftVersion != request.ExpectedDraftVersion)
+        if (request.ExpectedLibraryVersion is { } expected && methodRow.LibraryVersion != expected ||
+            !methodRow.HasDraft || methodRow.DraftVersion != request.ExpectedDraftVersion)
         {
             var revisions = await ListMethodRevisionSummariesAsync(connection, transaction, methodId, ct);
             var currentMethod = ToDetail(methodRow, revisions);
@@ -855,69 +872,30 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             return new PublishWavelengthScanMethodResult(CurrentMethod: currentMethod);
         }
 
-        var draftConfiguration = Deserialize<MethodConfiguration>(methodRow.DraftConfigurationJson);
-        if (MethodPeakThresholdPair.HasAny(draftConfiguration.Processing))
-            return new(Issues: [new("configuration.processing", "MethodPeakThresholdsExecutionUnavailable",
-                "独立的吸光度和透射率峰阈值仅支持草稿和预览，不能发布为可执行方法。")]);
-        if (draftConfiguration is ScanMethodConfiguration { Cycles.Count: > 1 })
-            return new(Issues: [new("configuration.cycles.count", "MethodCycleExecutionUnavailable",
-                "多周期扫描仅支持草稿编辑和预估，不能发布为可执行方法。")]);
-
-        if (MethodPeltierRules.HasActiveTemperature(draftConfiguration))
-            return new(Issues: [new("configuration.accessories.peltier.enabled", "MethodTemperatureExecutionUnavailable",
-                "温控附件仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
-
-        if (MethodFluidicRules.HasActiveFluidics(draftConfiguration))
-        {
-            var field = draftConfiguration.Accessories?.Sipper?.Enabled == true ? "sipper" : "stirrer";
-            return new(Issues: [new($"configuration.accessories.{field}.enabled", "MethodFluidicsExecutionUnavailable",
-                "Sipper 和磁力搅拌器仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
-        }
-
-        if (MethodAutoSamplerRules.IsActive(draftConfiguration))
-            return new(Issues: [new("configuration.accessories.legacyAutoSampler.enabled", "MethodAutoSamplerExecutionUnavailable",
-                "AutoSampler 仅支持离线配置，尚未验证真实执行能力，不能发布。")]);
-
-        if (MethodAccessoryRules.HasActiveSampleHandling(draftConfiguration))
-            return new(Issues: [new("configuration.accessories.linearCellChanger.enabled", "MethodAccessoryExecutionUnavailable",
-                "线性池架仅支持配置，尚未验证真实执行能力，不能发布。")]);
-        if (draftConfiguration is not ScanMethodConfiguration { Acquisition: { } draftParams } configuration ||
-            !MethodConfigurationRules.IsExecutableScan(configuration))
-        {
-            return new(Issues: [new("configuration", "MethodExecutionUnavailable",
-                "目前仅支持发布 Lambda 35 Peak 的吸光度或透射率扫描，且不支持启用额外基线的配置。")]);
-        }
-
-        var existingRevision = await connection.QuerySingleOrDefaultAsync<RevisionRow>(new CommandDefinition($"""
-            SELECT {RevisionFullColumns}
-            FROM wavelength_scan_method_revisions
-            WHERE method_id = @MethodId
-              AND draft_version = @ExpectedDraftVersion;
-            """, new { MethodId = methodId, request.ExpectedDraftVersion }, transaction: transaction, cancellationToken: ct));
-
-        if (existingRevision is not null)
-        {
-            await RecordPublishReceiptAsync(connection, transaction, actorKey, request.RequestId, existingRevision, principal, requestDigest, ct);
-            await transaction.CommitAsync(ct);
-            return new PublishWavelengthScanMethodResult(Revision: ToRevision(existingRevision));
-        }
-
-        if (MethodProcessingRules.HasActiveSteps(configuration.Processing))
-            return new(Issues: [new("configuration.processing", "MethodProcessingExecutionUnavailable",
-                "已启用的数据处理步骤目前仅支持编辑，不能发布为可执行方法。")]);
-
+        var configuration = Deserialize<MethodConfiguration>(methodRow.DraftConfigurationJson);
         var validation = MethodConfigurationRules.Validate(methodRow.Name, methodRow.Description, configuration);
+        if (!validation.IsValid)
+            return new(Issues: validation.Issues);
 
-        if (!validation.IsValid || validation.ExpectedPointCount is not { } expectedPointCount)
-        {
-            await transaction.CommitAsync(ct);
-            return new PublishWavelengthScanMethodResult(Issues: validation.Issues);
-        }
+        if (configuration.Processing is { } processing &&
+            processing.PreProcessChain.Concat(processing.PostProcessChain).Any(step =>
+                step is { Enabled: true, Type: "Equation" } &&
+                (step.Equation is null || validateEquation?.Invoke(step.Equation.Text) != true)))
+            return new(Issues: [new("configuration.processing", "InvalidEquationDefinition", "请检查已启用的公式。")]);
 
         var revisionId = Guid.NewGuid();
-        var effectiveSwitch = MpWavelengthScanMethodRules.ResolveEffectiveLampSwitchWavelengthNm(draftParams);
-        var semanticDigest = MpWavelengthScanMethodRules.ComputeSemanticDigest(draftParams, effectiveSwitch);
-        var publication = new ScanRevisionPublication(
+        var hasUnsupportedActiveProcessing = configuration.Processing is { } activeProcessing &&
+            activeProcessing.PreProcessChain.Concat(activeProcessing.PostProcessChain)
+                .Any(step => step.Enabled && step.Type != "Equation");
+        var executable = MethodConfigurationRules.IsExecutableScan(configuration)
+            && !hasUnsupportedActiveProcessing
+            && !MethodPeakThresholdPair.HasAny(configuration.Processing);
+        var draftParams = executable ? ((ScanMethodConfiguration)configuration).Acquisition : null;
+        var effectiveSwitch = draftParams is null ? null : MpWavelengthScanMethodRules.ResolveEffectiveLampSwitchWavelengthNm(draftParams);
+        var semanticDigest = draftParams is null
+            ? Convert.ToHexStringLower(CommandDigest(JsonSerializer.SerializeToElement(configuration, JsonOptions)))
+            : MpWavelengthScanMethodRules.ComputeSemanticDigest(draftParams, effectiveSwitch);
+        var publication = draftParams is null ? null : new ScanRevisionPublication(
             configuration,
             MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(draftParams.ScanSpeedCode),
             MpWavelengthScanMethodRules.ResolveResultUnit(draftParams.MeasurementMode),
@@ -926,14 +904,13 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             ProcessingAlgorithmVersion: null,
             ResourceReferences: [],
             PublishedBy: updatedBy,
-            SlitPositionIndex: MpWavelengthScanMethodRules.ResolveSlitPositionIndex(draftParams.SlitBandwidthNm),
-            ProcessingRevision: methodRow.ProcessingRevision);
+            SlitPositionIndex: MpWavelengthScanMethodRules.ResolveSlitPositionIndex(draftParams.SlitBandwidthNm));
 
         var inserted = await connection.QuerySingleAsync<RevisionRow>(new CommandDefinition($"""
-            INSERT INTO wavelength_scan_method_revisions (
+            INSERT INTO method_revisions (
                 revision_id,
                 method_id,
-                method_code,
+                configuration, instrument_model, base_revision_id, published_by,
                 method_name,
                 method_description,
                 acquisition_type,
@@ -949,7 +926,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             SELECT
                 @RevisionId,
                 @MethodId,
-                @MethodCode,
+                (SELECT configuration FROM method_drafts WHERE method_id = @MethodId),
+                @InstrumentModel, (SELECT base_revision_id FROM method_drafts WHERE method_id = @MethodId), @UpdatedBy,
                 @MethodName,
                 @MethodDescription,
                 @AcquisitionType,
@@ -961,46 +939,37 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 @ExpectedPointCount,
                 @SemanticDigest,
                 CAST(@PublicationJson AS jsonb)
-            FROM wavelength_scan_method_revisions
+            FROM method_revisions
             WHERE method_id = @MethodId
             RETURNING {RevisionFullColumns};
             """, new
         {
             RevisionId = revisionId,
             MethodId = methodRow.MethodId,
-            MethodCode = methodRow.MethodCode,
+            configuration.InstrumentModel, UpdatedBy = updatedBy,
             MethodName = methodRow.Name,
             MethodDescription = methodRow.Description,
-            AcquisitionType = methodRow.AcquisitionType,
+            AcquisitionType = executable ? WavelengthScanMethodConstants.MpAcquisitionType : null,
             methodRow.MethodType,
             DraftVersion = methodRow.DraftVersion,
-            ParametersJson = JsonSerializer.Serialize(draftParams, JsonOptions),
+            ParametersJson = draftParams is null ? null : JsonSerializer.Serialize(draftParams, JsonOptions),
             EffectiveSwitchNm = effectiveSwitch,
-            ExpectedPointCount = expectedPointCount,
+            validation.ExpectedPointCount,
             SemanticDigest = semanticDigest,
-            PublicationJson = JsonSerializer.Serialize(publication, JsonOptions),
+            PublicationJson = publication is null ? null : JsonSerializer.Serialize(publication, JsonOptions),
         }, transaction: transaction, cancellationToken: ct));
 
+        var removed = await connection.ExecuteAsync(new CommandDefinition("""
+            DELETE FROM method_drafts WHERE method_id = @MethodId AND draft_version = @ExpectedDraftVersion;
+            """, new { methodId, request.ExpectedDraftVersion }, transaction, cancellationToken: ct));
+        if (removed != 1)
+            throw new InvalidOperationException("The published draft changed during publication.");
         await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE wavelength_scan_methods
-            SET latest_published_revision_id = @RevisionId,
-                latest_published_revision_number = @RevisionNumber,
-                latest_published_draft_version = @DraftVersion,
-                latest_published_at_utc = @PublishedAtUtc,
-                updated_at_utc = NOW(),
-                updated_by = @UpdatedBy
+            UPDATE methods SET library_version = library_version + 1, updated_at_utc = now(), updated_by = @UpdatedBy
             WHERE method_id = @MethodId;
-            """, new
-        {
-            MethodId = methodRow.MethodId,
-            RevisionId = inserted.RevisionId,
-            RevisionNumber = inserted.RevisionNumber,
-            DraftVersion = inserted.DraftVersion,
-            PublishedAtUtc = inserted.PublishedAtUtc,
-            UpdatedBy = updatedBy,
-        }, transaction: transaction, cancellationToken: ct));
+            """, new { methodId, updatedBy }, transaction, cancellationToken: ct));
 
-        await RecordPublishReceiptAsync(connection, transaction, actorKey, request.RequestId, inserted, principal, requestDigest, ct);
+        await RecordPublishReceiptAsync(connection, transaction, actorKey, request.RequestId, request.ExpectedLibraryVersion, inserted, principal, requestDigest, ct);
         await transaction.CommitAsync(ct);
         return new PublishWavelengthScanMethodResult(Revision: ToRevision(inserted));
     }
@@ -1010,7 +979,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         await using var connection = new NpgsqlConnection(connectionString);
         var rows = await connection.QueryAsync<RevisionSummaryRow>(new CommandDefinition($"""
             SELECT {RevisionSummaryColumns}
-            FROM wavelength_scan_method_revisions
+            FROM method_revisions
             ORDER BY published_at_utc DESC, revision_number DESC;
             """, cancellationToken: ct));
         return rows.Select(ToRevisionSummary).ToArray();
@@ -1021,7 +990,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         await using var connection = new NpgsqlConnection(connectionString);
         var row = await connection.QuerySingleOrDefaultAsync<RevisionRow>(new CommandDefinition($"""
             SELECT {RevisionFullColumns}
-            FROM wavelength_scan_method_revisions
+            FROM method_revisions
             WHERE revision_id = @RevisionId;
             """, new { RevisionId = revisionId }, cancellationToken: ct));
         return row is null ? null : ToRevision(row);
@@ -1030,19 +999,17 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     public async Task<MethodProcessingRevision?> GetProcessingRevisionAsync(
         Guid methodId, string revision, CancellationToken ct = default)
     {
-        if (revision.Length != 67 || !revision.StartsWith("p1-", StringComparison.Ordinal)) return null;
-        await using var connection = new NpgsqlConnection(connectionString);
-        var snapshot = await connection.QuerySingleOrDefaultAsync<ProcessingRevisionRow>(new CommandDefinition("""
-            SELECT draft_version AS DraftVersion, saved_at_utc AS SavedAtUtc,
-                (draft_configuration -> 'processing')::text AS ProcessingJson
-            FROM wavelength_scan_method_draft_versions
-            WHERE method_id = @MethodId AND processing_revision = @Revision
-            ORDER BY draft_version
-            LIMIT 1;
-            """, new { MethodId = methodId, Revision = revision }, cancellationToken: ct));
-        return snapshot is null ? null : new(
-            methodId, revision, snapshot.DraftVersion, ToUtcOffset(snapshot.SavedAtUtc),
-            Deserialize<MethodProcessingConfiguration>(snapshot.ProcessingJson));
+        // Preview fingerprints can resolve only the current draft, never an earlier save.
+        if (!Guid.TryParse(revision, out var id))
+        {
+            var current = await GetMethodAsync(methodId, ct);
+            return current is { HasUnpublishedChanges: true, Configuration.Processing: { } processing }
+                && current.ProcessingRevision == revision
+                ? new(methodId, revision, current.DraftVersion, current.UpdatedAtUtc, processing) : null;
+        }
+        var published = await GetRevisionAsync(id, ct);
+        return published?.MethodId != methodId || published.Configuration?.Processing is not { } chain ? null :
+            new(methodId, revision, published.DraftVersion, published.PublishedAtUtc, chain);
     }
 
     private static async Task<IReadOnlyList<WavelengthScanMethodRevisionSummary>> ListMethodRevisionSummariesAsync(
@@ -1053,7 +1020,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
     {
         var rows = await connection.QueryAsync<RevisionSummaryRow>(new CommandDefinition($"""
             SELECT {RevisionSummaryColumns}
-            FROM wavelength_scan_method_revisions
+            FROM method_revisions
             WHERE method_id = @MethodId
             ORDER BY revision_number DESC;
             """, new { MethodId = methodId }, transaction: transaction, cancellationToken: ct));
@@ -1071,7 +1038,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             LatestPublishedRevisionNumber: row.LatestPublishedRevisionNumber,
             LatestPublishedRevisionId: row.LatestPublishedRevisionId,
             LatestPublishedAtUtc: row.LatestPublishedAtUtc is { } dt ? ToUtcOffset(dt) : null,
-            HasUnpublishedChanges: row.LatestPublishedRevisionId is null || row.LatestPublishedDraftVersion != row.DraftVersion,
+            HasUnpublishedChanges: row.HasDraft,
             UpdatedAtUtc: ToUtcOffset(row.UpdatedAtUtc),
             MethodType: row.MethodType,
             FolderId: row.FolderId,
@@ -1101,7 +1068,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
                 ScanMethodConfiguration { ReferenceAcquisition: { } scan } => ReferenceScanRules.EffectiveLampSwitch(scan),
                 _ => null,
             },
-            HasUnpublishedChanges: row.LatestPublishedRevisionId is null || row.LatestPublishedDraftVersion != row.DraftVersion,
+            HasUnpublishedChanges: row.HasDraft,
             LatestPublishedRevision: latestSummary,
             Revisions: revisions,
             CreatedAtUtc: ToUtcOffset(row.CreatedAtUtc),
@@ -1109,7 +1076,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             MethodType: row.MethodType,
             FolderId: row.FolderId,
             UpdatedBy: row.UpdatedBy,
-            ProcessingRevision: row.ProcessingRevision,
+            ProcessingRevision: row.HasDraft ? MethodProcessingRules.Revision(configuration.Processing) : row.LatestPublishedRevisionId?.ToString(),
             Origin: row.CopyOperation is { } operation && row.CopiedFromMethodId is { } sourceId && row.CopiedFromDraftVersion is { } sourceVersion
                 ? new MethodDraftOrigin(operation, sourceId, sourceVersion)
                 : null,
@@ -1122,7 +1089,7 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     private static WavelengthScanMethodRevisionSummary ToRevisionSummary(RevisionSummaryRow row)
     {
-        var parameters = Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
+        var parameters = row.ParametersJson is null ? null : Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
         var publication = row.PublicationJson is { } json ? Deserialize<ScanRevisionPublication>(json) : null;
         return new(
             RevisionId: row.RevisionId,
@@ -1135,16 +1102,16 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             Parameters: parameters,
             EffectiveLampSwitchWavelengthNm: row.EffectiveLampSwitchWavelengthNm,
             ExpectedPointCount: row.ExpectedPointCount,
-            ScanSpeedNmPerMin: publication?.ScanSpeedNmPerMin ?? MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
-            ResultUnit: publication?.ResultUnit ?? MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
+            ScanSpeedNmPerMin: publication?.ScanSpeedNmPerMin,
+            ResultUnit: publication?.ResultUnit,
             PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc),
             MethodType: row.MethodType,
-            IsArchived: row.IsArchived);
+            IsArchived: row.IsArchived, BaseRevisionId: row.BaseRevisionId);
     }
 
     private static WavelengthScanMethodRevision ToRevision(RevisionRow row)
     {
-        var parameters = Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
+        var parameters = row.ParametersJson is null ? null : Deserialize<MpWavelengthScanParameters>(row.ParametersJson);
         var publication = row.PublicationJson is { } json ? Deserialize<ScanRevisionPublication>(json) : null;
         return new(
             RevisionId: row.RevisionId,
@@ -1158,12 +1125,12 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             Parameters: parameters,
             EffectiveLampSwitchWavelengthNm: row.EffectiveLampSwitchWavelengthNm,
             ExpectedPointCount: row.ExpectedPointCount,
-            ScanSpeedNmPerMin: publication?.ScanSpeedNmPerMin ?? MpWavelengthScanMethodRules.ResolveSpeedNmPerMin(parameters.ScanSpeedCode),
-            ResultUnit: publication?.ResultUnit ?? MpWavelengthScanMethodRules.ResolveResultUnit(parameters.MeasurementMode),
+            ScanSpeedNmPerMin: publication?.ScanSpeedNmPerMin,
+            ResultUnit: publication?.ResultUnit,
             SemanticDigest: row.SemanticDigest,
             PublishedAtUtc: ToUtcOffset(row.PublishedAtUtc),
             MethodType: row.MethodType,
-            Publication: publication);
+            Publication: publication, Configuration: Deserialize<MethodConfiguration>(row.ConfigurationJson), BaseRevisionId: row.BaseRevisionId);
     }
 
     private static DateTimeOffset ToUtcOffset(DateTime dt) =>
@@ -1171,10 +1138,6 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
 
     private static T Deserialize<T>(string json) =>
         JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw new InvalidDataException($"Missing stored {typeof(T).Name}.");
-
-    private sealed record ProcessingRevisionRow(long DraftVersion, DateTime SavedAtUtc, string ProcessingJson);
-
-    private sealed record NewMethodIdentity(long SequenceNumber, DateTime TimestampUtc);
 
     private sealed class MethodRow
     {
@@ -1188,8 +1151,8 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         public string MethodType { get; init; } = "";
         public long DraftVersion { get; init; }
         public long LibraryVersion { get; init; }
-        public string DraftConfigurationJson { get; init; } = "";
-        public string? ProcessingRevision { get; init; }
+        public bool HasDraft { get; set; }
+        public string DraftConfigurationJson { get; set; } = "";
         public Guid? LatestPublishedRevisionId { get; init; }
         public int? LatestPublishedRevisionNumber { get; init; }
         public long? LatestPublishedDraftVersion { get; init; }
@@ -1212,14 +1175,16 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         public Guid MethodId { get; init; }
         public string MethodCode { get; init; } = "";
         public string MethodName { get; init; } = "";
-        public string AcquisitionType { get; init; } = "";
+        public string? AcquisitionType { get; init; }
         public string MethodType { get; init; } = "";
         public int RevisionNumber { get; init; }
         public long DraftVersion { get; init; }
-        public string ParametersJson { get; init; } = "";
+        public string? ParametersJson { get; init; }
+        public string ConfigurationJson { get; init; } = "";
+        public Guid? BaseRevisionId { get; init; }
         public int? EffectiveLampSwitchWavelengthNm { get; init; }
         public string? PublicationJson { get; init; }
-        public int ExpectedPointCount { get; init; }
+        public int? ExpectedPointCount { get; init; }
         public DateTime PublishedAtUtc { get; init; }
         public bool IsArchived { get; init; }
     }
@@ -1231,14 +1196,16 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
         public string MethodCode { get; init; } = "";
         public string MethodName { get; init; } = "";
         public string? MethodDescription { get; init; }
-        public string AcquisitionType { get; init; } = "";
+        public string? AcquisitionType { get; init; }
         public string MethodType { get; init; } = "";
         public int RevisionNumber { get; init; }
         public long DraftVersion { get; init; }
-        public string ParametersJson { get; init; } = "";
+        public string? ParametersJson { get; init; }
+        public string ConfigurationJson { get; init; } = "";
+        public Guid? BaseRevisionId { get; init; }
         public int? EffectiveLampSwitchWavelengthNm { get; init; }
         public string? PublicationJson { get; init; }
-        public int ExpectedPointCount { get; init; }
+        public int? ExpectedPointCount { get; init; }
         public string SemanticDigest { get; init; } = "";
         public DateTime PublishedAtUtc { get; init; }
     }

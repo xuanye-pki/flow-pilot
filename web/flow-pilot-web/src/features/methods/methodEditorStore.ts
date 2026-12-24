@@ -19,8 +19,8 @@ import { consistentPeltierProjection, peltierProjectionInputs, peltierTextForSet
 import { changeSamplerRows, consistentAutoSamplerProjection, samplerDraftIssues, samplerLayout, samplerTextForSettings, type AutoSamplerDecimalText, type SamplerDraftInputs } from './methodAutoSampler';
 import { consistentSipperProjection, sipperDraftIssues, sipperTextForSettings, type SipperDecimalText, type SipperDrafts } from './methodFluidics';
 import { assignSampleCells, type MethodAccessories } from './methodAccessories';
-import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, planSampleReplicates, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SamplePreparationMode, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
-import type { SampleTableDisplay } from './sampleTableDisplay';
+import { dissolvedSolidUnit, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isDerivedPreparation, isManualDormantConcentration, isQuant, sampleConcentrationVisible, sampleFactorVisible, planSampleReplicates, requiresDilutionPreparation, samplePreparationCopyUnavailable, supportsDilutionPreparation, type EffectiveSampleConcentrations, type SampleColumn, type SamplePreparationMode, type SampleRow, type SampleTableFormatSettings, type SampleTemplate } from './methodSampleTemplate';
+import { reconcileSampleTableDisplay, type SampleTableDisplay } from './sampleTableDisplay';
 import { createStore } from 'zustand/vanilla';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { parseNumberDraft, shiftDecimal } from '../../shared/ui/inputs/numberDraft';
@@ -30,6 +30,11 @@ import {
   type CreateMethodPayload,
   type Lambda35PeakCapabilities,
   type MethodApiClient,
+  type MethodBaselineCorrectionSettings,
+  type MethodLifecycleAction,
+  type MethodLifecycleTransitionResponse,
+  type MethodOutputOptionsSettings,
+  type MethodSopSettings,
   type MethodValidationIssue,
   type MethodValidationResult,
   type MethodScanPreview,
@@ -41,7 +46,9 @@ import {
 } from './methodApi';
 
 export const nativeScanModel = 'Lambda 35 Peak';
-export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda 45'] as const;
+export const newMethodModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365'] as const;
+export const isNewMethodModel = (model: string) => newMethodModels.some(candidate => candidate === model);
+const scanModels = newMethodModels;
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
@@ -138,6 +145,10 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   measurementMode: string;
   use100Baseline: boolean;
   use0Baseline: boolean;
+  baselineCorrection?: MethodBaselineCorrectionSettings | null;
+  baselineExpirationDraft?: string;
+  outputOptions?: MethodOutputOptionsSettings | null;
+  sop?: MethodSopSettings | null;
   slitBandwidthNm: number;
   uvLampEnabled: boolean;
   visibleLampEnabled: boolean;
@@ -183,8 +194,8 @@ function firstEquationNameIssue(draft: EquationTextDraft, nameChanged: boolean, 
   const folded = (value: string) => value.trim().toLowerCase();
   if (nameChanged) {
     if (name.length > 100 || name.includes('\0') || !/\P{White_Space}/u.test(name))
-      return { field: 'name', message: 'Enter a step name of 1–100 characters, without NUL.' };
-    if (siblings.some(other => folded(other.name) === folded(name)))
+      return { field: 'name', message: 'Enter an Equation name of 1–100 characters, without NUL.' };
+    if (siblings.some(other => folded(other.name ?? '') === folded(name)))
       return { field: 'name', message: 'This Equation name is already used by an enabled step.' };
   }
   if (variableChanged) {
@@ -217,7 +228,7 @@ export interface MethodEditorState {
   formatTable: { base: SampleTemplate | null | undefined; dirty: boolean; notice?: string; initialColumnId?: string } | null;
   undoStack: readonly MethodFormFields[];
   redoStack: readonly MethodFormFields[];
-  busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | null;
+  busy: 'save' | 'validate' | 'publish' | 'reload' | 'saveAsNew' | 'lifecycle' | null;
   actionError: string;
   actionNotice: string;
   currentValidation: MethodValidationResult | null;
@@ -235,7 +246,7 @@ export type DraftDestination = Pick<CreateMethodPayload, 'folderId' | 'newFolder
 
 export interface NewMethodDraft extends DraftDestination {
   methodType: EditableMethodConfiguration['methodType'];
-  instrumentModel?: typeof scanModels[number];
+  instrumentModel?: typeof newMethodModels[number];
   name: string;
   description?: string;
   configuration?: EditableMethodConfiguration;
@@ -692,6 +703,7 @@ export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null)
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
+  if (detail && !isNewMethodModel(detail.configuration.instrumentModel)) return i18n.t('methods:store.cloneTypeUnsupported');
   if (detail && isManualDormantConcentration(detail.configuration.sampleTemplate) &&
       (detail.latestPublishedRevision || detail.revisions.length))
     return i18n.t('methods:store.cloneManualOnlyDraft');
@@ -715,16 +727,15 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   const sipperTimings = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds];
   const withPump = configuration?.instrumentModel === 'Lambda 365+';
   const activeProgramSipper = type === 'WavelengthProgram' && sipper?.enabled === true;
-  // Lambda 45 has no active RPM control. Any stored dormant RPM still needs exact precision.
   const programStirrer = stirrer == null || (Object.keys(stirrer).every(key =>
     key === 'enabled' || key === 'speed' || key === 'description') &&
     (stirrer.enabled === false ? stirrer.speed == null && stirrer.description == null
-      : withPump && stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
+      : stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
   const exactProgramSipperShape = type === 'WavelengthProgram' && sipper != null
     && typeof sipper.enabled === 'boolean' && configuration?.methodType === 'WavelengthProgram'
-    && (withPump || configuration.instrumentModel === 'Lambda 45')
+    && withPump
     && configuration.schemaVersion === 1 && detail?.acquisitionType === null
-    && sipperTimings.every(value => value != null) && (!withPump || sipper.pumpSpeedRpm != null)
+    && sipperTimings.every(value => value != null) && sipper.pumpSpeedRpm != null
     && Object.keys(accessories ?? {}).every(key => key === 'sipper' || key === 'stirrer')
     && Object.keys(sipper).every(key => ['enabled', 'flush', 'promptBeforeFlushing', 'description',
       'fillSeconds', 'purgeSeconds', 'delaySeconds', 'pumpSpeedRpm'].includes(key))
@@ -752,14 +763,8 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && ptckBaseDefaults.every(value => value != null)
     && (!correction.precise || ptckPreciseDefaults.every(value => value != null))
     && consistentPeltierProjection(peltier, detail.peltierDecimalText);
-  const routineCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 45'
-    && peltier?.enabled === true && peltier.kind === 'Routine';
-  const exactRoutineClone = routineCloneLane && noProcessing
-    && sampler == null && sipper == null && stirrer == null && linearCellChanger == null && peltier.ptck == null
-    && peltier.routine?.temperatureControl === true && peltier.routine.externalProbe === false
-    && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane ||
+    || (!exactPtckClone && (ptckCloneLane ||
       [...ptckBaseDefaults, ...ptckPreciseDefaults].some(value => value != null)))
     || (!exactSipperClone && (activeProgramSipper || sipper?.pumpSpeedRpm != null || sipperTimings.some(value => value != null))))
     return i18n.t('methods:store.cloneAccessoryUnsupported');
@@ -783,8 +788,76 @@ export function readMethodLibraryClone(detail: WavelengthScanMethodDetail, capab
 export interface SaveMethodCopyInput extends DraftDestination {
   name: string;
   description: string;
+  targetModel?: (typeof newMethodModels)[number];
   omitCalibrationResponses?: boolean;
   omitScanBaselines?: boolean;
+}
+
+const defaultReferenceScanAcquisition = {
+  startWavelengthNm: 200,
+  endWavelengthNm: 400,
+  intervalNm: 1,
+  speedNmPerMin: 480,
+  measurementMode: 'Absorbance',
+  slitBandwidthNm: 1,
+  uvLampEnabled: true,
+  visibleLampEnabled: true,
+  lampSwitchWavelengthNm: 319.2,
+};
+
+export function adaptConfigurationForModel(
+  configuration: WavelengthScanMethodDetail['configuration'],
+  targetModel: (typeof newMethodModels)[number],
+): { configuration: EditableMethodConfiguration; droppedItems: string[] } {
+  if (configuration.instrumentModel === targetModel) {
+    return { configuration: configuration as EditableMethodConfiguration, droppedItems: [] };
+  }
+  const droppedItems: string[] = [];
+  let next = { ...configuration, instrumentModel: targetModel } as EditableMethodConfiguration;
+
+  if (next.methodType === 'Scan') {
+    const switchingToNative = targetModel === nativeScanModel && Boolean(next.referenceAcquisition);
+    const switchingToReference = targetModel !== nativeScanModel && Boolean(next.acquisition);
+    if (switchingToNative) {
+      droppedItems.push('Reference scan profile (reset to Lambda 35 Peak defaults)');
+      const { referenceAcquisition: _ref, ...rest } = next;
+      next = { ...rest, acquisition: { ...defaultParameters } } as EditableMethodConfiguration;
+    } else if (switchingToReference) {
+      droppedItems.push('Native scan profile (reset to reference scan defaults)');
+      const { acquisition: _acq, ...rest } = next;
+      next = { ...rest, referenceAcquisition: { ...defaultReferenceScanAcquisition } } as EditableMethodConfiguration;
+    }
+  }
+
+  if (next.accessories) {
+    const nextAccessories = { ...next.accessories };
+    if (nextAccessories.peltier) {
+      droppedItems.push('Peltier temperature control');
+      delete nextAccessories.peltier;
+    }
+    if (nextAccessories.legacyAutoSampler) {
+      droppedItems.push('Legacy AutoSampler');
+      delete nextAccessories.legacyAutoSampler;
+    }
+    if (nextAccessories.sipper) {
+      droppedItems.push('Sipper');
+      delete nextAccessories.sipper;
+    }
+    if (nextAccessories.stirrer) {
+      droppedItems.push('Stirrer');
+      delete nextAccessories.stirrer;
+    }
+    if (nextAccessories.linearCellChanger) {
+      droppedItems.push('Linear Cell Changer');
+      delete nextAccessories.linearCellChanger;
+    }
+    next = {
+      ...next,
+      accessories: Object.keys(nextAccessories).length > 0 ? nextAccessories : undefined,
+    } as EditableMethodConfiguration;
+  }
+
+  return { configuration: next, droppedItems };
 }
 
 // Mirrors the server's MpWavelengthScanMethodRules.DefaultParameters for drafts not yet persisted.
@@ -875,8 +948,12 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
 }
 
 function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
+  const metadata = {
+    ...(detail.configuration.outputOptions !== undefined ? { outputOptions: detail.configuration.outputOptions } : {}),
+    ...(detail.configuration.sop !== undefined ? { sop: detail.configuration.sop } : {}),
+  };
   if (detail.configuration.methodType === 'TimeDrive') return {
-    ...emptyFields, name: detail.name, description: detail.description ?? '',
+    ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
     accessories: detail.configuration.accessories, sampleTemplate: detail.configuration.sampleTemplate,
     processing: detail.configuration.processing,
     timeDrive: timeDriveFieldsFromConfiguration(detail.configuration, detail.timeDriveDecimalText),
@@ -884,7 +961,7 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
   if (detail.configuration.methodType === 'ScanningQuant') {
     const a = detail.configuration.acquisition;
     const exact = detail.scanningQuantDecimalText;
-    return { ...emptyFields, name: detail.name, description: detail.description ?? '',
+    return { ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
       sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
       startWavelengthInput: exact?.startWavelengthNm ?? String(a.startWavelengthNm),
       endWavelengthInput: exact?.endWavelengthNm ?? String(a.endWavelengthNm),
@@ -897,7 +974,7 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
     const exact = detail.thermalDecimalText;
     const byId = new Map(exact?.ramp.map(row => [row.id, row]));
     return {
-      ...emptyFields, name: detail.name, description: detail.description ?? '',
+      ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
       sampleTemplate: config.sampleTemplate, processing: config.processing, accessories: config.accessories,
       thermalWavelengthInput: exact?.wavelengthNm ?? String(config.wavelengthNm),
       thermalRows: config.ramp.map(row => thermalDraftFrom(row, byId.get(row.id))),
@@ -906,7 +983,7 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
   if (detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant') {
     const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
     return {
-      ...emptyFields, name: detail.name, description: detail.description ?? '',
+      ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
       sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
       wavelengthRows: detail.configuration.wavelengths.map(({ id, wavelengthNm }) => ({ id, input: exact.get(id) ?? String(wavelengthNm) })),
       ...(detail.configuration.methodType === 'WavelengthQuant' ? {
@@ -915,11 +992,13 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
       } : {}),
     };
   }
-  const { acquisition, referenceAcquisition, use100Baseline, use0Baseline } = detail.configuration;
+  const { acquisition, referenceAcquisition, use100Baseline, use0Baseline, baselineCorrection } = detail.configuration;
   const p = referenceAcquisition ?? acquisition;
   if (!p) throw new UnsupportedMethodEditorError();
   return {
     ...cycleFieldsFromSettings(detail.configuration.cycles),
+    ...metadata,
+    ...(baselineCorrection !== undefined ? { baselineCorrection } : {}),
     processing: detail.configuration.processing,
     name: detail.name,
     description: detail.description ?? '',
@@ -956,6 +1035,10 @@ function parseStrictFiniteNumber(raw: string): number | null {
   return parseNumberDraft(raw, { allowScientificNotation: true }).status === 'valid' ? Number(raw) : null;
 }
 
+function parseScanDecimalNumber(raw: string): number | null {
+  return parseNumberDraft(raw, { allowScientificNotation: false }).status === 'valid' ? Number(raw) : null;
+}
+
 function parseStrictInteger(raw: string): number | null {
   if (parseNumberDraft(raw, { integer: true }).status !== 'valid') return null;
   const parsed = Number(raw);
@@ -986,6 +1069,11 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: i18n.t('methods:store.nameRequired') });
   }
 
+  const commonMetadata = {
+    ...(fields.outputOptions === undefined ? {} : { outputOptions: fields.outputOptions }),
+    ...(fields.sop === undefined ? {} : { sop: normalizeSop(fields.sop) }),
+  };
+
   if (base.methodType === 'ScanningQuant') {
     const parsed = parseScanningQuant(base, fields, fields.scanningQuant ?? fieldsFromQuant(base));
     const calibration = fields.calibration ? parseCalibration(fields.calibration, fields.sampleTemplate, base.calibration ?? undefined,
@@ -995,6 +1083,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       scanningQuantDecimalText: parsed.decimalText,
       configuration: !parsed.configuration || issues.length ? null : {
         ...parsed.configuration,
+        ...commonMetadata,
         ...(calibration?.settings ? { calibration: calibration.settings } : {}),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1010,7 +1099,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       name: trimmedName, description: fields.description.trim() || null, issues,
       thermalDecimalText: wave.text === null || issues.length ? undefined : { wavelengthNm: wave.text, ramp: ramp.decimalText },
       configuration: issues.length || wave.value === null ? null : {
-        ...base, wavelengthNm: wave.value, ramp: ramp.stages,
+        ...base, ...commonMetadata, wavelengthNm: wave.value, ramp: ramp.stages,
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1022,6 +1111,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     const { values, issues: wavelengthIssues, decimalText } = readWavelengthDraft(rows);
     issues.push(...wavelengthIssues);
     const shared = { wavelengths: values,
+      ...commonMetadata,
       ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
       ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
       ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1048,6 +1138,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       timeDriveDecimalText: draft.decimalText,
       configuration: issues.length ? null : {
         ...draft.configuration,
+        ...commonMetadata,
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1055,17 +1146,17 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     };
   }
 
-  const start = parseStrictFiniteNumber(fields.startWavelengthInput);
+  const start = parseScanDecimalNumber(fields.startWavelengthInput);
   if (start === null) {
     issues.push({ severity: 'error', field: 'startWavelengthNm', code: 'InvalidNumber', message: i18n.t('methods:store.startWavelengthInvalid') });
   }
 
-  const end = parseStrictFiniteNumber(fields.endWavelengthInput);
+  const end = parseScanDecimalNumber(fields.endWavelengthInput);
   if (end === null) {
     issues.push({ severity: 'error', field: 'endWavelengthNm', code: 'InvalidNumber', message: i18n.t('methods:store.endWavelengthInvalid') });
   }
 
-  const interval = parseStrictFiniteNumber(fields.intervalInput);
+  const interval = parseScanDecimalNumber(fields.intervalInput);
   if (interval === null) {
     issues.push({ severity: 'error', field: 'intervalNm', code: 'InvalidNumber', message: i18n.t('methods:store.intervalInvalid') });
   }
@@ -1074,7 +1165,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   let lampSwitch: number | null = null;
   if (fields.lampSwitchWavelengthInput !== '') {
     const parsedSwitch = base.referenceAcquisition
-      ? parseStrictFiniteNumber(fields.lampSwitchWavelengthInput)
+      ? parseScanDecimalNumber(fields.lampSwitchWavelengthInput)
       : parseStrictInteger(fields.lampSwitchWavelengthInput);
     if (parsedSwitch === null) {
       if (dualLamp && !previewOnly) {
@@ -1082,6 +1173,21 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       }
     } else {
       lampSwitch = parsedSwitch;
+    }
+  }
+
+  if (!previewOnly && !isEnergyMode(fields.measurementMode) && !fields.baselineCorrection?.neverExpire) {
+    const expire = fields.baselineCorrection?.expireTime;
+    if (
+      fields.baselineExpirationDraft !== undefined ||
+      (fields.baselineCorrection != null && (expire == null || !Number.isSafeInteger(expire) || expire < 1))
+    ) {
+      issues.push({
+        severity: 'error',
+        field: 'configuration.baselineCorrection.expireTime',
+        code: 'InvalidBaselineExpireTime',
+        message: i18n.t('methods:corrections.positiveIntegerError'),
+      });
     }
   }
 
@@ -1109,6 +1215,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     description: fields.description.trim() || null,
     configuration: {
       ...base,
+      ...commonMetadata,
+      ...(fields.baselineCorrection === undefined ? {} : { baselineCorrection: fields.baselineCorrection }),
       ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
       ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
       ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1121,6 +1229,36 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     },
     issues: [],
   };
+}
+
+export const defaultBaselineCorrection: MethodBaselineCorrectionSettings = {
+  collectionType: 'AlwaysTaskStart',
+  neverExpire: false,
+  expireUnit: 'hours',
+  expireTime: 8,
+};
+
+export const defaultOutputOptions: MethodOutputOptionsSettings = {
+  reportTemplate: 'Standard_Quant_Report_v2',
+  printFreq: 'WhenTaskCompleted',
+  saveToDb: true,
+  precisionMode: 'Decimal',
+  decimalPlaces: 4,
+  sigFigs: 4,
+  linearInterpolation: true,
+};
+
+export function formatOutputNumber(value: number, options: MethodOutputOptionsSettings): string {
+  return options.precisionMode === 'Decimal'
+    ? value.toFixed(Math.min(9, Math.max(0, Math.trunc(options.decimalPlaces))))
+    : value.toPrecision(Math.min(9, Math.max(1, Math.trunc(options.sigFigs))));
+}
+
+function normalizeSop(sop: MethodSopSettings | null | undefined): MethodSopSettings | null {
+  if (!sop) return null;
+  const title = sop.title?.trim() || null;
+  const content = sop.content?.trim() || null;
+  return title || content ? { title, content } : null;
 }
 
 export function isMethodDirty(detail: EditableMethodDetail | null, fields: MethodFormFields, effective?: EffectiveSampleConcentrations): boolean {
@@ -1155,6 +1293,10 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     || JSON.stringify(fields.wavelengthRows ?? null) !== JSON.stringify(savedFields.wavelengthRows ?? null)
     || JSON.stringify(fields.timeDrive ?? null) !== JSON.stringify(savedFields.timeDrive ?? null)
     || JSON.stringify(fields.processing ?? null) !== JSON.stringify(savedFields.processing ?? null)
+    || JSON.stringify(fields.baselineCorrection ?? null) !== JSON.stringify(savedFields.baselineCorrection ?? null)
+    || fields.baselineExpirationDraft !== undefined
+    || JSON.stringify(fields.outputOptions ?? null) !== JSON.stringify(savedFields.outputOptions ?? null)
+    || JSON.stringify(normalizeSop(fields.sop)) !== JSON.stringify(normalizeSop(savedFields.sop))
     || fields.name.trim() !== savedFields.name.trim()
     || fields.description.trim() !== savedFields.description.trim()
     || sipperDraftIssues(fields.accessories?.sipper, fields.sipperDrafts).length > 0
@@ -1298,9 +1440,9 @@ export function createMethodEditorController(
           throw new UnsupportedMethodEditorError(samplePreparationCopyUnavailable);
         readEditableDetail(detail, true);
       }
-      if (hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
+      if (isQuant(detail.configuration.methodType) && hasSamplePreparation(detail.configuration.sampleTemplate) && capabilities.quantDissolvedSolidPreparationVersion !== 1)
         throw new UnsupportedMethodEditorError(i18n.t('methods:store.serverPreparationUnsupported'));
-      if (requiresDilutionPreparation(detail.configuration.sampleTemplate) && !supportsDilutionPreparation(capabilities))
+      if (isQuant(detail.configuration.methodType) && requiresDilutionPreparation(detail.configuration.sampleTemplate) && !supportsDilutionPreparation(capabilities))
         throw new UnsupportedMethodEditorError(i18n.t('methods:store.serverDilutionUnsupported'));
       const fields = fieldsFromDetail(detail);
       store.setState((prev) => ({
@@ -1428,9 +1570,19 @@ export function createMethodEditorController(
       store.setState({ formatTable: { ...formatTable, dirty, notice: undefined } });
   }
 
-  function finishFormatTable(display?: SampleTableDisplay, preparationMode?: SamplePreparationMode, replicates?: number): boolean {
+  function finishFormatTable(
+    display?: SampleTableDisplay,
+    preparationMode?: SamplePreparationMode,
+    replicates?: number,
+    templatePatch?: {
+      columns?: SampleColumn[];
+      rows?: SampleRow[];
+      formatSettings?: SampleTableFormatSettings;
+      preparationMode?: string;
+    },
+  ): boolean {
     const state = store.getState();
-    const applying = display !== undefined || preparationMode !== undefined || replicates !== undefined;
+    const applying = display !== undefined || preparationMode !== undefined || replicates !== undefined || templatePatch !== undefined;
     if (!state.formatTable || (applying && (state.busy !== null || !state.formatTable.dirty ||
         state.formatTable.base !== state.fields.sampleTemplate))) return false;
     if (preparationMode) {
@@ -1441,16 +1593,44 @@ export function createMethodEditorController(
           (isDerivedPreparation(preparationMode) && unit !== dissolvedSolidUnit) ||
           (preparationMode === 'DissolvedAndDilution' && !supportsDilutionPreparation(state.capabilities))) return false;
     }
+    if (templatePatch?.preparationMode !== undefined) {
+      const detail = state.detail;
+      if (!detail || detail.archivedAtUtc) return false;
+      const allowed = detail.configuration.methodType === 'TimeDrive'
+        ? ['None', 'Dilution', 'SubstrateConcentration']
+        : ['None', 'Factor', 'Dilution', 'DissolvedSolid', 'DissolvedAndDilution'];
+      if (!isQuant(detail.configuration.methodType) && !allowed.includes(templatePatch.preparationMode)) return false;
+    }
     const baseTemplate = state.fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE;
-    const nextTemplate = replicates === undefined ? baseTemplate : state.detail && !state.detail.archivedAtUtc && !preparationMode
-      ? planSampleReplicates(baseTemplate, replicates, state.detail.configuration.methodType)?.apply() : null;
-    if (!nextTemplate) return false;
+    const resizedTemplate = templatePatch?.rows !== undefined
+      ? {
+          ...baseTemplate,
+          rows: templatePatch.rows,
+          ...(replicates === undefined ? {} : { replicatesPerSample: replicates }),
+        }
+      : replicates === undefined ? baseTemplate : state.detail && !state.detail.archivedAtUtc && !preparationMode
+        ? planSampleReplicates(baseTemplate, replicates, state.detail.configuration.methodType)?.apply() : null;
+    if (!resizedTemplate) return false;
     store.setState({ formatTable: null });
-    if (applying) applyFields({ sampleTemplate: {
-      ...nextTemplate,
-      ...(display === undefined ? {} : { display }),
-      ...(preparationMode === undefined ? {} : { preparationMode }),
-    } });
+    if (applying) {
+      const combined: SampleTemplate = {
+        ...resizedTemplate,
+        ...(templatePatch?.columns === undefined ? {} : { columns: templatePatch.columns }),
+        ...(templatePatch?.formatSettings === undefined ? {} : { formatSettings: templatePatch.formatSettings }),
+        ...(display === undefined ? {} : { display }),
+        ...(preparationMode !== undefined
+          ? { preparationMode }
+          : templatePatch?.preparationMode !== undefined
+            ? { preparationMode: templatePatch.preparationMode }
+            : {}),
+      };
+      const methodType = state.detail?.configuration.methodType;
+      const reconcile = templatePatch?.columns !== undefined || combined.preparationMode !== baseTemplate.preparationMode;
+      applyFields({ sampleTemplate: reconcile && methodType ? reconcileSampleTableDisplay(combined, {
+        allowConcentration: sampleConcentrationVisible(methodType, combined.preparationMode),
+        hasFactor: sampleFactorVisible(methodType, combined.preparationMode),
+      }) : combined });
+    }
     return true;
   }
 
@@ -1466,7 +1646,7 @@ export function createMethodEditorController(
     store.setState({ equationText: {
       chain, step, configuration, methodId: state.methodId, editSeq: state.editSeq,
       draftVersion: state.detail.draftVersion, processingRevision: state.detail.processingRevision,
-      name: step.name, variableName: step.parameters.variableName ?? '',
+      name: step.name ?? '', variableName: step.parameters.variableName ?? '',
       originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands, visible: true,
     } });
   }
@@ -1626,11 +1806,11 @@ export function createMethodEditorController(
       store.setState({ actionError: i18n.t('methods:store.saveArchived') });
       return false;
     }
-    if (hasSamplePreparation(state.fields.sampleTemplate) && state.capabilities?.quantDissolvedSolidPreparationVersion !== 1) {
+    if (isQuant(state.detail.configuration.methodType) && hasSamplePreparation(state.fields.sampleTemplate) && state.capabilities?.quantDissolvedSolidPreparationVersion !== 1) {
       store.setState({ actionError: i18n.t('methods:store.savePreparationUnsupported') });
       return false;
     }
-    if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) {
+    if (isQuant(state.detail.configuration.methodType) && requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) {
       store.setState({ actionError: i18n.t('methods:store.saveDilutionUnsupported') });
       return false;
     }
@@ -1716,6 +1896,7 @@ export function createMethodEditorController(
         ? await api.create(pendingFirstSave.payload, ...(freshBlankScan ? [(detail: WavelengthScanMethodDetail) => { directPost = detail; }] as const : []))
         : await api.saveDraft(methodId, {
             expectedDraftVersion: submittedDraftVersion,
+            expectedLibraryVersion: state.detail?.libraryVersion,
             name: parsed.name,
             description: parsed.description,
             configuration: parsed.configuration!,
@@ -1994,10 +2175,6 @@ export function createMethodEditorController(
     }
 
     const submittedDetail = state.detail;
-    if (!submittedDetail.acquisitionType) {
-      store.setState({ actionError: i18n.t('methods:store.publishOffline') });
-      return null;
-    }
     const submittedDraftVersion = submittedDetail.draftVersion;
     const submittedEditSeq = state.editSeq;
 
@@ -2011,7 +2188,7 @@ export function createMethodEditorController(
     try {
       if (pendingPublication?.methodId !== methodId || pendingPublication.draftVersion !== submittedDraftVersion)
         pendingPublication = { methodId, draftVersion: submittedDraftVersion, requestId: crypto.randomUUID() };
-      const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId);
+      const revision = await api.publish(methodId, submittedDraftVersion, pendingPublication.requestId, submittedDetail.libraryVersion);
       const refreshed = readEditableDetail(await api.getMethod(methodId));
       pendingPublication = undefined;
       if (store.getState().methodId !== methodId) return revision;
@@ -2222,6 +2399,10 @@ export function createMethodEditorController(
         }
         configuration = { ...configuration, use100Baseline: false, use0Baseline: false };
       }
+      const crossModel = Boolean(input.targetModel && input.targetModel !== configuration.instrumentModel);
+      if (crossModel && input.targetModel) {
+        configuration = adaptConfigurationForModel(configuration, input.targetModel).configuration;
+      }
       // After uncertain transport, only repeat the original request; never use later edits.
       const copy: CreateMethodPayload = {
         requestId: crypto.randomUUID(), name: parsed.name, description: parsed.description,
@@ -2239,7 +2420,7 @@ export function createMethodEditorController(
         ...(prepared?.preparedWorkingCopySettingsEdits ? { preparedWorkingCopySettingsEdits: prepared.preparedWorkingCopySettingsEdits } : {}),
         ...('timeDriveDecimalText' in parsed && parsed.timeDriveDecimalText ? { timeDriveDecimalText: parsed.timeDriveDecimalText } : {}),
         ...('thermalDecimalText' in parsed && parsed.thermalDecimalText ? { thermalDecimalText: parsed.thermalDecimalText } : {}),
-        ...accessoryCommandText(state.fields),
+        ...(crossModel ? {} : accessoryCommandText(state.fields)),
         origin: { operation: 'SaveAs', sourceMethodId: state.detail.methodId, sourceDraftVersion: state.detail.draftVersion },
       };
       pendingOrdinaryCopy = {
@@ -2390,6 +2571,84 @@ export function createMethodEditorController(
     },
   };
 
+  async function transitionLifecycle(
+    action: MethodLifecycleAction,
+    actorName: string,
+    reason: string,
+    requestId?: string,
+  ): Promise<MethodLifecycleTransitionResponse | null> {
+    if (!guardStagedEditors()) return null;
+    if (!api.transitionLifecycle) {
+      store.setState({ actionError: i18n.t('methods:lifecycle.unavailable') });
+      return null;
+    }
+    const state = store.getState();
+    if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
+    if (state.detail.archivedAtUtc) {
+      store.setState({ actionError: i18n.t('methods:lifecycle.archived') });
+      return null;
+    }
+    if (isUnsavedMethod(state.detail)) {
+      store.setState({ actionError: i18n.t('methods:workbench.es.saveBeforeLock') });
+      return null;
+    }
+    if (action === 'lock' && isMethodDirty(
+      state.detail,
+      state.fields,
+      currentCalibrationSnapshot(state)?.result?.effectiveSampleConcentrations ?? undefined,
+    )) {
+      store.setState({ actionError: i18n.t('methods:workbench.es.saveBeforeLock') });
+      return null;
+    }
+
+    const submittedEditSeq = state.editSeq;
+    const expectedMethodVersion = state.detail.methodVersion ?? 1;
+    const expectedDraftVersion = state.detail.draftVersion;
+    store.setState({ busy: 'lifecycle', actionError: '', actionNotice: '', conflictActionError: '' });
+    try {
+      const response = await api.transitionLifecycle(methodId, {
+        action,
+        expectedMethodVersion,
+        expectedDraftVersion,
+        reason: reason.trim(),
+        actorName: actorName.trim() || null,
+        requestId: requestId ?? crypto.randomUUID(),
+      });
+      const updated = readEditableDetail(response.method);
+      if (store.getState().methodId !== methodId) return response;
+      const hasNewerEdits = store.getState().editSeq !== submittedEditSeq;
+      const statusLabel = i18n.t(`common:methodStatus.${updated.lifecycleStatus ?? 'draft'}`, {
+        defaultValue: updated.lifecycleStatus ?? 'draft',
+      });
+      store.setState((prev) => ({
+        detail: updated,
+        fields: hasNewerEdits ? prev.fields : fieldsFromDetail(updated),
+        ...(hasNewerEdits ? {} : { editSeq: prev.editSeq + 1, undoStack: [], redoStack: [], scanPreview: null }),
+        conflict: null,
+        conflictDialogOpen: false,
+        conflictActionError: '',
+        actionError: '',
+        actionNotice: i18n.t('methods:lifecycle.success', {
+          name: updated.name,
+          status: statusLabel,
+          version: updated.methodVersion ?? 1,
+        }),
+      }));
+      notifyMeta();
+      onSaved?.();
+      return response;
+    } catch (error) {
+      if (store.getState().methodId !== methodId) return null;
+      const message = error instanceof MethodCommandError || error instanceof ApiError
+        ? error.message
+        : i18n.t('methods:lifecycle.failed');
+      store.setState({ actionError: message });
+      return null;
+    } finally {
+      store.setState({ busy: null });
+    }
+  }
+
   return {
     store,
     session,
@@ -2415,6 +2674,7 @@ export function createMethodEditorController(
     requestScanPreview,
     requestCalibrationPreview,
     publish,
+    transitionLifecycle,
     dismissConflictDialog,
     reopenConflictDialog,
     reloadFromServer,

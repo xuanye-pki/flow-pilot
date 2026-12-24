@@ -29,6 +29,7 @@ const trace: components['schemas']['WorkflowExecutionFormulaTrace'] = {
   ],
   actualInputs: [{ name: 'PathLength', unit: 'mm', value: 1 }],
   executedVersions: Array.from({ length: 3 }, () => ({ ...version, processorVersion: 'executed-v2' })),
+  methodBinding: null,
 };
 const calculate = {
   id: 'calculate', title: 'Wine metric calculation', typeId: 'processing.scientific', typeVersion: '2', processing: {},

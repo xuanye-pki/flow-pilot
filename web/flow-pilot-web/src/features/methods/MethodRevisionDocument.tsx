@@ -70,7 +70,7 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
   const revision = revQuery.data;
   const p = revision.parameters;
   const publication = revision.publication;
-  const configuration = publication?.configuration;
+  const configuration = revision.configuration ?? publication?.configuration;
   const sampleTemplate = configuration?.sampleTemplate;
   const changer = configuration?.accessories?.linearCellChanger;
   const cellSlots = changer?.enabled ? changer.enabledSlots : undefined;
@@ -82,14 +82,19 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
       onClose={() => { restoreFormatFocus.current = true; setFormatRevisionId(undefined); }} />;
   }
 
-  const speedDisplay = `${p.scanSpeedCode} · ${revision.scanSpeedNmPerMin} nm/min`;
-  const modeDisplay = p.measurementMode === 'Absorbance'
+  const speedDisplay = !p ? '' : `${p.scanSpeedCode} · ${revision.scanSpeedNmPerMin} nm/min`;
+  const modeDisplay = !p ? '' : p.measurementMode === 'Absorbance'
     ? t('revision.modeAbsorbance')
     : p.measurementMode === 'PercentTransmittance'
       ? t('revision.modeTransmittance')
       : p.measurementMode;
 
-  const rows: Array<{ label: string; value: string; mono?: boolean }> = [
+  const rows: Array<{ label: string; value: string; mono?: boolean }> = !p || !revision.resultUnit ? [
+    { label: t('revision.fields.schemaVersion'), value: String(configuration?.schemaVersion ?? t('common.unrecorded')) },
+    ...Object.entries(configuration ?? {}).filter(([key]) => key !== 'schemaVersion').map(([label, value]) => ({
+      label, value: typeof value === 'object' ? JSON.stringify(value) : String(value), mono: true,
+    })),
+  ] : [
     { label: t('revision.fields.startWavelength'), value: `${p.startWavelengthNm} nm`, mono: true },
     { label: t('revision.fields.endWavelength'), value: `${p.endWavelengthNm} nm`, mono: true },
     { label: t('revision.fields.interval'), value: `${p.intervalNm} nm`, mono: true },
@@ -126,11 +131,11 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
             <Chip size="small" variant="outlined" label={t('revision.readOnlyBadge')} />
           </h1>
           <p>
-            {methodTypeLabel(revision.methodType)} · {publication?.configuration.instrumentModel ?? 'Lambda 35 Peak'}
+            {methodTypeLabel(revision.methodType)} · {configuration?.instrumentModel ?? t('common.unrecorded')}
             <span>·</span>
             {t('revision.publishedAt', { date: formatRevisionDate(revision.publishedAtUtc) })}
             <span>·</span>
-            {t('revision.expectedPoints', { count: revision.expectedPointCount })}
+            {revision.expectedPointCount != null && t('revision.expectedPoints', { count: revision.expectedPointCount })}
           </p>
         </div>
       </header>

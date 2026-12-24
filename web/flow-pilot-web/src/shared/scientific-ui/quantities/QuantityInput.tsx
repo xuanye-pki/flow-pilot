@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import NativeSelect from '@mui/material/NativeSelect';
 import OutlinedInput from '@mui/material/OutlinedInput';
-import { FormField } from '../../ui/forms/FormLayout';
+import { FormField } from '../../ui/form';
 import { formControlSx } from '../../ui/forms/formStyles';
 import { NumberInput, type NumberInputProps } from '../../ui/inputs/NumberInput';
 import type { FieldProps } from '../../ui/inputs/FieldProps';

@@ -14,27 +14,20 @@ internal static class ReferenceScanRules
         Discrete(1920, 2, 5),
     ];
 
-    private static readonly ReferenceScanSpeed[] RangeSpeeds =
-    [
-        new(120, 0.1m, 10), new(240, 0.2m, 10), new(480, 0.5m, 10), new(960, 1, 10),
-    ];
-
     private static readonly decimal[] VariableSlits = [0.5m, 1, 2, 5, 20];
-    private static readonly decimal[] FixedSlit = [2];
 
     private static ReferenceScanSpeed Discrete(decimal speed, params decimal[] intervals) =>
         new(speed, intervals[0], intervals[^1], intervals);
 
     public static ReferenceScanProfile? GetProfile(string instrumentModel)
     {
-        if (instrumentModel is not ("Lambda 365+" or "Lambda 365" or "Lambda 45"))
+        if (instrumentModel is not ("Lambda 365+" or "Lambda 365"))
             return null;
 
-        var fixedSlit = instrumentModel == "Lambda 45";
         return new(instrumentModel,
-            new(200, 400, 1, 480, WavelengthScanMethodConstants.AbsorbanceMode, fixedSlit ? 2 : 1, true, true, 319.2m),
-            fixedSlit ? RangeSpeeds : DiscreteSpeeds,
-            fixedSlit ? FixedSlit : VariableSlits,
+            new(200, 400, 1, 480, WavelengthScanMethodConstants.AbsorbanceMode, 1, true, true, 319.2m),
+            DiscreteSpeeds,
+            VariableSlits,
             290, 370);
     }
 

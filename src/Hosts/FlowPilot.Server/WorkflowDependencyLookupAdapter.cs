@@ -19,7 +19,9 @@ internal sealed class WorkflowDependencyLookupAdapter(
         try
         {
             var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
-            if (revision is { MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
+            if (revision is not null && await methods.IsMethodArchivedAsync(revision.MethodId, ct))
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "已归档的方法不能新增工作流绑定。");
+            if (revision is { Parameters: not null, ExpectedPointCount: { } points, ResultUnit: not null, ScanSpeedNmPerMin: not null, MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
             {
                 var p = revision.Parameters;
                 return new(
@@ -36,7 +38,7 @@ internal sealed class WorkflowDependencyLookupAdapter(
                         p.ScanSpeedCode,
                         p.MeasurementMode,
                         revision.ResultUnit,
-                        revision.ExpectedPointCount));
+                        points));
             }
 
             return new(WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "未找到指定的已发布采集方法修订。");
@@ -45,6 +47,100 @@ internal sealed class WorkflowDependencyLookupAdapter(
         {
             logger.LogWarning(ex, "Could not look up published scan method revision {MethodRevisionId}.", methodRevisionId);
             return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "无法查询采集方法修订。");
+        }
+    }
+
+    public async Task<WorkflowProcessingMethodLookupResult> LookupProcessingMethodRevisionAsync(Guid methodRevisionId, CancellationToken ct = default)
+    {
+        if (methodRevisionId == Guid.Empty)
+        {
+            return new(WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "处理方法修订标识无效。");
+        }
+
+        try
+        {
+            var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
+            if (revision is null)
+            {
+                var draft = await methods.GetMethodAsync(methodRevisionId, ct).ConfigureAwait(false);
+                return draft is not null
+                    ? new(WorkflowMethodLookupStatus.DraftOnly, DiagnosticMessage: "引用的处理方法尚未发布。")
+                    : new(WorkflowMethodLookupStatus.NotFound, DiagnosticMessage: "未找到指定的已发布处理方法修订。");
+            }
+
+            if (await methods.IsMethodArchivedAsync(revision.MethodId, ct).ConfigureAwait(false))
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "已归档的方法不能新增工作流绑定。");
+
+            if (revision.Configuration is not { } configuration)
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "所选方法修订缺少完整配置。");
+
+            var processing = configuration.Processing;
+            var enabledSteps = (processing?.PreProcessChain ?? [])
+                .Concat(processing?.PostProcessChain ?? [])
+                .Where(step => step.Enabled)
+                .ToArray();
+            if (enabledSteps.Length == 0)
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "所选方法修订没有启用的数据处理步骤。");
+
+            if (enabledSteps.Any(step => step.Type != "Equation" || step.Equation is null))
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "所选方法修订包含当前工作流计算引擎暂不支持的处理步骤。");
+
+            var spectrumNames = new HashSet<string>(StringComparer.Ordinal);
+            var sampleVariables = new Dictionary<string, WorkflowNumericVariable>(StringComparer.Ordinal);
+            var equations = new List<WorkflowEquation>(enabledSteps.Length);
+
+            foreach (var step in enabledSteps)
+            {
+                foreach (var operand in step.Equation!.Operands)
+                {
+                    if (operand.Shape == "NumericSeries" && !operand.IsResult)
+                    {
+                        spectrumNames.Add(operand.Name);
+                    }
+                    else if (operand.Shape == "Scalar" && operand.Scope == "Sample" && !operand.IsResult)
+                    {
+                        var normalizedUnit = string.IsNullOrWhiteSpace(operand.Unit) ? null : operand.Unit.Trim();
+                        if (sampleVariables.TryGetValue(operand.Name, out var existing))
+                        {
+                            if (existing.Unit != normalizedUnit)
+                                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: $"方法处理变量 [{operand.Name}] 的单位不一致。");
+                        }
+                        else
+                        {
+                            sampleVariables.Add(operand.Name, new(operand.Name, "number", normalizedUnit));
+                        }
+                    }
+                    else
+                    {
+                        return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: $"所选方法修订包含当前工作流计算引擎暂不支持的操作数：{operand.Name}。");
+                    }
+                }
+
+                var variableName = step.Parameters.GetValueOrDefault("variableName");
+                var name = string.IsNullOrWhiteSpace(variableName) ? step.Name ?? "" : variableName.Trim();
+                equations.Add(new(name, step.Equation.Text, RegisterResult: true, Unit: null));
+            }
+
+            if (spectrumNames.Count > 1)
+                return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "所选方法修订引用了多个不同的光谱变量，当前工作流不支持自动绑定。");
+
+            var spectrumName = spectrumNames.Count == 1 ? spectrumNames.Single() : "Spectrum";
+            var formula = new WorkflowFormula(sampleVariables.Values.ToArray(), equations, spectrumName);
+            return new(
+                WorkflowMethodLookupStatus.Published,
+                new WorkflowProcessingMethodSource(
+                    revision.RevisionId,
+                    revision.MethodId,
+                    revision.MethodName,
+                    revision.RevisionNumber,
+                    configuration.InstrumentModel,
+                    revision.MethodType,
+                    formula));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not look up published processing method revision {MethodRevisionId}.", methodRevisionId);
+            return new(WorkflowMethodLookupStatus.Unavailable, DiagnosticMessage: "无法查询处理方法修订。");
         }
     }
 
@@ -85,7 +181,17 @@ internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
                 functions, [], step.Name, step.Unit, step.RegisterResult)).ToArray(),
             snapshot.FormatVersion, new(snapshot.Spectrum.Name, snapshot.Spectrum.Type, snapshot.Spectrum.Unit,
                 snapshot.Spectrum.Source.NodeId, snapshot.Spectrum.Source.PortId),
-            snapshot.SampleFields.Select(field => new CalculationSampleField(field.Name, field.Type, field.Unit)).ToArray());
+            snapshot.SampleFields.Select(field => new CalculationSampleField(field.Name, field.Type, field.Unit)).ToArray(),
+            snapshot.MethodBinding is { } binding
+                ? new MethodProcessingSource(
+                    binding.BindingMode,
+                    binding.MethodRevisionId,
+                    binding.MethodId,
+                    binding.MethodName,
+                    binding.MethodRevisionNumber,
+                    binding.InstrumentModel,
+                    binding.MethodType)
+                : null);
     }
 
     internal static CalculationSampleInput? MapSampleInput(Guid runId, WorkflowProcessingConfigSnapshot snapshot, WorkflowRun? run)

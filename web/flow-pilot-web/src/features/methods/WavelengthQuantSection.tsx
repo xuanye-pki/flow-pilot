@@ -1,8 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
+import { FormTextField, FormField, FormGrid, FormSection } from '../../shared/ui/form';
 import { SearchSelect, type SelectOption } from '../../shared/ui/inputs/SearchSelect';
 import { quantUnits } from './scanningQuantDraft';
 import { normalizeWavelengthDecimal, type WavelengthDraftRow } from './wavelengthProgram';
@@ -51,7 +50,7 @@ export function WavelengthQuantSection({ value, rows, onChange, inputRef, feedba
     <FormSection title={t('scanningQuant.analyteSection')}>
       <FormGrid>
         <FormField label={t('scanningQuant.componentName')} {...feedback(nameField)}>
-          {({ id, ...attributes }) => <TextField id={id} size="small" fullWidth value={q.componentName}
+          {({ id, ...attributes }) => <FormTextField id={id} size="small" fullWidth value={q.componentName}
             inputRef={inputRef(nameField)} onChange={event => update('componentName', event.target.value)}
             error={feedback(nameField).error} slotProps={{ htmlInput: { ...attributes, maxLength: 200 } }} />}
         </FormField>

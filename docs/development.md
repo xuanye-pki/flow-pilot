@@ -67,6 +67,19 @@ docker compose up -d postgres
 
 The default endpoint is `127.0.0.1:55432`, database/user `flowpilot`. Data persists in a Docker named volume. Server's `ConnectionStrings:FlowPilot` in `appsettings.json` contains these non-secret local defaults. Supply the database password as `PGPASSWORD` in the Server terminal through your environment. A full `ConnectionStrings__FlowPilot` environment variable overrides JSON; remove an obsolete override when using file configuration. Do not paste credentials into committed configuration or logs. Compose's `.env` is not automatically loaded by `dotnet run`.
 
+Use a fresh PostgreSQL 17 database for the [Server baseline](adr/0007-server-database-baseline.md).
+The Server refuses legacy migration history and untracked nonempty databases before installing the baseline.
+There is no in-place upgrade. Reconcile outstanding instrument operations and scientific file handoffs
+in the original environment before switching. Keep DeviceHost Journal, Spool and managed spectra intact.
+
+| Script | Schema and responsibility |
+| --- | --- |
+| 0001_server.sql | instruments, measurement and scientific_data including sessions, acquisition evidence and durable storage |
+| 0002_methods.sql | methods, optional drafts, immutable revisions, folders, personal favorites and command receipts |
+| 0003_workflow.sql | workflow definitions, revisions, runs and waits |
+| 0004_samples.sql | samples and confirmed inputs referencing workflow runs and waits |
+| 0005_processing.sql | scientific_processing executions and recovery index |
+
 Server applies embedded, versioned SQL migrations after acquiring its single-instance lock. Without a database connection string, Server can expose liveness but acquisition APIs return `503 Persistence not configured`.
 
 ### 2. Configure local development
@@ -105,19 +118,6 @@ Start PostgreSQL separately as above and supply `PGPASSWORD` through the environ
 ```
 
 The script builds `FlowPilot.sln` once, then runs the .NET processes with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
-
-**Optional method library examples.** Set one environment variable before starting the development processes:
-
-```powershell
-$env:FlowPilot__Methods__ExampleData = "FoldersAndMethods"
-.\scripts\start-develop-host.ps1
-```
-
-- `Off` (default): leave the library as it is; new databases stay empty.
-- `Folders`: add an **Examples** root with the reference's QC, Nucleic Acid & Protein, and Stability & R&D folder trees.
-- `FoldersAndMethods`: also add six editable **[Example]** drafts, one for each method type. No methods are published and no acquisition is started.
-
-Use a disposable or dedicated development database with one Server process. A newly created or fully reset database gets the same examples on startup while the setting is enabled. Each catalog is applied once per database: upgrading from `Folders` to `FoldersAndMethods` adds drafts to intact example folders; restart does not overwrite edits or restore deleted examples. If a user already owns an **Examples** root, the initializer leaves it untouched and reports the conflict. Switching back to `Off` stops seeding without deleting any data. Seeding is rejected outside `Development`.
 
 Until EXT-01 supplies object-level authorization, the formal calculation HTTP routes (submit, query and download, including the Chianti result projection) only accept loopback requests in `Development`. Do not expose these listeners through a reverse proxy, tunnel, or port forward. This is a development boundary, not operator authentication or authorization to deploy the formal calculation API in production.
 
@@ -308,7 +308,7 @@ bash scripts/check-postgres.sh
 ```
 
 Do **not** supply a connection string, development database, or DeviceHost binary.
-The lane starts a separate Compose project using the existing PostgreSQL service
+The lane prints and retains its temporary TRX results directory. It starts a separate Compose project using the existing PostgreSQL service
 definition. Its volume, database, role, password and loopback port are separate
 from the persistent development database. It verifies the disposable identity
 inside the database container and then from the .NET test process, before tests run

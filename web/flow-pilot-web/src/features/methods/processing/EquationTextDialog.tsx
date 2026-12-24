@@ -3,11 +3,11 @@ import AddIcon from '@mui/icons-material/Add';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
-  IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+  IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { colors, typography } from '../../../shared/tokens/designTokens';
-import { FormGrid } from '../../../shared/ui/forms/FormLayout';
+import { FormTextField, FormGrid } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { EquationTextChange, EquationTextDraft } from '../methodEditorStore';
 import { EquationInputFields } from './EquationInputFields';
@@ -17,7 +17,7 @@ import { EquationFormulaCheck, useEquationFormulaCheck } from './EquationFormula
 import { EquationSpectrumPreview } from './EquationSpectrumPreview';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, maxMethodEquationOperands,
   maxMethodFormulaLength, newEquationOperand, operandCompletions, sameEquationOperands } from './equationOperandCompletion';
-import { processingSections } from './processingChains';
+import { processingSections, processingStepLabel } from './processingChains';
 
 const operators = [
   ['+', '+', 'Add'], ['-', '−', 'Subtract'], ['*', '×', 'Multiply'], ['/', '÷', 'Divide'],
@@ -77,7 +77,7 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
   const earlierSteps = stepIndex < 0 ? [] : [
     ...(draft.chain === 'postProcessChain' ? draft.configuration.preProcessChain : []),
     ...steps.slice(0, stepIndex),
-  ].map(({ id, name }) => ({ id, title: name }));
+  ].map(step => ({ id: step.id, title: processingStepLabel(step) }));
   const insertable = new Set(operandCompletions('[', { start: 1, end: 1 }, operands.map(item => item.name)).map(item => item.text));
   const title = name.trim() || draft.step.name || 'Equation';
   const checkResult = formulaCheck.result;
@@ -228,7 +228,7 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
         <Stack id={leftId} hidden={!leftOpen} component="section" aria-label="Variables" spacing={1}
           sx={{ ...pane, borderRight: '1px solid var(--wb-rule)', '&[hidden]': { display: 'none' } }}>
           <Typography variant="caption" sx={{ fontWeight: 600 }}>Variables</Typography>
-          <TextField size="small" fullWidth label="Search variables" placeholder="e.g., Sample, Concentration"
+          <FormTextField size="small" fullWidth label="Search variables" placeholder="e.g., Sample, Concentration"
             value={query} onChange={(event) => setQuery(event.target.value)} disabled={!available} sx={formControlSx} />
           <Stack role="group" aria-label="Declared formula variables" spacing={0.5}>
             {variables.length > 0 ? variables.map((operand) => {
@@ -269,10 +269,10 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
           {draft.stale && <Alert severity="warning">The source or selection changed. Cancel, then reopen the intended Formula.</Alert>}
           {!draft.stale && draft.notice && <Alert severity="warning">{draft.notice}</Alert>}
           <FormGrid>
-            <TextField size="small" label="Equation name" value={name} inputRef={nameInput} disabled={!available} sx={formControlSx}
+            <FormTextField size="small" label="Equation name" value={name} inputRef={nameInput} disabled={!available} sx={formControlSx}
               error={nameIssue?.field === 'name'} helperText={nameIssue?.field === 'name' ? nameIssue.message : undefined}
               onChange={(event) => onEdit({ name: event.target.value })} slotProps={{ htmlInput: { maxLength: 100 } }} />
-            <TextField size="small" label="Variable name" value={variableName} inputRef={variableInput} disabled={!available} sx={formControlSx}
+            <FormTextField size="small" label="Variable name" value={variableName} inputRef={variableInput} disabled={!available} sx={formControlSx}
               error={nameIssue?.field === 'variableName'} helperText={nameIssue?.field === 'variableName' ? nameIssue.message : undefined}
               onChange={(event) => onEdit({ variableName: event.target.value })} slotProps={{ htmlInput: { maxLength: 100 } }} />
           </FormGrid>
@@ -305,7 +305,7 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
           sx={{ ...pane, overflow: 'hidden', p: 0, borderLeft: '1px solid var(--wb-rule)', '&[hidden]': { display: 'none' } }}>
           <Stack spacing={0.75} sx={{ p: 1.5, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
             <Typography variant="caption" sx={{ fontWeight: 600 }}>Output Settings</Typography>
-            <TextField size="small" label="Output variable" value={variableName} placeholder="Not named" sx={formControlSx}
+            <FormTextField size="small" label="Output variable" value={variableName} placeholder="Not named" sx={formControlSx}
               slotProps={{ htmlInput: { readOnly: true } }} />
             <Stack component="dl" spacing={0.75} sx={{ m: 0 }}>
               {[

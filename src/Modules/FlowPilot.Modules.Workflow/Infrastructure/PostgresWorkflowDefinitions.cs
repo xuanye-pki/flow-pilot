@@ -109,6 +109,10 @@ internal sealed class PostgresWorkflowDefinitions(
             return new(CurrentVersion: draft?.Version ?? ChiantiWorkflow.InitialDraft.Version);
         }
 
+        // Hold eligibility stable through commit. Methods takes the exclusive counterpart on archive.
+        await connection.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('methods.binding', 0))",
+            transaction: transaction, cancellationToken: ct));
         var definition = Deserialize<WorkflowDefinition>(draft.Definition);
         var (plan, issues) = await WorkflowDefinitionRules.CompileAsync(definition, dependencies, formulaValidator, ct);
         if (plan is null)
@@ -149,14 +153,15 @@ internal sealed class PostgresWorkflowDefinitions(
             FROM definition_revisions
             CROSS JOIN LATERAL jsonb_array_elements(execution_plan -> 'steps') AS step(data)
             WHERE step.data -> 'scan' ->> 'methodId' = @MethodId
+               OR step.data -> 'processing' -> 'processingConfigSnapshot' -> 'methodBinding' ->> 'methodId' = @MethodId
             ORDER BY revision_id;
 
             SELECT definition_id AS DefinitionId, version AS Version,
                 node.data -> 'config' ->> 'methodRevisionId' AS MethodRevisionId
             FROM definition_drafts
             CROSS JOIN LATERAL jsonb_array_elements(definition -> 'nodes') AS node(data)
-            WHERE node.data ->> 'typeId' = @ScanType;
-            """, new { MethodId = methodId.ToString("D"), ScanType = WorkflowNodeTypes.MeasurementScan }, transaction, cancellationToken: ct));
+            WHERE node.data ->> 'typeId' IN (@ScanType, @ProcessingType);
+            """, new { MethodId = methodId.ToString("D"), ScanType = WorkflowNodeTypes.MeasurementScan, ProcessingType = WorkflowNodeTypes.ProcessingScientific }, transaction, cancellationToken: ct));
         var published = (await rows.ReadAsync<Guid>()).ToArray();
         var known = methodRevisionIds.ToHashSet();
         var drafts = (await rows.ReadAsync<DraftMethodReferenceRow>())

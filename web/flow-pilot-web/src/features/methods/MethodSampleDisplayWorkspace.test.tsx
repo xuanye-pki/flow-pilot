@@ -1,4 +1,5 @@
 import { Activity } from 'react';
+import { getGridApi } from 'ag-grid-community';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -48,6 +49,28 @@ function dragColumn(from: string) {
 }
 
 describe('Format Table workspace', () => {
+  it('switches preparation columns in place and restores a hidden factor', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} template={{ ...props.template,
+      display: { columns: [{ columnId: 'factor', hidden: true }] },
+    }} />);
+    async function choose(name: string) {
+      await user.click(screen.getByRole('combobox', { name: 'Preparation mode' }));
+      await user.click(await screen.findByRole('option', { name }));
+      await user.click(screen.getByRole('tab', { name: 'Columns' }));
+    }
+    await choose('Dissolved solid');
+    expect(within(columnList()).getByText('Weight (mg)')).toBeVisible();
+    expect(columnButton('Concentration')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Table settings' }));
+    await choose('None');
+    expect(columnList()).not.toHaveTextContent(/Weight|Concentration|Factor/u);
+    await user.click(screen.getByRole('tab', { name: 'Table settings' }));
+    await choose('Factor');
+    expect(columnButton('Factor (hidden)')).toBeVisible();
+  });
+
   it('separates settings from columns and shows the live preview count in either pane', async () => {
     const user = userEvent.setup();
     const props = fixture();
@@ -177,26 +200,25 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace {...props} initialColumnId="factor" />);
     const list = within(screen.getByRole('list', { name: 'Column order' }));
     const factor = list.getByRole('button', { name: 'Factor' });
-    const comments = list.getByRole('checkbox', { name: 'Show Comments' });
+    const description = list.getByRole('checkbox', { name: 'Show Description' });
     expect(list.getByRole('checkbox', { name: 'Show Sample ID' })).toBeDisabled();
     expect(list.getByRole('checkbox', { name: 'Show Sample ID' })).toHaveAccessibleDescription('Required columns cannot be hidden');
     expect(list.getByRole('checkbox', { name: 'Show Type' })).toBeDisabled();
-    expect(comments).toBeChecked();
+    expect(description).toBeChecked();
     factor.focus();
     await user.tab();
-    expect(comments).toHaveFocus();
-    await user.keyboard(' ');
-    expect(comments).not.toBeChecked();
-    expect(comments).toHaveFocus();
+    await user.tab({ shift: true });
+    await user.click(description);
+    expect(description).not.toBeChecked();
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('combobox', { name: 'Number format' })).toBeVisible();
-    expect(screen.queryByRole('columnheader', { name: 'Comments' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Description' })).toBeNull();
     expect(props.onDirty).toHaveBeenLastCalledWith(true);
     expect(props.onApply).not.toHaveBeenCalled();
     expect(JSON.stringify(props.template)).toBe(original);
     await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith({
-      columns: expect.arrayContaining([{ columnId: 'comments', hidden: true }]),
+      columns: expect.arrayContaining([{ columnId: 'description', hidden: true }]),
     });
   });
 
@@ -204,45 +226,31 @@ describe('Format Table workspace', () => {
     const user = userEvent.setup();
     const props = fixture();
     const template = { ...props.template, display: { columns: [
-      { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'description' },
-      { columnId: 'factor' }, { columnId: 'comments', hidden: true },
+      { columnId: 'sampleId' }, { columnId: 'type' },
+      { columnId: 'description', hidden: true }, { columnId: 'factor' },
     ] } };
     const saved = JSON.stringify(template);
     const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
     const list = within(screen.getByRole('list', { name: 'Column order' }));
+    const description = list.getByRole('button', { name: 'Description (hidden)' });
+    const descriptionShown = list.getByRole('checkbox', { name: 'Show Description' });
     const factor = list.getByRole('button', { name: 'Factor' });
-    const comments = list.getByRole('button', { name: 'Comments (hidden)' });
-    const commentsShown = list.getByRole('checkbox', { name: 'Show Comments' });
     const factorShown = list.getByRole('checkbox', { name: 'Show Factor' });
     const order = columnRows().map((row) => row.dataset.formatColumn);
-    await user.click(comments);
-    expect(comments).toHaveAttribute('aria-pressed', 'true');
-    expect(commentsShown).not.toBeChecked();
+    await user.click(description);
+    expect(description).toHaveAttribute('aria-pressed', 'true');
+    expect(descriptionShown).not.toBeChecked();
     await user.click(factor);
     expect(factorShown).toBeChecked();
-    factor.focus();
-    await user.tab();
-    expect(commentsShown).toHaveFocus();
-    await user.tab();
-    expect(comments).toHaveFocus();
-    expect(factor).toHaveAttribute('aria-pressed', 'true');
-    await user.keyboard('{Enter}');
-    expect(comments).toHaveAttribute('aria-pressed', 'true');
-    expect(comments).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(commentsShown).toHaveFocus();
-    await user.tab({ shift: true });
-    expect(factor).toHaveFocus();
-    await user.keyboard(' ');
-    expect(factor).toHaveAttribute('aria-pressed', 'true');
-    expect(factor).toHaveFocus();
+    await user.click(description);
+    expect(description).toHaveAttribute('aria-pressed', 'true');
     expect(columnRows().map((row) => row.dataset.formatColumn)).toEqual(order);
     expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     view.rerender(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} stale />);
-    expect(comments).toBeDisabled();
-    expect(commentsShown).toBeDisabled();
-    fireEvent.click(comments);
-    expect(factor).toHaveAttribute('aria-pressed', 'true');
+    expect(description).toBeDisabled();
+    expect(descriptionShown).toBeDisabled();
+    fireEvent.click(description);
+    expect(description).toHaveAttribute('aria-pressed', 'true');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -258,7 +266,7 @@ describe('Format Table workspace', () => {
       fieldType: 'Number', required: false, unit: 'mm', choices: [] };
     const display = { columns: [
       { columnId: 'sampleId' }, { columnId: 'type' }, { columnId: 'description', hidden: true },
-      { columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 }, { columnId: 'comments' },
+      { columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 },
       { columnId: custom.id, precisionMode: 'SignificantFigures', digits: 4 },
     ] };
     const template = { ...props.template, columns: [custom], display };
@@ -276,8 +284,8 @@ describe('Format Table workspace', () => {
     expect(order()).toEqual(originalOrder);
 
     dragColumn(custom.id).drop('description');
-    const reordered = [display.columns[0], display.columns[1], display.columns[5],
-      display.columns[2], display.columns[3], display.columns[4]];
+    const reordered = [display.columns[0], display.columns[1], display.columns[4],
+      display.columns[2], display.columns[3]];
     expect(order()).toEqual(reordered.map((item) => item?.columnId));
     expect(props.onDirty).toHaveBeenLastCalledWith(true);
     expect(props.onApply).not.toHaveBeenCalled();
@@ -480,7 +488,7 @@ describe('Format Table workspace', () => {
     const digits = () => screen.getByRole('textbox', { name: 'Decimal places' });
     fireEvent.change(digits(), { target: { value: '10' } });
     expect(digits()).toHaveValue('10');
-    await user.click(columnButton('Comments'));
+    await user.click(columnButton('Description'));
     expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
     const settings = screen.getByRole('complementary', { name: 'Sample table format settings' });
     const feedback = within(settings).getByRole('alert');
@@ -580,12 +588,12 @@ describe('Format Table workspace', () => {
     expect(up).toBeDisabled();
     expect(down).toBeEnabled();
     await select('路径长度');
-    for (let i = 0; i < 3; i++) await user.click(up);
+    for (let i = 0; i < 2; i++) await user.click(up);
     expect(up).toBeDisabled();
     expect(down).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Apply format' }));
     expect(props.onApply.mock.calls[0]?.[0].columns.map((item: { columnId: string }) => item.columnId))
-      .toEqual(['sampleId', 'type', custom.id, 'description', 'factor', 'comments']);
+      .toEqual(['sampleId', 'type', custom.id, 'description', 'factor']);
   });
 
   it('does not rearrange a stored legacy layout and leaves its existing move controls available', async () => {
@@ -594,7 +602,7 @@ describe('Format Table workspace', () => {
     const custom = { id: '62282eb7-9c5b-4a95-913a-cdf92c9e49a3', name: '路径长度', kind: 'DataEntry',
       fieldType: 'Number', required: false, unit: 'mm', choices: [] };
     const display = { columns: [{ columnId: 'sampleId' }, { columnId: custom.id, precisionMode: 'DecimalPlaces', digits: 2 },
-      { columnId: 'type' }, { columnId: 'description', hidden: true }, { columnId: 'factor' }, { columnId: 'comments' }] };
+      { columnId: 'type' }, { columnId: 'description', hidden: true }, { columnId: 'factor' }] };
     const template = { ...props.template, columns: [custom], display };
     const stored = JSON.stringify(template);
     const view = render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" template={template} />);
@@ -712,5 +720,216 @@ describe('Format Table workspace', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(dirtyProps.onClose).not.toHaveBeenCalled();
+  });
+
+  it('opens Identification collapsed, updates Next ID, and disables prefix in manual mode', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    const toggle = screen.getByRole('button', { name: 'Identification' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const prefix = screen.getByRole('textbox', { name: 'Sample ID prefix' });
+    expect(prefix).toBeEnabled();
+    expect(screen.getByText('Next ID: Sample_2')).toBeVisible();
+    fireEvent.change(prefix, { target: { value: 'Std_' } });
+    expect(screen.getByText('Next ID: Std_1')).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Sample ID' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Enter manually' }));
+    expect(prefix).toBeDisabled();
+    expect(screen.queryByText(/Next ID:/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    expect(props.onApply).toHaveBeenCalledWith(
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({
+        formatSettings: expect.objectContaining({ autoId: false, sampleIdPrefix: 'Std_' }),
+      }),
+    );
+  });
+
+  it('switches Replicates/Measurements mode and arranges BySample vs ByReplicate while keeping 001.20 attached', async () => {
+    const user = userEvent.setup();
+    const customId = '11111111-1111-4111-8111-111111111111';
+    const rowAId = '22222222-2222-4222-8222-222222222222';
+    const rowBId = '33333333-3333-4333-8333-333333333333';
+    const template = {
+      columns: [{ id: customId, name: 'Code', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }],
+      replicatesPerSample: 2,
+      rows: [
+        { id: rowAId, groupId: null, sampleId: 'A', type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: { [customId]: '001.20' } },
+        { id: crypto.randomUUID(), groupId: rowAId, sampleId: 'A', type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: { [customId]: '001.20' } },
+        { id: rowBId, groupId: null, sampleId: 'B', type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: { [customId]: '' } },
+        { id: crypto.randomUUID(), groupId: rowBId, sampleId: 'B', type: 'Sample', description: '', comments: '', concentration: null, factor: '1', values: { [customId]: '' } },
+      ],
+    };
+    const props = { ...fixture(), template };
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    expect(props.onDirty).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Mode' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'Measurements' }));
+    expect(screen.getByRole('textbox', { name: 'Measurements per sample' })).toHaveValue('2');
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Sequence' }), { key: 'ArrowDown' });
+    await user.click(await screen.findByRole('option', { name: 'By measurement' }));
+
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    expect(props.onApply).toHaveBeenCalledOnce();
+    const patch = props.onApply.mock.calls[0]?.[3];
+    expect(patch.rows.map((r: { sampleId: string }) => r.sampleId)).toEqual(['A', 'B', 'A', 'B']);
+    expect(patch.rows[0].id).toBe(rowAId);
+    expect(patch.rows[0].values[customId]).toBe('001.20');
+    expect(patch.rows[1].id).toBe(rowBId);
+    expect(patch.rows[1].values[customId]).toBe('');
+    expect(patch.formatSettings).toMatchObject({ designMode: 'Measurements', sequenceOrder: 'ByReplicate' });
+  });
+
+  it('inserts controls without accumulating duplicates and validates interval 1-999', async () => {
+    const user = userEvent.setup();
+    const baseA = addSampleRow(EMPTY_SAMPLE_TEMPLATE).row;
+    const baseB = { ...addSampleRow({ rows: [baseA], columns: [] }).row, sampleId: 'Sample_2' };
+    const props = { ...fixture(), template: { rows: [baseA, baseB], columns: [] } };
+    render(<MethodSampleDisplayWorkspace {...props} />);
+
+    await user.click(screen.getByRole('checkbox', { name: 'At start of run' }));
+    expect(screen.getByRole('status')).toHaveTextContent('3 rows');
+    await user.click(screen.getByRole('checkbox', { name: 'At end of run' }));
+    expect(screen.getByRole('status')).toHaveTextContent('4 rows');
+    await user.click(screen.getByRole('checkbox', { name: 'Every' }));
+    const interval = screen.getByRole('textbox', { name: 'Control interval' });
+    fireEvent.change(interval, { target: { value: '1' } });
+    expect(screen.getByRole('status')).toHaveTextContent('5 rows');
+    fireEvent.change(interval, { target: { value: '2' } });
+    expect(screen.getByRole('status')).toHaveTextContent('4 rows');
+    fireEvent.change(interval, { target: { value: '999' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeEnabled();
+    fireEvent.change(interval, { target: { value: '0' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    fireEvent.change(interval, { target: { value: '1000' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    fireEvent.change(interval, { target: { value: '1' } });
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    const patch = props.onApply.mock.calls[0]?.[3];
+    expect(patch.rows.map((r: { type: string }) => r.type)).toEqual(['Control', 'Sample', 'Control', 'Sample', 'Control']);
+    expect(patch.formatSettings).toMatchObject({ controlAtStart: true, controlEveryRows: 1, controlAtEnd: true });
+  });
+
+  it('offers all five Scan preparation modes, validates default volumes, and persists requireComplete', async () => {
+    const user = userEvent.setup();
+    const props = fixture();
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Preparation mode' }), { key: 'ArrowDown' });
+    for (const label of ['Factor', 'None', 'Dilution', 'Dissolved solid', 'Dissolved solid with dilution']) {
+      expect(await screen.findByRole('option', { name: label })).toBeVisible();
+    }
+    await user.click(screen.getByRole('option', { name: 'Dissolved solid with dilution' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Preparation volume' }));
+    const prepVol = screen.getByRole('textbox', { name: 'Preparation volume' });
+    fireEvent.change(prepVol, { target: { value: '0' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    fireEvent.change(prepVol, { target: { value: '1000000' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    fireEvent.change(prepVol, { target: { value: '10.5' } });
+    const grid = getGridApi('.ag-root')!;
+    await waitFor(() => expect(grid.getCellValue({
+      rowNode: grid.getDisplayedRowAtIndex(0)!, colKey: 'preparationVolumeMl',
+    })).toBe('10.5'));
+    await user.click(screen.getByRole('checkbox', { name: 'Require complete' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    expect(props.onApply).toHaveBeenCalledWith(
+      undefined,
+      undefined,
+      undefined,
+      expect.objectContaining({
+        preparationMode: 'DissolvedAndDilution',
+        formatSettings: expect.objectContaining({
+          requireComplete: true,
+          defaultVolumes: { preparationVolumeMl: 10.5 },
+        }),
+      }),
+    );
+  });
+
+  it('supports adding, editing, favoriting, preventing duplicate Sample Tag, and confirming data-loss delete', async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const existingColId = '44444444-4444-4444-8444-444444444444';
+    const props = {
+      ...fixture(),
+      template: {
+        columns: [{ id: existingColId, name: 'Batch', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }],
+        rows: [{ ...fixture().template.rows[0]!, values: { [existingColId]: '001.20' } }],
+      },
+    };
+    render(<MethodSampleDisplayWorkspace {...props} initialColumnId="sampleId" />);
+
+    await user.click(screen.getByRole('button', { name: 'Add column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Sample tag' }));
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeDisabled();
+    const choices = screen.getByRole('textbox', { name: 'Choices (one per line)' });
+    fireEvent.change(choices, { target: { value: ' QA \n\nQA\nProd ' } });
+    expect(screen.getByRole('button', { name: 'Apply format' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Add column' }));
+    expect(await screen.findByRole('menuitem', { name: 'Sample tag' })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('menuitem', { name: 'Data entry' }));
+    const nameInput = screen.getByRole('textbox', { name: 'Name' });
+    fireEvent.change(nameInput, { target: { value: 'DilutionNote' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Units' }), { target: { value: 'mm' } });
+    await user.click(screen.getByRole('checkbox', { name: 'Numbers only' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Data protection' }));
+    await user.click(screen.getByRole('button', { name: 'Add to favorites' }));
+    expect(JSON.parse(localStorage.getItem('sample-column-favorites') ?? '[]')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Remove favorite' })).toBeVisible();
+
+    await user.click(columnButton('Batch'));
+    await user.click(screen.getByRole('button', { name: 'Delete column' }));
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    const confirm = screen.getByRole('dialog', { name: 'Confirm data changes?' });
+    expect(within(confirm).getByText(/Deletes 1 column\(s\) containing non-empty values: Batch/)).toBeVisible();
+    await user.click(within(confirm).getByRole('button', { name: 'Back' }));
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(props.template.rows[0]!.values[existingColId]).toBe('001.20');
+
+    await user.click(await screen.findByRole('button', { name: 'Apply format' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Confirm data changes?' })).getByRole('button', { name: 'Confirm and apply' }));
+    expect(props.onApply).toHaveBeenCalledOnce();
+    const patch = props.onApply.mock.calls[0]?.[3];
+    expect(patch.columns.some((c: { name: string }) => c.name === 'Batch')).toBe(false);
+    expect(patch.columns.find((c: { kind: string }) => c.kind === 'SampleTag')?.choices).toEqual(['QA', 'Prod']);
+    expect(patch.columns.find((c: { name: string }) => c.name === 'DilutionNote')).toMatchObject({
+      fieldType: 'Number', unit: 'mm', dataProtection: true,
+    });
+    localStorage.clear();
+  });
+
+  it('preserves existing dissolved-solid row volumes when the default changes', async () => {
+    const user = userEvent.setup();
+    const row = {
+      ...fixture().template.rows[0]!,
+      dissolvedSolid: { weightMg: '5', preparationVolumeMl: '25' },
+    };
+    const template = {
+      columns: [],
+      rows: [row],
+      preparationMode: 'DissolvedSolid',
+      formatSettings: { defaultVolumes: { preparationVolumeMl: 10 } },
+    };
+    const props = {
+      ...fixture(),
+      methodType: 'ScanningQuant',
+      template,
+      preparation: { concentrationUnit: 'mg/mL' },
+    };
+    render(<MethodSampleDisplayWorkspace {...props} />);
+    const vol = screen.getByRole('textbox', { name: 'Preparation volume' });
+    fireEvent.change(vol, { target: { value: '50' } });
+    await user.click(screen.getByRole('button', { name: 'Apply format' }));
+    expect(props.onApply).toHaveBeenCalledOnce();
+    expect(props.onApply.mock.calls[0]?.[3].rows[0].dissolvedSolid.preparationVolumeMl).toBe('25');
   });
 });

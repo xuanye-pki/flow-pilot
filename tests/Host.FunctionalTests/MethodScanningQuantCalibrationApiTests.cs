@@ -174,8 +174,9 @@ public sealed partial class MethodApiTests
         Assert.Equal("10.000", stored["controlTolerance"]!.GetValue<string>());
         Assert.True(JsonNode.DeepEquals(pending, await ReadCalibrationAsync(fresh, reopened["configuration"]!)));
         using var publication = await fresh.PostAsJsonAsync(MethodsUrl + $"/{id}/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
-        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+        Assert.Equal(HttpStatusCode.Created, publication.StatusCode);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+        Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
     }
 
     [FolderDeleteAcceptanceFact]

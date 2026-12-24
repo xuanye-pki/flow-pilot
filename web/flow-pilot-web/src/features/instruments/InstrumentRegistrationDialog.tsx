@@ -1,3 +1,4 @@
+import { FormField, FormTextField } from '../../shared/ui/form';
 import CloseIcon from '@mui/icons-material/Close';
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck';
 import PrecisionManufacturingOutlinedIcon from '@mui/icons-material/PrecisionManufacturingOutlined';
@@ -12,7 +13,6 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
-import TextField from '@mui/material/TextField';
 import { useId, useState, type FormEvent, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InstrumentApiClient, InstrumentConnectionVerification, RegisteredInstrument } from './instrumentApi';
@@ -97,38 +97,37 @@ export function InstrumentRegistrationDialog({
         <input type="hidden" name="tier" value={instrument ? instrument.tier ?? '' : lambda35Peak.tier} />
         <input type="hidden" name="verificationId" value={verification?.verificationId ?? ''} />
         <div className="wb-instrument-dialog-group">
-          <TextField label={t('dialog.model')} name="model" select defaultValue={model ?? ''} disabled={busy}
+          <FormTextField label={t('dialog.model')} name="model" select defaultValue={model ?? ''} disabled={busy}
             slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
             <option value={model ?? ''}>{model ?? t('dialog.unregisteredModel')}</option>
-          </TextField>
+          </FormTextField>
         </div>
         <div className="wb-instrument-dialog-group">
-          <div className="wb-instrument-dialog-row">
-            <span>{t('dialog.connectionType')}</span>
-            <ToggleButtonGroup exclusive value="tcp" aria-label={t('dialog.connectionType')} size="small" color="primary">
+          <FormField label={t('dialog.connectionType')} labelId="instrument-connection-type">
+            <ToggleButtonGroup exclusive value="tcp" aria-labelledby="instrument-connection-type" size="small" color="primary">
               <ToggleButton value="tcp">TCP/IP</ToggleButton>
               <ToggleButton value="com" disabled>COM</ToggleButton>
             </ToggleButtonGroup>
-          </div>
+          </FormField>
           <div className="wb-instrument-dialog-connection">
-            <TextField label={t('dialog.host')} name="host" required disabled={busy} onChange={() => invalidateTest()}
+            <FormTextField label={t('dialog.host')} name="host" required disabled={busy} onChange={() => invalidateTest()}
               slotProps={{ htmlInput: { maxLength: 253 }, input: { readOnly: current && Boolean(instrument?.host) } }}
               defaultValue={instrument?.host ?? ''} />
-            <TextField label={t('dialog.port')} name="port" type="number" required disabled={busy} onChange={() => invalidateTest()}
+            <FormTextField label={t('dialog.port')} name="port" type="number" required disabled={busy} onChange={() => invalidateTest()}
               slotProps={{ htmlInput: { min: 1, max: 65535 }, input: { readOnly: current && Boolean(instrument?.port) } }}
               defaultValue={instrument?.port ?? ''} />
           </div>
-          <TextField label={t('dialog.displayName')} name="displayName" required disabled={busy}
+          <FormTextField label={t('dialog.displayName')} name="displayName" required disabled={busy}
             slotProps={{ htmlInput: { maxLength: 128 } }} defaultValue={instrument?.displayName ?? ''} />
         </div>
         <div className="wb-instrument-dialog-group">
           <div className="wb-instrument-dialog-columns">
-            <TextField label={t('dialog.serialAuto')} value={verification?.serialNumber ?? instrument?.serialNumber ?? ''}
+            <FormTextField label={t('dialog.serialAuto')} value={verification?.serialNumber ?? instrument?.serialNumber ?? ''}
               placeholder={t('dialog.serialPlaceholder')} slotProps={{ input: { readOnly: true }, inputLabel: { shrink: true } }} />
-            <TextField label={t('dialog.location')} name="location" disabled={busy}
+            <FormTextField label={t('dialog.location')} name="location" disabled={busy}
               slotProps={{ htmlInput: { maxLength: 128 } }} defaultValue={instrument?.location ?? ''} />
           </div>
-          <TextField label={t('dialog.notes')} name="notes" disabled={busy}
+          <FormTextField label={t('dialog.notes')} name="notes" disabled={busy}
             slotProps={{ htmlInput: { maxLength: 512 } }} defaultValue={instrument?.notes ?? ''} />
           <FormControlLabel label={t('dialog.simulator')} control={<Checkbox checked={simulator} disabled={busy || current}
             onChange={(event) => { setSimulator(event.target.checked); invalidateTest(); }} />} />

@@ -3,62 +3,9 @@ import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
-import FormHelperText from '@mui/material/FormHelperText';
-import FormLabel from '@mui/material/FormLabel';
 import Typography from '@mui/material/Typography';
-import { spacing, typography } from '../../tokens/designTokens';
+import { spacing } from '../../tokens/designTokens';
 import { formSizes } from './formStyles';
-
-interface ControlAttributes {
-  id: string;
-  'aria-describedby'?: string;
-  'aria-invalid'?: true;
-  'aria-busy'?: true;
-}
-
-export interface FormFieldProps {
-  id?: string;
-  label?: ReactNode;
-  children: (attributes: ControlAttributes) => ReactNode;
-  helperText?: ReactNode;
-  required?: boolean;
-  disabled?: boolean;
-  error?: boolean;
-  warning?: ReactNode;
-  pending?: ReactNode;
-  layout?: 'vertical' | 'horizontal';
-}
-
-export function FormField({ id, label, children, helperText, required, disabled, error, warning, pending, layout }: FormFieldProps) {
-  const generatedId = useId();
-  const controlId = id ?? generatedId;
-  const messages = [helperText, warning, pending].filter((message) => message !== null && message !== undefined && message !== false && message !== '');
-  const content = <Box sx={{ minWidth: 0 }}>
-    {children({
-      id: controlId,
-      'aria-describedby': messages.length ? `${controlId}-help` : undefined,
-      'aria-invalid': error ? true : undefined,
-      'aria-busy': pending ? true : undefined,
-    })}
-    {messages.length > 0 && (
-      <FormHelperText component="div" id={`${controlId}-help`} error={error} disabled={disabled} sx={{ mx: 0, overflowWrap: 'anywhere' }}>
-        {helperText ? <div>{helperText}</div> : null}
-        {warning ? <Box sx={{ color: 'warning.main' }}>{warning}</Box> : null}
-        {pending ? <div role="status">{pending}</div> : null}
-      </FormHelperText>
-    )}
-  </Box>;
-  const fieldLabel = label == null ? null : (
-    <FormLabel htmlFor={controlId} required={required} disabled={disabled} error={error}
-      sx={{ ...typography.labelSm, display: 'block', overflowWrap: 'anywhere' }}>
-      {label}
-    </FormLabel>
-  );
-  if (layout === 'horizontal' && fieldLabel) return <FormRow label={fieldLabel}>{content}</FormRow>;
-  return <Box sx={(theme) => ({ display: 'grid', minWidth: 0, gap: `${formSizes(theme).formGap / 2}px` })}>
-    {fieldLabel}{content}
-  </Box>;
-}
 
 export function FormGrid({ children, columns = 2 }: { children: ReactNode; columns?: 1 | 2 }) {
   return <Box sx={{ containerType: 'inline-size', minWidth: 0 }}>

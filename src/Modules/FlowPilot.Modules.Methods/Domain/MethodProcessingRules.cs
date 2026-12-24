@@ -16,6 +16,16 @@ internal static class MethodProcessingRules
         ["Smooth", "Derivative", "Normalize", "Arithmetic", "Difference", "ConvertX", "ConvertY",
             "Interpolate", "PeakTable", "Equation"];
 
+    internal static IEnumerable<MethodCapability> Capabilities(string model, string tier)
+    {
+        foreach (var type in new[] { "Scan", "ScanningQuant", "WavelengthProgram", "WavelengthQuant", "TimeDrive", "ThermalDenaturation" })
+        {
+            if (type == "ThermalDenaturation" && !MethodThermalRampRules.SupportsOfflineConfiguration(model)) continue;
+            yield return new(model, tier, type, AllTypes.Where(t => Allows(type, false, t)).ToArray(),
+                AllTypes.Where(t => Allows(type, true, t)).ToArray(), MaxSteps);
+        }
+    }
+
     private static bool Allows(string methodType, bool post, string type)
     {
         if (post)
@@ -70,8 +80,8 @@ internal static class MethodProcessingRules
                         Add("type", "DuplicatePeakTable", "每条处理链最多包含一个峰表步骤。");
                     hasPeakTable = true;
                 }
-                if (string.IsNullOrWhiteSpace(step.Name) || step.Name.Length > 100 || step.Name.Contains('\0'))
-                    Add("name", "InvalidProcessingStepName", "请输入 1 到 100 个字符的步骤名称。");
+                if (step.Type == "Equation" && (string.IsNullOrWhiteSpace(step.Name) || step.Name.Length > 100 || step.Name.Contains('\0')))
+                    Add("name", "InvalidProcessingStepName", "请输入 1 到 100 个字符的公式名称。");
 
                 if (step.DependsOn is null || step.DependsOn.Count > MaxSteps ||
                     step.DependsOn.Distinct().Count() != step.DependsOn.Count ||
@@ -182,8 +192,8 @@ internal static class MethodProcessingRules
         return $"p1-{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
     }
 
-    // A missing Equation must serialize to the original p1 canonical shape, byte for byte.
-    private sealed record CanonicalStep(Guid Id, string Type, string Name, bool Enabled, Guid[] DependsOn,
+    private sealed record CanonicalStep(Guid Id, string Type,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name, bool Enabled, Guid[] DependsOn,
         KeyValuePair<string, string>[] Parameters,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodEquationDefinition? Equation);
 

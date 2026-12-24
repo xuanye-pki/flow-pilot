@@ -6,7 +6,7 @@ import TextField, { type TextFieldProps } from '@mui/material/TextField';
 import { useController, type Control, type FieldPath, type FieldPathByValue, type FieldPathValue, type FieldValues } from 'react-hook-form';
 import { QuantityInput, type QuantityInputProps } from '../../../scientific-ui/quantities/QuantityInput';
 import type { QuantityDraft } from '../../../scientific-ui/quantities/quantityDraft';
-import { FormField } from '../../forms/FormLayout';
+import { FormField } from '../../form';
 import { formControlSx } from '../../forms/formStyles';
 import { NumberInput, type NumberInputProps } from '../../inputs/NumberInput';
 import { SearchSelect, type SelectOption, type SearchSelectProps } from '../../inputs/SearchSelect';

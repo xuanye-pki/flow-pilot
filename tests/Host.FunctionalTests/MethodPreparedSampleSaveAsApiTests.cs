@@ -153,7 +153,7 @@ public sealed partial class MethodApiTests
                 client.PostAsJsonAsync(MethodsUrl, Copy(editedRetry, id)));
             Assert.Equal(folderCount + 1, (await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!.Count);
             Assert.Single(await fixture.ReadDraftVersionsAsync(copyId));
-            Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(sourceId)).Select(version => version.Version));
+            Assert.Equal(new long[] { 2 }, (await fixture.ReadDraftVersionsAsync(sourceId)).Select(version => version.Version));
 
             JsonNode Optical(JsonNode config) => discrete ? config["wavelengths"]![0]! : config["acquisition"]!;
             async Task Reject(object body, string code, string path)

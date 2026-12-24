@@ -1,3 +1,4 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useLayoutEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -5,7 +6,6 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
@@ -128,7 +128,7 @@ export function EquationSpectrumPreview(props: Props) {
     <Stack id={studio ? undefined : props.id} component="fieldset" spacing={studio ? 0.5 : 0.75}
       sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1, p: studio ? 1 : 1.25, m: 0, minWidth: 0 }}>
       <Typography component="legend" variant="caption">Temporary CSV spectrum</Typography>
-      {!studio && <TextField fullWidth multiline minRows={2} maxRows={5} size="small" label="Preview formula" inputRef={scratchInput}
+      {!studio && <FormTextField fullWidth multiline minRows={2} maxRows={5} size="small" label="Preview formula" inputRef={scratchInput}
         value={scratchFormula} onChange={(event) => setScratchFormula(event.target.value)}
         sx={formControlSx} slotProps={{ htmlInput: { maxLength: 512, spellCheck: false } }} />}
       {(!studio || csv?.state !== 'ready') && <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>

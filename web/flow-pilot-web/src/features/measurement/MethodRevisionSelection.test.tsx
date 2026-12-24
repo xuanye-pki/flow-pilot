@@ -334,7 +334,7 @@ describe('Measurement method revision selection', () => {
     expect(await within(revisionPanel).findByText('Read-only revision')).toBeInTheDocument();
 
     // Return to measurement tab and explicitly switch to V2 -> single-lamp inactive notice shown
-    await user.click(screen.getByRole('tab', { name: 'Standalone Measurement' }));
+    await user.click(screen.getByRole('tab', { name: 'Measurement' }));
     const measurementPanel = screen.getByRole('tabpanel');
     await user.selectOptions(within(measurementPanel).getByRole('combobox', { name: 'Published method revision' }), v2.revisionId);
     expect(await within(measurementPanel).findByText('750 nm')).toBeInTheDocument();

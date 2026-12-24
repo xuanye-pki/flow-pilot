@@ -96,11 +96,12 @@ public sealed partial class MethodApiTests
             Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
             Assert.True(JsonNode.DeepEquals(config, (await renamed.Content.ReadFromJsonAsync<JsonObject>())!["configuration"]));
             var drafts = await fixture.ReadDraftVersionsAsync(id);
-            Assert.Equal(new long[] { 1, 2 }, drafts.Select(row => row.Version));
-            Assert.All(drafts, row => Assert.True(JsonNode.DeepEquals(config, JsonNode.Parse(row.Configuration))));
+            Assert.Equal(2, Assert.Single(drafts).Version);
+            Assert.All(drafts, row => Assert.True(JsonNode.DeepEquals(config["sampleTemplate"], JsonNode.Parse(row.Configuration)!["sampleTemplate"])));
             using var disallowed = await client.PostAsJsonAsync($"{url}/revisions", new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-            Assert.Equal(HttpStatusCode.BadRequest, disallowed.StatusCode);
-            Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
+            Assert.Equal(HttpStatusCode.Created, disallowed.StatusCode);
+            Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
+            Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
             expected.Add((url, config));
         }
         await using var restarted = await fixture.ReopenAsync();
@@ -297,6 +298,6 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(manualDormant, (await manual.Content.ReadFromJsonAsync<JsonObject>())!["configuration"]));
         await AssertCode(HttpStatusCode.Conflict, PreparationUnsupported, v1.GetAsync(url));
         Coefficients((await ReadPreparationAsync(v2, manualDormant))["calibrationPreview"]!.AsObject(), 0, 0.5 / 77);
-        Assert.Equal(new long[] { 1, 2, 3 }, (await fixture.ReadDraftVersionsAsync(id)).Select(row => row.Version));
+        Assert.Equal(new long[] { 3 }, (await fixture.ReadDraftVersionsAsync(id)).Select(row => row.Version));
     }
 }

@@ -172,8 +172,8 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.OK, preserve.StatusCode);
         var after = (await secondClient.GetFromJsonAsync<JsonObject>(methodUrl))!;
         Assert.True(JsonNode.DeepEquals(invalid, after["configuration"]!["processing"]!["preProcessChain"]![0]!["equation"]));
-        var historical = (await secondClient.GetFromJsonAsync<JsonObject>($"{methodUrl}/processing-revisions/{savedRevision}"))!;
-        Assert.True(JsonNode.DeepEquals(equation, historical["configuration"]!["preProcessChain"]![0]!["equation"]));
+        using var historical = await secondClient.GetAsync($"{methodUrl}/processing-revisions/{savedRevision}");
+        Assert.Equal(HttpStatusCode.NotFound, historical.StatusCode);
 
         using var publish = await secondClient.PostAsJsonAsync($"{methodUrl}/revisions",
             new { expectedDraftVersion = 3, requestId = Guid.NewGuid() });

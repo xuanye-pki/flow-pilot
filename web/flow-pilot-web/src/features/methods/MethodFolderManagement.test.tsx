@@ -104,24 +104,18 @@ describe('method folder management', () => {
     expect(api.getFolderDeleteImpact).not.toHaveBeenCalled();
   });
 
-  it('shows destructive impact and the persisted destination; requires a fresh confirmation after a conflict', async () => {
+  it('blocks deletion if an empty folder gained contents during confirmation', async () => {
     const user = userEvent.setup();
     const api = setup();
-    const nextImpact = { folderIds: ['source', 'nested'], methodIds: ['another-method'] };
-    api.getFolderDeleteImpact.mockResolvedValueOnce(initialImpact).mockResolvedValue(nextImpact);
+    const empty = { folderIds: ['source'], methodIds: [] };
+    api.getFolderDeleteImpact.mockResolvedValueOnce(empty).mockResolvedValue(initialImpact);
     api.deleteFolder.mockRejectedValueOnce(new ApiError(409, 'FolderDeleteImpactChanged', '文件夹内容已变更，请重新核对删除预览。'));
 
     fireEvent.contextMenu(await treeLabel('Source'), { clientX: 10, clientY: 10 });
     await user.click(await screen.findByRole('menuitem', { name: 'Delete folder' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Delete folder' }));
-    expect(await dialog.findByText(/1 methods will be moved/)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /Method library \/ Source \/ Nested/ })).toHaveAttribute('aria-disabled', 'true');
-    expect(dialog.getByText('Unassigned (library root)', { selector: 'strong' })).toBeVisible();
-    await user.click(dialog.getByRole('button', { name: /Method library \/ Destination/ }));
-    await user.type(dialog.getByRole('textbox', { name: 'Filter folder path' }), 'not visible');
-    expect(dialog.getByText('Selected folder is not in the filtered results, but remains selected.')).toBeVisible();
-    expect(dialog.getByText('Destination', { selector: 'strong' })).toBeVisible();
-
+    const confirm = dialog.getByRole('button', { name: 'Delete folder' });
+    await waitFor(() => expect(confirm).toBeEnabled());
     await act(async () => {
       focusManager.setFocused(false);
       onlineManager.setOnline(false);
@@ -131,12 +125,11 @@ describe('method folder management', () => {
     });
     expect(api.getFolderDeleteImpact).toHaveBeenCalledTimes(1);
     await user.click(dialog.getByRole('button', { name: 'Delete folder' }));
-    expect(api.deleteFolder).toHaveBeenCalledExactlyOnceWith('source', 'target', initialImpact);
+    expect(api.deleteFolder).toHaveBeenCalledExactlyOnceWith('source', null, empty);
     await waitFor(() => expect(api.getFolderDeleteImpact).toHaveBeenCalledTimes(2));
-    expect(dialog.getByText(/1 methods will be moved/)).toBeInTheDocument();
+    expect(await dialog.findByText(/Only empty folders can be deleted/)).toBeVisible();
     expect(dialog.getByText('文件夹内容已变更，请重新核对删除预览。')).toBeVisible();
-    await user.click(dialog.getByRole('button', { name: 'Delete folder' }));
-    expect(api.deleteFolder).toHaveBeenLastCalledWith('source', 'target', nextImpact);
-    await waitFor(() => expect(tree().queryByText('Source')).not.toBeInTheDocument());
+    expect(confirm).toBeDisabled();
+    expect(api.deleteFolder).toHaveBeenCalledTimes(1);
   });
 });

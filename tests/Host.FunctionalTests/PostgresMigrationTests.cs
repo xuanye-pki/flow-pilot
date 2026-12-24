@@ -36,10 +36,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
-    public void EmbeddedMigrationsInclude0003FrozenPermitSessions()
+    public void EmbeddedMigrationsIncludeFrozenPermitSessions()
     {
         var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
-        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0003_s1_frozen_permit_sessions.sql", StringComparison.Ordinal));
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0001_server.sql", StringComparison.Ordinal));
         using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
         var sql = reader.ReadToEnd();
@@ -50,10 +50,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
-    public void EmbeddedMigrationsInclude0004UnknownRecoveryConfirmations()
+    public void EmbeddedMigrationsIncludeUnknownRecoveryConfirmations()
     {
         var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
-        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0004_s1_unknown_recovery_confirmations.sql", StringComparison.Ordinal));
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0001_server.sql", StringComparison.Ordinal));
         using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
         var sql = reader.ReadToEnd();
@@ -62,6 +62,20 @@ public sealed class PostgresMigrationTests : IDisposable
         Assert.Contains("requires_recovery_confirmation", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("instruments.technical_confirmation_operations", sql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("PRIMARY KEY (confirmation_id, operation_id)", sql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void EmbeddedMigrationsIncludeMethodLibrary()
+    {
+        var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0002_methods.sql", StringComparison.Ordinal));
+        using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
+        using var reader = new StreamReader(stream);
+        var sql = reader.ReadToEnd();
+
+        Assert.Contains("methods.method_drafts", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("methods.method_revisions", sql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("NULLS NOT DISTINCT", sql, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -97,41 +111,24 @@ public sealed class PostgresMigrationTests : IDisposable
         };
         using var serverLock = SingleInstanceLockFactory.Acquire(serverLockOptions, NullLogger.Instance);
 
-        string[] expectedVersions =
-        [
-            "0001_s1_initial_schemas.sql",
-            "0002_s1_windows_db_staging_fallback.sql",
-            "0003_s1_frozen_permit_sessions.sql",
-            "0004_s1_unknown_recovery_confirmations.sql",
-            "0006_instrument_registration.sql",
-            "0007_workflow_definitions.sql",
-            "0008_workflow_runs.sql",
-            "0009_workflow_scan_execution.sql",
-            "0010_workflow_colour_results.sql",
-            "0011_instrument_directory_metadata.sql",
-            "0012_instrument_product_model.sql",
-            "0013_wavelength_scan_methods.sql",
-            "0014_acquisition_method_and_evidence.sql",
-            "0015_wavelength_scan_method_type.sql",
-            "0016_formal_scientific_calculations.sql",
-            "0017_scientific_calculation_recovery.sql",
-            "0018_drop_redundant_calculation_pending_index.sql",
-            "0019_workflow_plan_execution.sql",
-            "0020_workflow_formula_publication.sql",
-            "0021_workflow_confirmed_sample_inputs.sql",
-            "0022_method_library.sql",
-            "0023_versioned_method_configuration.sql",
-            "0024_method_draft_versions.sql",
-            "0025_method_publication_receipts.sql",
-            "0026_reference_scan_drafts.sql",
-            "0027_method_processing_revisions.sql",
-            "0028_method_favorites.sql",
-            "0029_method_draft_origin.sql",
-            "0030_method_archive.sql",
-            "0031_method_concurrency_receipts.sql",
-            "0032_method_library_examples.sql",
-            "0033_method_lifecycle.sql",
-        ];
+        string[] expectedVersions = ["0001_server.sql", "0002_methods.sql", "0003_workflow.sql", "0004_samples.sql", "0005_processing.sql"];
+
+        await using (var legacy = new NpgsqlConnection(connectionString))
+        {
+            await legacy.OpenAsync();
+            await legacy.ExecuteAsync("CREATE SCHEMA methods; CREATE TABLE methods.sentinel AS SELECT 42 AS value;");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString));
+            Assert.True(await legacy.ExecuteScalarAsync<bool>("SELECT to_regclass('public.schema_migrations') IS NULL"));
+            await legacy.ExecuteAsync("""
+                CREATE TABLE public.schema_migrations(version text PRIMARY KEY, checksum_sha256 text);
+                INSERT INTO public.schema_migrations VALUES ('0001_s1_initial_schemas.sql', 'old');
+                """);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString));
+            Assert.Equal(42, await legacy.ExecuteScalarAsync<int>("SELECT value FROM methods.sentinel"));
+            Assert.Equal("old", await legacy.QuerySingleAsync<string>("SELECT checksum_sha256 FROM public.schema_migrations"));
+            Assert.True(await legacy.ExecuteScalarAsync<bool>("SELECT to_regnamespace('measurement') IS NULL"));
+        }
+        await ResetSchemasAsync(connectionString);
 
         // First run applies all migrations.
         var firstRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
@@ -156,7 +153,8 @@ public sealed class PostgresMigrationTests : IDisposable
             """)).ToArray();
 
         Assert.Equal(["instruments", "measurement", "scientific_data"], schemas);
-        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_library_examples;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('methods.method_library_examples') IS NULL;"));
+        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.methods;"));
         Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_folders;"));
 
         var tables = (await conn.QueryAsync<string>(
@@ -186,6 +184,51 @@ public sealed class PostgresMigrationTests : IDisposable
         ];
 
         Assert.Equal(expectedTables, tables);
+        var methodsTables = (await conn.QueryAsync<string>(
+            """
+            SELECT table_name FROM information_schema.tables
+            WHERE table_schema = 'methods' AND table_type = 'BASE TABLE'
+            ORDER BY table_name;
+            """)).ToArray();
+        Assert.Equal(
+            [
+                "method_create_receipts",
+                "method_drafts",
+                "method_favorites",
+                "method_folders",
+                "method_publish_receipts",
+                "method_revisions",
+                "methods",
+            ],
+            methodsTables);
+        foreach (var legacyTable in new[]
+        {
+            "methods.wavelength_scan_methods",
+            "methods.wavelength_scan_method_revisions",
+            "methods.wavelength_scan_method_draft_versions",
+            "methods.method_lifecycle_events",
+            "methods.method_processing_revisions",
+        })
+        {
+            Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass(@Name) IS NULL;", new { Name = legacyTable }));
+        }
+        var moduleTables = (await conn.QueryAsync<string>(
+            """
+            SELECT table_schema || '.' || table_name FROM information_schema.tables
+            WHERE table_schema IN ('workflow', 'samples', 'scientific_processing') AND table_type = 'BASE TABLE'
+            ORDER BY table_schema, table_name;
+            """)).ToArray();
+        Assert.Equal(
+            [
+                "samples.confirmed_sample_inputs",
+                "samples.samples",
+                "scientific_processing.calculation_executions",
+                "workflow.definition_drafts",
+                "workflow.definition_revisions",
+                "workflow.run_waits",
+                "workflow.runs",
+            ],
+            moduleTables);
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.calculation_executions') IS NOT NULL;"));
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.workflow_colour_calculations') IS NULL;"));
         Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('scientific_processing.ix_calculation_executions_pending') IS NULL;"));
@@ -390,13 +433,13 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Fact]
-    public void EmbeddedMigration0011MatchesBothLfAndLegacyCrlfChecksums()
+    public void EmbeddedServerBaselineMatchesBothLfAndLegacyCrlfChecksums()
     {
-        const string expectedLfChecksum = "c512b95dc624a21977b8ffd4a646f183b6d4f942ac30af85f1333d0ce81777dc";
-        const string expectedLegacyCrlfChecksum = "7af8623f6948b1b7c1e14d81f74b87559ef765a51325bfd760a989c253f5fbbf";
+        const string expectedLfChecksum = "85566b804d71bb77badeb9049e462dc0908aa803f2ec69b1d9cdd3d20693f700";
+        const string expectedLegacyCrlfChecksum = "f598c549b4afa883f5e561077e7a2757c7774e1373927e38e347240bf2d3781c";
 
         var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
-        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0011_instrument_directory_metadata.sql", StringComparison.Ordinal));
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0001_server.sql", StringComparison.Ordinal));
         using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
         var sql = reader.ReadToEnd();
@@ -429,7 +472,7 @@ public sealed class PostgresMigrationTests : IDisposable
         await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
 
         var names = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceNames();
-        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0011_instrument_directory_metadata.sql", StringComparison.Ordinal));
+        var resource = Assert.Single(names, n => n.EndsWith(".Persistence.Migrations.0001_server.sql", StringComparison.Ordinal));
         using var stream = typeof(DatabaseMigrationRunner).Assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
         var legacyCrlfChecksum = DatabaseMigrationRunner.ComputeLegacyCrlfChecksum(reader.ReadToEnd());
@@ -441,25 +484,95 @@ public sealed class PostgresMigrationTests : IDisposable
             """
             UPDATE public.schema_migrations
             SET checksum_sha256 = @Checksum
-            WHERE version = '0011_instrument_directory_metadata.sql';
+            WHERE version = '0001_server.sql';
             """,
             new { Checksum = legacyCrlfChecksum });
 
         var legacyRun = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
         Assert.Empty(legacyRun.AppliedVersions);
-        Assert.Contains("0011_instrument_directory_metadata.sql", legacyRun.SkippedVersions);
+        Assert.Contains("0001_server.sql", legacyRun.SkippedVersions);
 
         await conn.ExecuteAsync(
             """
             UPDATE public.schema_migrations
             SET checksum_sha256 = @Checksum
-            WHERE version = '0011_instrument_directory_metadata.sql';
+            WHERE version = '0001_server.sql';
             """,
             new { Checksum = new string('0', 64) });
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance));
         Assert.Contains("checksum mismatch", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Trait("RequiresPostgres", "true")]
+    [Fact]
+    public async Task MigrationsRecoverFromValidPartialPrefix()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await ResetSchemasAsync(connectionString);
+        var assembly = typeof(DatabaseMigrationRunner).Assembly;
+        await using (var conn = new NpgsqlConnection(connectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync("""
+                CREATE TABLE public.schema_migrations (
+                    version text PRIMARY KEY,
+                    checksum_sha256 text NOT NULL,
+                    applied_at_utc timestamptz NOT NULL DEFAULT now()
+                );
+                """);
+            foreach (var version in new[] { "0001_server.sql", "0002_methods.sql" })
+            {
+                var resource = Assert.Single(assembly.GetManifestResourceNames(),
+                    n => n.EndsWith($".Persistence.Migrations.{version}", StringComparison.Ordinal));
+                using var stream = assembly.GetManifestResourceStream(resource)!;
+                using var reader = new StreamReader(stream);
+                var sql = await reader.ReadToEndAsync();
+                await conn.ExecuteAsync(sql);
+                await conn.ExecuteAsync(
+                    "INSERT INTO public.schema_migrations (version, checksum_sha256) VALUES (@Version, @Checksum);",
+                    new { Version = version, Checksum = DatabaseMigrationRunner.ComputeChecksum(sql) });
+            }
+        }
+
+        using var serverLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockDirectory = _tempDir,
+        }, NullLogger.Instance);
+        var recovered = await DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance);
+        Assert.Equal(["0001_server.sql", "0002_methods.sql"], recovered.SkippedVersions);
+        Assert.Equal(["0003_workflow.sql", "0004_samples.sql", "0005_processing.sql"], recovered.AppliedVersions);
+    }
+
+    [Trait("RequiresPostgres", "true")]
+    [Fact]
+    public async Task ConcurrentMigrationsSerializeViaAdvisoryLock()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            return;
+        }
+
+        await ResetSchemasAsync(connectionString);
+        using var serverLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ServerLockName,
+            LockDirectory = _tempDir,
+        }, NullLogger.Instance);
+        var results = await Task.WhenAll(
+            DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance),
+            DatabaseMigrationRunner.MigrateAsync(serverLock, connectionString, NullLogger.Instance));
+        Assert.Equal(5, results.Sum(r => r.AppliedVersions.Count));
+        Assert.Equal(5, results.Sum(r => r.SkippedVersions.Count));
+        Assert.All(results, r => Assert.Equal(5, r.AppliedVersions.Count + r.SkippedVersions.Count));
     }
 
     private static async Task ResetSchemasAsync(string connectionString)
@@ -476,22 +589,6 @@ public sealed class PostgresMigrationTests : IDisposable
             DROP SCHEMA IF EXISTS methods CASCADE;
             DROP SCHEMA IF EXISTS samples CASCADE;
             DROP TABLE IF EXISTS public.schema_migrations;
-            """);
-    }
-
-    internal static async Task RemoveInstrumentManagementSchemaAsync(string connectionString)
-    {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.ExecuteAsync("""
-            DROP TABLE instruments.workstation_selection;
-            ALTER TABLE instruments.instruments DROP CONSTRAINT ck_instruments_model_present,
-                DROP CONSTRAINT ck_instruments_serial_protocol, DROP COLUMN model;
-            ALTER TABLE instruments.instruments RENAME COLUMN protocol_model TO model;
-            ALTER TABLE instruments.instruments DROP COLUMN display_name, DROP COLUMN host, DROP COLUMN port,
-                ALTER COLUMN model SET NOT NULL, DROP COLUMN device_source, DROP COLUMN tier, DROP COLUMN location, DROP COLUMN notes,
-                DROP COLUMN verified_at_utc, DROP COLUMN archived_at_utc, ALTER COLUMN serial_number SET NOT NULL;
-            DELETE FROM public.schema_migrations WHERE version IN (
-                '0006_instrument_registration.sql', '0011_instrument_directory_metadata.sql', '0012_instrument_product_model.sql');
             """);
     }
 }

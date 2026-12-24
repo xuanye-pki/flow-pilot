@@ -1,3 +1,4 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -10,7 +11,6 @@ import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -130,7 +130,7 @@ export function WorkflowRuns({ client, open }: {
           const name = sampleName.trim();
           if (name && !createSample.isPending) createSample.mutate(name);
         }}>
-          <TextField label={t('runs.list.newSampleName')} value={sampleName} slotProps={textLimit}
+          <FormTextField label={t('runs.list.newSampleName')} value={sampleName} slotProps={textLimit}
             onChange={(event) => setSampleName(event.target.value)} />
           <Button type="submit" variant="outlined" disabled={!sampleName.trim() || createSample.isPending}>{t('runs.list.createSample')}</Button>
         </Box>
@@ -141,20 +141,20 @@ export function WorkflowRuns({ client, open }: {
             start.mutate({ sample: selectedSample.sampleId, revision: selectedRevision.revisionId });
           }
         }}>
-          <TextField select label={t('runs.list.selectSample')} slotProps={nativeSelect} value={selectedSample?.sampleId ?? ''}
+          <FormTextField select label={t('runs.list.selectSample')} slotProps={nativeSelect} value={selectedSample?.sampleId ?? ''}
             onChange={(event) => setSampleId(event.target.value)}>
             <option value="">{t('runs.list.selectPlaceholder')}</option>
             {samples.data?.map((sample) => <option key={sample.sampleId} value={sample.sampleId}>
               {sample.name} · {sample.sampleId.slice(-8)}
             </option>)}
-          </TextField>
-          <TextField select label={t('runs.list.selectRevision')} slotProps={nativeSelect} value={selectedRevision?.revisionId ?? ''}
+          </FormTextField>
+          <FormTextField select label={t('runs.list.selectRevision')} slotProps={nativeSelect} value={selectedRevision?.revisionId ?? ''}
             onChange={(event) => setRevisionId(event.target.value)}>
             {!selectedRevision && <option value="">{t('runs.list.noRevisionOption')}</option>}
             {revisions.data?.map((revision) => <option key={revision.revisionId} value={revision.revisionId}>
               V{revision.revisionNumber} · {formatDate(revision.publishedAtUtc)}
             </option>)}
-          </TextField>
+          </FormTextField>
           <Button type="submit" variant="contained"
             disabled={!selectedSample || !selectedRevision || start.isPending}>{t('runs.list.startRun')}</Button>
         </Box>
@@ -292,7 +292,7 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
       {fieldInputs.length > 0 && (
         <Box sx={{ ...actions, alignItems: 'flex-start' }}>
           {fieldInputs.map(({ name, unit, raw, error }) => (
-            <TextField key={name} label={unit ? `${name} (${unit})` : name}
+            <FormTextField key={name} label={unit ? `${name} (${unit})` : name}
               value={raw} disabled={confirmation.isPending}
               slotProps={{ htmlInput: { inputMode: 'decimal', 'aria-required': true } }}
               inputRef={(input: HTMLInputElement | null) => {
@@ -308,7 +308,7 @@ function WaitActionForm({ client, runId, wait, isPreparation, target, targetLoad
         </Box>
       )}
       <Box sx={actions}>
-        <TextField label={t('runs.wait.operatorName')} slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
+        <FormTextField label={t('runs.wait.operatorName')} slotProps={textLimit} value={operatorName} disabled={confirmation.isPending}
           onChange={(event) => setOperatorName(event.target.value)} />
         <Button type="submit" variant="contained" loading={confirmation.isPending}
           disabled={!operatorName.trim() || (isPreparation && targetLoading) || confirmation.isPending}>

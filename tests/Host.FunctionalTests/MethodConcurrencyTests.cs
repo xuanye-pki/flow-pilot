@@ -17,7 +17,7 @@ public sealed partial class MethodApiTests
         var folderA = await CreateTestFolder(first, "A");
         var folderB = await CreateTestFolder(first, "B");
         var url = $"{MethodsUrl}/{methodId}";
-        const string methodLock = "SELECT method_id FROM methods.wavelength_scan_methods FOR NO KEY UPDATE;";
+        const string methodLock = "SELECT method_id FROM methods.methods FOR NO KEY UPDATE;";
         object Save(long version, string name) =>
             new { expectedDraftVersion = version, name, configuration = MethodTestBody.Scan(ValidParameters()) };
         object Move(long version, Guid? folder) =>
@@ -34,13 +34,13 @@ public sealed partial class MethodApiTests
             Assert.Equal("MethodDraftVersionConflict", conflict.Code);
             Assert.Equal(2, conflict.CurrentDraftVersion);
             Assert.Equal(winner["name"]!.GetValue<string>(), conflict.CurrentDraft.Name);
-            Assert.Equal(1, conflict.CurrentDraft.LibraryVersion);
+            Assert.Equal(2, conflict.CurrentDraft.LibraryVersion);
         }
-        Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+        Assert.Equal(new long[] { 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
 
         var (moved, staleMove) = SingleWinner(await fixture.RaceWritesAsync(methodLock,
-            ct => first.PutAsJsonAsync(url + "/folder", Move(1, folderA), ct),
-            ct => second.PutAsJsonAsync(url + "/folder", Move(1, folderB), ct)));
+            ct => first.PutAsJsonAsync(url + "/folder", Move(2, folderA), ct),
+            ct => second.PutAsJsonAsync(url + "/folder", Move(2, folderB), ct)));
         Guid movedTo;
         using (moved)
         using (staleMove)
@@ -49,38 +49,37 @@ public sealed partial class MethodApiTests
             movedTo = winner["folderId"]!.GetValue<Guid>();
             var conflict = (await staleMove.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!;
             Assert.Equal("MethodLibraryVersionConflict", conflict.Code);
-            Assert.Equal(2, conflict.CurrentLibraryVersion);
+            Assert.Equal(3, conflict.CurrentLibraryVersion);
             Assert.Equal(movedTo, conflict.CurrentMethod!.FolderId);
             Assert.Equal(2, conflict.CurrentMethod.DraftVersion);
-            Assert.Equal(2, conflict.CurrentMethod.LibraryVersion);
+            Assert.Equal(3, conflict.CurrentMethod.LibraryVersion);
         }
-        Assert.Equal(new long[] { 1, 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+        Assert.Equal(new long[] { 2 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
 
         var differentFolder = movedTo == folderA ? folderB : folderA;
-        var independent = await fixture.RaceWritesAsync(methodLock,
-            ct => first.PutAsJsonAsync(url + "/draft", Save(2, "Independent content"), ct),
-            ct => second.PutAsJsonAsync(url + "/folder", Move(2, differentFolder), ct));
-        foreach (var reply in independent)
-        {
-            using (reply)
-                Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
-        }
+        var racing = await fixture.RaceWritesAsync(methodLock,
+            ct => first.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 2, expectedLibraryVersion = 3,
+                name = "Independent content", configuration = MethodTestBody.Scan(ValidParameters()) }, ct),
+            ct => second.PutAsJsonAsync(url + "/folder", Move(3, differentFolder), ct));
+        var (successful, conflictReply) = SingleWinner(racing);
+        successful.Dispose();
+        conflictReply.Dispose();
         using var missingVersion = await first.PutAsJsonAsync(url + "/folder", new { folderId = folderA });
         Assert.Equal(HttpStatusCode.BadRequest, missingVersion.StatusCode);
         using var invalidVersion = await first.PutAsJsonAsync(url + "/folder", Move(0, folderA));
         Assert.Equal(HttpStatusCode.BadRequest, invalidVersion.StatusCode);
         using var sameDestinationWithStaleToken = await first.PutAsJsonAsync(url + "/folder", Move(2, differentFolder));
         Assert.Equal(HttpStatusCode.Conflict, sameDestinationWithStaleToken.StatusCode);
-        Assert.Equal(3, (await sameDestinationWithStaleToken.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!.CurrentLibraryVersion);
+        Assert.Equal(4, (await sameDestinationWithStaleToken.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!.CurrentLibraryVersion);
 
         await using var restarted = await fixture.ReopenAsync();
         using var reloaded = restarted.CreateClient();
         var final = (await reloaded.GetFromJsonAsync<JsonObject>(url))!;
-        Assert.Equal("Independent content", final["name"]!.GetValue<string>());
-        Assert.Equal(differentFolder, final["folderId"]!.GetValue<Guid>());
-        Assert.Equal(3, final["draftVersion"]!.GetValue<long>());
-        Assert.Equal(3, final["libraryVersion"]!.GetValue<long>());
-        Assert.Equal(new long[] { 1, 2, 3 }, (await fixture.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+        var saveWon = final["draftVersion"]!.GetValue<long>() == 3;
+        Assert.Equal(saveWon, final["name"]!.GetValue<string>() == "Independent content");
+        Assert.Equal(saveWon ? movedTo : differentFolder, final["folderId"]!.GetValue<Guid>());
+        Assert.Equal(4, final["libraryVersion"]!.GetValue<long>());
+        Assert.Equal(saveWon ? 3 : 2, Assert.Single(await fixture.ReadDraftVersionsAsync(methodId)).Version);
     }
 
     [FolderDeleteAcceptanceFact]

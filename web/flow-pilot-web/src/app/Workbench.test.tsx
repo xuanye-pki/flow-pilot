@@ -13,7 +13,7 @@ it('opens only the workflow designer in offline mode without contacting the acqu
   const sidebar = within(screen.getByRole('complementary', { name: 'Workspace navigation' }));
   expect(await sidebar.findByRole('group', { name: 'Node library' })).toBeInTheDocument();
   const activity = within(screen.getByRole('navigation', { name: 'Workbench activity bar' }));
-  const workflowButton = activity.getByRole('button', { name: 'Open Workflow Designer' });
+  const workflowButton = activity.getByRole('button', { name: 'Open Designer' });
   const collapseButton = activity.getByRole('button', { name: 'Collapse system navigation' });
   expect(activity.getAllByRole('button')).toEqual([workflowButton, collapseButton]);
   expect(workflowButton).toHaveAttribute('aria-pressed', 'true');
@@ -21,7 +21,7 @@ it('opens only the workflow designer in offline mode without contacting the acqu
   expect(activity.queryByText('Laboratory')).not.toBeInTheDocument();
   expect(activity.queryByText('Devices & System')).not.toBeInTheDocument();
   const tabs = within(screen.getByRole('tablist', { name: 'Workbench documents' }));
-  const workflowTab = tabs.getByRole('tab', { name: 'Workflow Designer' });
+  const workflowTab = tabs.getByRole('tab', { name: 'Designer' });
   expect(tabs.getAllByRole('tab')).toEqual([workflowTab]);
   expect(workflowTab).toHaveAttribute('aria-selected', 'true');
   expect(fetchAcquisition).not.toHaveBeenCalled();
@@ -53,7 +53,7 @@ it('keeps the offline workflow as the only document when saving or discarding it
   const user = userEvent.setup();
   render(<Workbench offlineWorkflow />);
   const field = () => screen.getByRole('textbox', { name: 'Node name' });
-  const close = () => user.click(screen.getByRole('button', { name: 'Close Workflow Designer' }));
+  const close = () => user.click(screen.getByRole('button', { name: 'Close Designer' }));
   const confirm = async (name: string) => {
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name }));
@@ -72,7 +72,7 @@ it('keeps the offline workflow as the only document when saving or discarding it
   await close();
   await confirm('Discard changes');
   expect(field()).toHaveValue('可见光扫描 V1');
-  expect(screen.getAllByRole('tab', { name: 'Workflow Designer' })).toHaveLength(1);
+  expect(screen.getAllByRole('tab', { name: 'Designer' })).toHaveLength(1);
 }, 15_000);
 
 it('leaves missing samples and wavelength gaps visible in the plot', () => {

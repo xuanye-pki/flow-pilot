@@ -96,7 +96,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
             });
 
         static MethodProcessingStep ToStep(SpectralPreviewStep step, IReadOnlyDictionary<string, string> parameters) =>
-            new(step.Id, step.Type, step.Type, step.Enabled, step.DependsOn, parameters);
+            new(step.Id, step.Type, step.Enabled, step.DependsOn, parameters);
 
         static void AssertUse(JsonNode evidence, Guid step, (Guid AcquisitionId, ArtifactRecord Artifact) pin, double? factor)
         {

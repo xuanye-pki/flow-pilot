@@ -15,7 +15,7 @@ import { samplerRowField, sampleSamplerValue, type SamplerLayout } from './metho
 import { SAMPLE_TEMPERATURE } from './methodTemperature';
 import { samplePasteColumns, type SamplePasteAnchor } from './methodSamplePaste';
 import { configurableSampleColumn, displaySampleNumber, projectSampleColumns } from './sampleTableDisplay';
-import { SAMPLE_PATH, sampleConcentrationMissing, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import { SAMPLE_PATH, sampleConcentrationMissing, samplePreparationValue, sampleGroupId, usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
 
 const modules = [
   CellApiModule, CellStyleModule, ClientSideRowModelModule, ColumnApiModule, RowDragModule, RowSelectionModule, ScrollApiModule,
@@ -26,6 +26,8 @@ const rowSelection = { mode: 'singleRow', checkboxes: false } as const;
 const getRowId = ({ data }: { data: SampleRow }) => data.id;
 function rowValue(row: SampleRow | undefined, key: string) {
   if (!row) return '';
+  if (key === 'weightMg' || key === 'preparationVolumeMl') return row.dissolvedSolid?.[key] ?? '';
+  if (key === 'aliquotVolumeMl' || key === 'finalVolumeMl') return row.dissolvedSolid?.dilution?.[key] ?? '';
   const sipperField = sipperRowField(key);
   if (sipperField) return sampleSipperValue(row, sipperField);
   const samplerField = samplerRowField(key);
@@ -54,18 +56,21 @@ interface MethodSampleGridProps {
   pasteFocus?: Required<SamplePasteAnchor>;
   focusEditableCellRef?: Ref<(cell: Required<SamplePasteAnchor>) => void>;
   previewSelectedColumn?: string;
+  fillHeight?: boolean;
   registerPendingEdit?: (commit: () => void) => () => void;
   onEditingChange?: (editing: boolean) => void;
 }
 
 export function MethodSampleGrid({
   template, selectedId, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper, fieldErrors, onSelect,
-  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, registerPendingEdit, onEditingChange, effectiveConcentrations,
+  onInspectColumn, onCellEdit, onMove, onAnchorChange, onPaste, pasteFocus, focusEditableCellRef, previewSelectedColumn, fillHeight, registerPendingEdit, onEditingChange, effectiveConcentrations,
 }: MethodSampleGridProps) {
   const { t } = useTranslation('methods');
   const gridTheme = useWorkbenchGrid(false);
   const preview = previewSelectedColumn !== undefined;
-  const dissolved = quantified && usesPreparedConcentration(template);
+  const canEdit = !preview && Boolean(onCellEdit);
+  const canDrag = !preview && Boolean(onMove);
+  const dissolved = usesPreparedConcentration(template);
   const apiRef = useRef<GridApi<SampleRow> | null>(null);
   const editingListener = useRef(onEditingChange);
   const flushing = useRef(false);
@@ -90,6 +95,9 @@ export function MethodSampleGrid({
   }
 
   useEffect(() => { syncSelection(); }, [selectedId]); // Row-data events cover additions when the node isn't ready.
+  useEffect(() => {
+    if (!canEdit && apiRef.current && !apiRef.current.isDestroyed()) apiRef.current.stopEditing(true);
+  }, [canEdit]);
   useEffect(() => registerPendingEdit?.(flushEditor), [registerPendingEdit, onCellEdit]);
   useEffect(() => { focusPasteIssue(); }, [pasteFocus]);
 
@@ -158,7 +166,7 @@ export function MethodSampleGrid({
 
   function flushEditor() {
     const api = apiRef.current;
-    if (!api || api.isDestroyed() || flushing.current) return;
+    if (!api || api.isDestroyed() || flushing.current || !onCellEdit) return;
     const [cell] = api.getEditingCells();
     if (!cell?.column || cell.rowPinned) return;
     const node = api.getDisplayedRowAtIndex(cell.rowIndex);
@@ -169,7 +177,7 @@ export function MethodSampleGrid({
     // now must commit the text synchronously and cancel the corresponding grid write.
     flushing.current = true;
     try {
-      const oldValue = rowValue(node.data, cell.column.getColId());
+      const oldValue = api.getCellValue({ rowNode: node, colKey: cell.column, from: 'data' });
       const raw = String(editor.getValue() ?? '');
       api.stopEditing(true);
       if (raw !== (oldValue ?? '')) onCellEdit?.(node.data, cell.column.getColId(), raw);
@@ -179,9 +187,10 @@ export function MethodSampleGrid({
   }
 
   function editCell({ data, column, oldValue, newValue }: CellEditRequestEvent<SampleRow>) {
+    if (!onCellEdit) return;
     pasteContext.current.generation++;
     const raw = String(newValue ?? '');
-    if (raw !== (oldValue ?? '')) onCellEdit?.(data, column.getColId(), raw);
+    if (raw !== (oldValue ?? '')) onCellEdit(data, column.getColId(), raw);
   }
 
   const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
@@ -192,10 +201,13 @@ export function MethodSampleGrid({
     const headerName = effective ? t('sampleGrid.effectiveConcentrationHeader') : title + (unit ? ` (${unit})` : '');
     const choices = values ? [...(required ? [] : ['']), ...values.filter(Boolean)] : undefined;
     const inspectable = preview ? configurableSampleColumn(definition) : custom;
+    const field = custom ? `values.${key}` : definition.preparation
+      ? !quantified ? `preparationOverrides.${key}` : `dissolvedSolid.${key === 'aliquotVolumeMl' || key === 'finalVolumeMl' ? 'dilution.' : ''}${key}`
+      : key;
     const needsConcentration = (row: SampleRow | undefined) =>
       key === 'concentration' && !dissolved && !!row && sampleConcentrationMissing(row);
     return {
-      colId: key, headerName, editable: !preview && !effective,
+      colId: key, headerName, editable: canEdit && !effective,
       headerClass: [inspectable && 'wb-sample-column-heading', previewSelectedColumn === key && 'wb-sample-selected-column'].filter(Boolean).join(' '),
       headerTooltip: inspectable ? preview ? t('sampleGrid.headerTooltipPreview') : t('sampleGrid.headerTooltipInspect') : undefined,
       suppressHeaderKeyboardEvent: inspectable ? ({ event }) => {
@@ -203,7 +215,11 @@ export function MethodSampleGrid({
         onInspectColumn(key);
         return true;
       } : undefined,
-      valueGetter: ({ data }) => effective ? (data ? effectiveConcentrations?.[data.id] : undefined) : rowValue(data, key),
+      valueGetter: ({ data }) => {
+        if (effective) return data ? effectiveConcentrations?.[data.id] : undefined;
+        if (definition.preparation && !quantified) return samplePreparationValue(template, data, key);
+        return rowValue(data, key);
+      },
       valueFormatter: ({ data, value }) => {
         if (needsConcentration(data)) return t('common.required');
         if (value) return numeric && typeof value === 'string' ? displaySampleNumber(value, displayById.get(key)) : value;
@@ -214,7 +230,7 @@ export function MethodSampleGrid({
       cellEditorParams: choices ? { values: choices } : undefined,
       cellClass: numeric ? 'ag-right-aligned-cell' : undefined,
       cellClassRules: {
-        'wb-sample-cell-invalid': ({ data, node }) => needsConcentration(data) || !!fieldErrors[`${SAMPLE_PATH}.rows[${node.rowIndex}].${custom ? `values.${key}` : key}`],
+        'wb-sample-cell-invalid': ({ data, node }) => needsConcentration(data) || !!fieldErrors[`${SAMPLE_PATH}.rows[${node.rowIndex}].${field}`],
       },
     };
   }
@@ -222,7 +238,7 @@ export function MethodSampleGrid({
   const definitions = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, sipper);
   const sequenceWidth = 66 + 8 * (String(template.rows.length).length - 1);
   const colDefs: ColDef<SampleRow>[] = [
-    { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: !preview, editable: false,
+    { colId: 'sequence', headerName: '#', flex: 0, width: sequenceWidth, minWidth: sequenceWidth, rowDrag: canDrag, editable: false,
       valueGetter: ({ node }) => (node?.rowIndex ?? 0) + 1 },
     ...projectSampleColumns(definitions, template.display).map((definition) => {
       const col = cell(definition);
@@ -257,10 +273,10 @@ export function MethodSampleGrid({
   ];
 
   return (
-    <Box aria-label={preview ? t('sampleGrid.ariaPreview') : t('sampleGrid.ariaTemplate')} onPaste={preview ? undefined : handlePaste} onBlurCapture={(event) => {
+    <Box aria-label={preview ? t('sampleGrid.ariaPreview') : t('sampleGrid.ariaTemplate')} onPaste={preview || !onPaste ? undefined : handlePaste} onBlurCapture={(event) => {
       if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) flushEditor();
     }} sx={{
-      height: preview ? '100%' : 'clamp(280px, 43vh, 520px)',
+      ...(preview ? { height: '100%' } : fillHeight ? { flex: 1, minHeight: 300 } : { height: 'clamp(280px, 43vh, 520px)' }),
       '& .wb-sample-column-heading': { cursor: 'pointer' },
       '& .wb-sample-selected-column': { bgcolor: 'var(--wb-selection)' },
       '& .wb-sample-cell-invalid': { boxShadow: (theme) => `inset 3px 0 0 ${theme.palette.error.main}` },
@@ -268,7 +284,7 @@ export function MethodSampleGrid({
       <AgGridReact<SampleRow>
         modules={modules} theme={gridTheme} rowData={template.rows} columnDefs={colDefs} defaultColDef={defaultColDef}
         getRowId={getRowId} rowSelection={rowSelection} animateRows={false}
-        singleClickEdit={!preview} readOnlyEdit stopEditingWhenCellsLoseFocus
+        singleClickEdit={canEdit} readOnlyEdit stopEditingWhenCellsLoseFocus
         overlayNoRowsTemplate={`<span>${t('sampleGrid.emptyOverlay')}</span>`}
         onGridReady={({ api }: GridReadyEvent<SampleRow>) => { apiRef.current = api; syncSelection(api); focusPasteIssue(api); }}
         onRowDataUpdated={({ api }) => { syncSelection(api); focusPasteIssue(api); }}
@@ -292,7 +308,7 @@ export function MethodSampleGrid({
           if ('getColId' in column) onInspectColumn(column.getColId());
         }}
         onRowDragEnd={({ node, overNode }) => {
-          if (node.data && overNode?.data) onMove?.(node.data, overNode.data);
+          if (canDrag && node.data && overNode?.data) onMove?.(node.data, overNode.data);
         }}
       />
     </Box>

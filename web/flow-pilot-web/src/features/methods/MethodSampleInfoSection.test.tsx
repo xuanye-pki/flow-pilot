@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { getGridApi } from 'ag-grid-community';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -146,23 +147,46 @@ describe('Method sample group count', () => {
     expect(appendOrdinarySampleMember(template, template.rows[1]!)).toBeUndefined();
   });
 
-  it('does not extend manual resize to derived, dormant, custom, unknown or nonordinary inputs', () => {
+  it.each([
+    ['Scan', 'None'], ['Scan', 'Factor'], ['Scan', 'Dilution'], ['Scan', 'DissolvedSolid'],
+    ['WavelengthProgram', 'DissolvedAndDilution'], ['TimeDrive', 'SubstrateConcentration'],
+    ['ScanningQuant', 'DissolvedSolid'], ['WavelengthQuant', 'DissolvedAndDilution'],
+    ['WavelengthQuant', 'Concentration'],
+  ])('appends groups without rewriting %s %s inputs', (methodType, preparationMode) => {
+    const base = manualCountFixture();
+    const id = crypto.randomUUID();
+    const template: SampleTemplate = { ...base, preparationMode, replicatesPerSample: 2,
+      columns: [{ id, name: 'Custom', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }],
+      display: { columns: [{ columnId: 'description', hidden: true }] },
+      rows: base.rows.map((row, i) => i === 2 ? { ...row, values: { [id]: 'keep' } } : i === 1 && methodType.endsWith('Quant') && preparationMode !== 'Concentration'
+        ? { ...row, dissolvedSolid: { weightMg: '1.2300', preparationVolumeMl: '10.00' } } : row),
+    };
+    const plan = planSampleGroupResize(template, 4, methodType);
+    if (plan.kind !== 'grow') throw new Error('expected additive resize');
+    expect(plan.template.display).toBe(template.display);
+    expect(plan.template.columns).toBe(template.columns);
+    expect(countSampleGroups(plan.template)).toBe(4);
+    template.rows.forEach((row, i) => expect(plan.template.rows[i]).toBe(row));
+    const added = plan.template.rows.slice(template.rows.length);
+    expect(added).toHaveLength(4);
+    expect(added.every(row => row.type === 'Sample' && row.dissolvedSolid == null && row.concentration == null)).toBe(true);
+    expect(planSampleGroupResize(template, 1, methodType).kind).toBe('invalid');
+  });
+
+  it('rejects unsupported preparation shapes and conflicting identities', () => {
     const template = manualCountFixture();
     const id = crypto.randomUUID();
     const alter = (change: Partial<SampleTemplate['rows'][number]>) => ({
       ...template, rows: template.rows.map((row, index) => index === 1 ? { ...row, ...change } : row),
     });
     for (const blocked of [
-      { ...template, preparationMode: 'DissolvedSolid' },
-      { ...template, preparationMode: 'DissolvedAndDilution' },
       { ...template, preparationMode: 'Unrecognized' },
-      { ...template, columns: [{ id, name: 'Custom', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }] },
-      { ...template, display: { columns: [{ columnId: 'description', hidden: true }] } },
       { ...template, ...{ unknown: null } },
       alter({ dissolvedSolid: { weightMg: null, preparationVolumeMl: null } }),
       alter({ values: { [id]: null } }),
       alter({ sipper: {} }),
       alter({ ...({ unknown: null } as Partial<SampleTemplate['rows'][number]>) }),
+      alter({ id: 'invalid' }),
       alter({ id: template.rows[0]!.id }),
     ] satisfies SampleTemplate[]) {
       expect(planSampleGroupResize(blocked, 1, 'WavelengthQuant').kind).toBe('invalid');
@@ -174,21 +198,22 @@ describe('Method sample group count', () => {
     finally { collision.mockRestore(); }
   });
 
-  it('uses the current manual Quant method type through the actual sample count input', async () => {
-    const user = userEvent.setup();
-    const template = manualCountFixture();
-    const apply = vi.fn().mockReturnValue(true);
-    render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" onChange={vi.fn()}
-      resize={{ editSeq: 4, apply }} />);
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
-    expect(count).toHaveValue(2);
-    await user.clear(count);
-    await user.type(count, '3');
-    await user.keyboard('{Enter}');
-    expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      preparationMode: 'Concentration', rows: expect.arrayContaining(template.rows),
-    }), template, 4);
-  });
+  it.each([['WavelengthQuant', 'Concentration'], ['Scan', 'DissolvedAndDilution']])(
+    'grows %s %s through the actual sample count input', async (methodType, preparationMode) => {
+      const user = userEvent.setup();
+      const template = { ...manualCountFixture(), preparationMode };
+      const apply = vi.fn().mockReturnValue(true);
+      render(<MethodSampleInfoSection value={template} methodType={methodType} onChange={vi.fn()}
+        resize={{ editSeq: 4, apply }} />);
+      const count = screen.getByRole('textbox', { name: 'Samples' });
+      expect(count).toHaveValue('2');
+      await user.clear(count);
+      await user.type(count, '3');
+      await user.keyboard('{Enter}');
+      expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        preparationMode, rows: expect.arrayContaining(template.rows),
+      }), template, 4);
+    });
 
   it('scopes local keyboard commands to uncommitted count text and cancels it when focus leaves the document', async () => {
     const user = userEvent.setup();
@@ -200,19 +225,19 @@ describe('Method sample group count', () => {
           resize={{ editSeq: 1, apply }} />
       </div>
     </>);
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
+    const count = screen.getByRole('textbox', { name: 'Samples' });
     expect(count).not.toHaveAttribute('data-document-shortcuts');
     await user.clear(count);
     await user.type(count, '1');
     expect(count).toHaveAttribute('data-document-shortcuts', 'local');
     expect(screen.getByText('Enter to confirm, Esc to cancel.')).toBeVisible();
     await user.keyboard('{Escape}');
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(count).not.toHaveAttribute('data-document-shortcuts');
     await user.clear(count);
     await user.type(count, '1');
     await user.click(screen.getByRole('button', { name: '另一份文档' }));
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(apply).not.toHaveBeenCalled();
   });
@@ -226,8 +251,8 @@ describe('Method sample group count', () => {
       <MethodSampleInfoSection value={template} methodType="Scan" active={active} onChange={change}
         resize={{ editSeq, blockedReason, apply }} />;
     const ui = render(view(4));
-    const count = screen.getByRole('spinbutton', { name: 'Sample groups' });
-    expect(count).toHaveValue(2);
+    const count = screen.getByRole('textbox', { name: 'Samples' });
+    expect(count).toHaveValue('2');
     const resize = async (text: string) => {
       await user.clear(count);
       await user.type(count, text);
@@ -244,7 +269,7 @@ describe('Method sample group count', () => {
     expect(apply).not.toHaveBeenCalled();
     await user.click(within(confirm()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(count).toHaveFocus());
-    expect(count).toHaveValue(2);
+    expect(count).toHaveValue('2');
     expect(apply).not.toHaveBeenCalled();
 
     await resize('1');
@@ -315,8 +340,8 @@ describe('Method Sample Info', () => {
     const user = userEvent.setup();
     render(<Fixture methodType="WavelengthQuant" />);
     expect(await screen.findByText(/No default sample rows yet/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
-    const inspector = within(screen.getByRole('complementary', { name: 'Sample inspector' }));
+    await user.click(screen.getByRole('button', { name: 'Add Row' }));
+    const inspector = within(screen.getByRole('complementary', { name: 'Selected Sample Inspector' }));
     expect(inspector.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
     expect(inspector.getByRole('combobox', { name: 'Sample type' })).toHaveTextContent('Sample');
     expect(inspector.getByRole('textbox', { name: 'Concentration' })).not.toBeRequired();
@@ -333,33 +358,38 @@ describe('Method Sample Info', () => {
     expect(inspector.getByRole('textbox', { name: 'Concentration' })).not.toBeRequired();
   });
 
-  it('distinguishes required concentration from an ordinary missing or zero value in frozen views', () => {
+  it('distinguishes required concentration from an ordinary missing or zero value in frozen views', async () => {
     const { row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    const template = { ...EMPTY_SAMPLE_TEMPLATE, rows: [
-      { ...row, id: 'blank', sampleId: 'Blank sample', type: 'Blank' },
-      { ...row, id: 'ordinary', sampleId: 'Ordinary sample', type: 'Sample' },
-      { ...row, id: 'standard', sampleId: 'Calibration standard', type: 'Standard', concentration: '  ' },
-      { ...row, id: 'control', sampleId: 'Quality control', type: 'Control', concentration: '0.000' },
-    ] };
+    const template = {
+      ...EMPTY_SAMPLE_TEMPLATE,
+      display: { columns: [{ columnId: 'concentration' }, { columnId: 'sampleId' }, { columnId: 'type' }] },
+      rows: [
+        { ...row, id: 'blank', sampleId: 'Blank sample', type: 'Blank' },
+        { ...row, id: 'ordinary', sampleId: 'Ordinary sample', type: 'Sample' },
+        { ...row, id: 'standard', sampleId: 'Calibration standard', type: 'Standard', concentration: '  ' },
+        { ...row, id: 'control', sampleId: 'Quality control', type: 'Control', concentration: '0.000' },
+      ],
+    };
     const view = render(<MethodSampleInfoSection value={template} methodType="WavelengthQuant" />);
-    const cell = (rowName: string) => screen.getByRole('row', { name: new RegExp(rowName, 'u') })
-      .querySelectorAll('td')[4];
-    expect(cell('Blank sample')).toHaveTextContent('—');
-    expect(cell('Ordinary sample')).toHaveTextContent('—');
-    expect(cell('Calibration standard')).toHaveTextContent('Required');
-    expect(cell('Quality control')).toHaveTextContent('0.000');
+    const cell = (id: string) => view.container.querySelector<HTMLElement>(`[row-id="${id}"] [col-id="concentration"]`);
+    await waitFor(() => expect(cell('control')).toBeInTheDocument());
+    expect(view.container.querySelector('table')).not.toBeInTheDocument();
+    expect(cell('blank')).toHaveTextContent('—');
+    expect(cell('ordinary')).toHaveTextContent('—');
+    expect(cell('standard')).toHaveTextContent('Required');
+    expect(cell('control')).toHaveTextContent('0.000');
 
     view.rerender(<MethodSampleInfoSection value={template} methodType="Scan" />);
-    expect(screen.queryByRole('columnheader', { name: 'Concentration' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Concentration' })).not.toBeInTheDocument());
     expect(screen.queryByText('Required', { exact: true })).not.toBeInTheDocument();
   });
 
   it('locates an issue in a previously unselected row and retains invalid working values', async () => {
     const user = userEvent.setup();
     const fixture = render(<Fixture />);
-    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
+    await user.click(screen.getByRole('button', { name: 'Add Row' }));
     await user.type(screen.getByRole('textbox', { name: 'Factor' }), 'bad');
-    await user.click(screen.getByRole('button', { name: 'Add sample row' }));
+    await user.click(screen.getByRole('button', { name: 'Add Row' }));
     expect(screen.getByRole('textbox', { name: 'Factor' })).toHaveValue('1');
     const path = `${SAMPLE_PATH}.rows[0].factor`;
     fixture.rerender(<Fixture locate={{ path }} fieldErrors={{ [path]: '因子必须为有效数字。' }} />);
@@ -414,6 +444,80 @@ describe('Method Sample Info', () => {
     expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
     ui.rerender(renderFor('values.' + id, true));
     expect(screen.queryByRole('button', { name: 'Locate in table' })).not.toBeInTheDocument();
+  });
+
+  it('initializes new quantitative rows with the configured preparation volumes', () => {
+    const { row } = addSampleRow({
+      ...EMPTY_SAMPLE_TEMPLATE, preparationMode: 'DissolvedAndDilution',
+      formatSettings: { defaultVolumes: { preparationVolumeMl: 10, aliquotVolumeMl: 2, finalVolumeMl: 50 } },
+    }, 'ScanningQuant');
+    expect(row.dissolvedSolid).toEqual({
+      weightMg: null, preparationVolumeMl: '10', dilution: { aliquotVolumeMl: '2', finalVolumeMl: '50' },
+    });
+  });
+
+  it('keeps a grid override local when defaults change and restores inheritance on clear', async () => {
+    const { template } = addSampleRow(addSampleRow(EMPTY_SAMPLE_TEMPLATE).template);
+    const onChange = vi.fn();
+    const section = (rows: typeof template.rows, volume: number) =>
+      <MethodSampleInfoSection methodType="Scan" onChange={onChange} value={{ ...template, rows,
+        preparationMode: 'Dilution', formatSettings: { defaultVolumes: { finalVolumeMl: volume } },
+      }} />;
+    const ui = render(section(template.rows, 50));
+    const grid = getGridApi('.ag-root')!;
+    const colKey = 'finalVolumeMl';
+    const node = (index: number) => grid.getDisplayedRowAtIndex(index)!;
+    const cell = (index: number) => grid.getCellValue({ rowNode: node(index), colKey });
+    await waitFor(() => expect(cell(0)).toBe('50'));
+    expect(grid.getColumn(colKey)?.isCellEditable(node(0))).toBe(true);
+    node(0).setDataValue(colKey, '25.00');
+    await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+    ui.rerender(section(onChange.mock.calls[0][0].rows, 60));
+    await waitFor(() => expect(cell(0)).toBe('25.00'));
+    expect(cell(1)).toBe('60');
+    node(0).setDataValue(colKey, '');
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2));
+    ui.rerender(section(onChange.mock.calls[1][0].rows, 60));
+    await waitFor(() => expect(cell(0)).toBe('60'));
+  });
+
+  it('refreshes inherited dilution volumes when table defaults change without changing rows', async () => {
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const value = { ...template, preparationMode: 'Dilution' };
+    const ui = render(<MethodSampleInfoSection methodType="Scan" value={{ ...value,
+      formatSettings: { defaultVolumes: { aliquotVolumeMl: 2.5, finalVolumeMl: 50 } },
+    }} />);
+    const grid = getGridApi('.ag-root')!;
+    const cell = (colKey: string) => grid.getCellValue({ rowNode: grid.getDisplayedRowAtIndex(0)!, colKey });
+    await waitFor(() => expect(cell('aliquotVolumeMl')).toBe('2.5'));
+    expect(cell('finalVolumeMl')).toBe('50');
+    ui.rerender(<MethodSampleInfoSection methodType="Scan" value={value} />);
+    await waitFor(() => expect(cell('finalVolumeMl')).toBe(''));
+  });
+
+  it('updates the preparation inspector and permits only supported row edits', () => {
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const onChange = vi.fn();
+    const section = (methodType: string, preparationMode: string) =>
+      <MethodSampleInfoSection methodType={methodType} value={{ ...template, preparationMode,
+        formatSettings: { defaultVolumes: { preparationVolumeMl: 10.5, startingVolumeMl: 2, addedVolumeMl: 0.25 } },
+      }} onChange={onChange}
+        locate={{ path: `${SAMPLE_PATH}.rows[0].sampleId`, target: { kind: 'row', id: template.rows[0]!.id, field: 'sampleId' } }} />;
+    const ui = render(section('Scan', 'DissolvedSolid'));
+    expect(screen.getByRole('textbox', { name: 'Weight (mg)' })).toBeEnabled();
+    expect(screen.getByRole('textbox', { name: 'Preparation volume (mL)' })).toHaveValue('10.5');
+    ui.rerender(section('TimeDrive', 'SubstrateConcentration'));
+    expect(screen.queryByRole('textbox', { name: 'Weight (mg)' })).toBeNull();
+    const starting = screen.getByRole('textbox', { name: 'Starting volume (mL)' });
+    expect(screen.getByRole('textbox', { name: 'Starting volume (mL)' })).toHaveValue('2');
+    expect(screen.getByRole('textbox', { name: 'Added volume (mL)' })).toHaveValue('0.25');
+    fireEvent.change(starting, { target: { value: '3.250' } });
+    expect(onChange.mock.calls[0][0].rows[0].preparationOverrides).toEqual({ startingVolumeMl: '3.250' });
+    expect(onChange.mock.calls[0][0].formatSettings.defaultVolumes.startingVolumeMl).toBe(2);
+    onChange.mockClear();
+    ui.rerender(section('WavelengthQuant', 'DissolvedAndDilution'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Weight (mg)' }), { target: { value: '1.230' } });
+    expect(onChange.mock.calls[0][0].rows[0].dissolvedSolid.weightMg).toBe('1.230');
   });
 
   it('does not offer Issue grid focus for hidden, stale, inactive, prepared or read-only targets', () => {
@@ -590,14 +694,152 @@ describe('Method Sample Info', () => {
 
   it('shows frozen rows and editable-context values without mutation controls in a publication', async () => {
     const user = userEvent.setup();
-    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    render(<MethodSampleInfoSection value={template} methodType="Scan" />);
+    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const { container } = render(<MethodSampleInfoSection value={template} methodType="Scan" />);
     expect(screen.getByRole('heading', { name: 'Frozen sample information' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Inspect row 1/ }));
+    expect(container.querySelector('table')).not.toBeInTheDocument();
+    const sampleCell = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>(`[row-id="${row.id}"] [col-id="sampleId"]`);
+      expect(el).toBeInTheDocument();
+      return el!;
+    });
+    await user.click(sampleCell);
     expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
     expect(screen.getByRole('textbox', { name: /Sample ID/ })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Add sample row' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove sample row' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add Row' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+  });
+
+  it('keeps AG Grid, docked Inspector, custom column inspection, and blocks writes in read-only mode', async () => {
+    const user = userEvent.setup();
+    const tagColId = 'b96b9630-5cf1-4c99-8d0a-5e32b51a2e41';
+    const base = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const second = addSampleRow(base.template);
+    const template: SampleTemplate = {
+      ...second.template,
+      columns: [{ id: tagColId, name: 'Batch Tag', kind: 'SampleTag', fieldType: 'Enum', unit: null, required: false, choices: ['Lot-A'] }],
+      rows: [
+        { ...base.row, groupId: base.row.id, factor: '1.2345', values: { [tagColId]: 'Lot-A' } },
+        { ...second.row, sampleId: base.row.sampleId, groupId: base.row.id, factor: '2.5', values: { [tagColId]: 'Lot-B' } },
+      ],
+      display: {
+        columns: [
+          { columnId: tagColId },
+          { columnId: 'sampleId' },
+          { columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 },
+          { columnId: 'type' },
+        ],
+      },
+    };
+    const dockOpen = vi.fn();
+    const onOpenFormat = vi.fn();
+    const formatRef = { current: null as HTMLButtonElement | null };
+    const dockTarget = document.createElement('div');
+    document.body.appendChild(dockTarget);
+    try {
+      const { container, rerender } = render(
+        <MethodSampleInfoSection
+          value={template}
+          methodType="Scan"
+          inspectorDock={{ target: dockTarget, selected: true, open: dockOpen }}
+          onOpenFormat={onOpenFormat}
+          formatButtonRef={formatRef}
+        />,
+      );
+      const gridCell = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>(`[row-id="${base.row.id}"] [col-id="${tagColId}"]`);
+        expect(el).toBeInTheDocument();
+        return el!;
+      });
+      expect(container.querySelector('table')).not.toBeInTheDocument();
+      expect(container.querySelector('.ag-row-drag')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add Row' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Add custom column' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Paste Excel' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Duplicate$/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Move row up' })).not.toBeInTheDocument();
+
+      // SampleTag chips remain visible in read-only AG Grid.
+      expect(gridCell).toHaveTextContent('Lot-A');
+
+      // Inspector and Format Table buttons stay available and focusable via formatButtonRef.
+      await user.click(screen.getByRole('button', { name: 'Inspector' }));
+      expect(dockOpen).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: 'Format Table' }));
+      expect(onOpenFormat).toHaveBeenCalledOnce();
+      formatRef.current?.focus();
+      expect(screen.getByRole('button', { name: 'Format Table' })).toHaveFocus();
+
+      // Clicking a row selects it in the disabled Inspector; double-click and paste do not edit.
+      await user.click(gridCell);
+      const dock = within(dockTarget);
+      expect(dock.getByRole('textbox', { name: /Sample ID/ })).toHaveValue(base.row.sampleId);
+      expect(dock.getByRole('textbox', { name: /Sample ID/ })).toBeDisabled();
+      await user.dblClick(gridCell);
+      expect(gridCell).not.toHaveClass('ag-cell-inline-editing');
+      fireEvent.paste(gridCell, { clipboardData: { getData: () => 'Lot-Z' } });
+      expect(gridCell).toHaveTextContent('Lot-A');
+
+      // Clicking a custom column header inspects it read-only without a delete button.
+      const colHeader = container.querySelector<HTMLElement>(`.ag-header-cell[col-id="${tagColId}"]`)!;
+      await user.click(colHeader);
+      expect(dock.getByRole('textbox', { name: /Column name/ })).toHaveValue('Batch Tag');
+      expect(dock.getByRole('textbox', { name: /Column name/ })).toBeDisabled();
+      expect(dock.queryByRole('button', { name: 'Remove column' })).not.toBeInTheDocument();
+
+      // Keyboard Enter on a custom column header also opens it in the Inspector.
+      await user.click(gridCell);
+      expect(dock.getByRole('textbox', { name: /Sample ID/ })).toBeVisible();
+      colHeader.focus();
+      await user.keyboard('{Enter}');
+      expect(dock.getByRole('textbox', { name: /Column name/ })).toHaveValue('Batch Tag');
+
+      // Formatted numeric values remain visible in read-only AG Grid.
+      rerender(
+        <MethodSampleInfoSection
+          value={{ ...template, display: { columns: [{ columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 }, { columnId: 'sampleId' }, { columnId: 'type' }] } }}
+          methodType="Scan"
+          inspectorDock={{ target: dockTarget, selected: true, open: dockOpen }}
+          onOpenFormat={onOpenFormat}
+          formatButtonRef={formatRef}
+        />,
+      );
+      await waitFor(() => expect(container.querySelector(`[row-id="${base.row.id}"] [col-id="factor"]`)).toHaveTextContent('1.23'));
+
+      // Replicate ordinals remain visible in read-only AG Grid.
+      rerender(
+        <MethodSampleInfoSection
+          value={{ ...template, display: { columns: [{ columnId: 'type' }, { columnId: 'sampleId' }] } }}
+          methodType="Scan"
+          inspectorDock={{ target: dockTarget, selected: true, open: dockOpen }}
+          onOpenFormat={onOpenFormat}
+          formatButtonRef={formatRef}
+        />,
+      );
+      await waitFor(() => expect(container.querySelector(`[row-id="${base.row.id}"] [col-id="type"]`)).toHaveTextContent('1/2'));
+    } finally {
+      dockTarget.remove();
+    }
+  });
+
+  it('shows and hides columns in editable mode without losing raw cell values', async () => {
+    const colId = 'c3c864e7-2e4d-45c4-b08d-f53894c5b2f8';
+    const added = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const base: SampleTemplate = {
+      ...added.template,
+      columns: [{ id: colId, name: 'Note', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] }],
+      rows: [{ ...added.row, values: { [colId]: 'keep-001.20' } }],
+      display: { columns: [{ columnId: colId, hidden: false }, { columnId: 'sampleId' }, { columnId: 'type' }] },
+    };
+    const { container, rerender } = render(<MethodSampleInfoSection value={base} methodType="Scan" onChange={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector(`[col-id="${colId}"]`)).toBeInTheDocument());
+    expect(container.querySelector(`[row-id="${added.row.id}"] [col-id="${colId}"]`)).toHaveTextContent('keep-001.20');
+
+    rerender(<MethodSampleInfoSection value={{ ...base, display: { columns: [{ columnId: colId, hidden: true }, { columnId: 'sampleId' }, { columnId: 'type' }] } }} methodType="Scan" onChange={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector(`.ag-header-cell[col-id="${colId}"]`)).not.toBeInTheDocument());
+
+    rerender(<MethodSampleInfoSection value={{ ...base, display: { columns: [{ columnId: colId, hidden: false }, { columnId: 'sampleId' }, { columnId: 'type' }] } }} methodType="Scan" onChange={vi.fn()} />);
+    await waitFor(() => expect(container.querySelector(`[row-id="${added.row.id}"] [col-id="${colId}"]`)).toHaveTextContent('keep-001.20'));
   });
 
   it('copies a group anchor as an independent row and moves a whole group without renumbering other rows', () => {
@@ -665,34 +907,36 @@ describe('Method Sample Info', () => {
     const format = vi.fn();
     render(<MethodSampleInfoSection methodType="Scan" onChange={vi.fn()} onOpenFormat={format} />);
     const add = within(screen.getByRole('group', { name: 'Add and import samples' }));
-    expect(add.getByRole('button', { name: 'Add sample row' })).toBeEnabled();
-    expect(add.getByRole('button', { name: /Paste Excel/ })).toBeEnabled();
+    expect(add.getByRole('button', { name: 'Add Row' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Paste Excel/ })).toBeEnabled();
     const order = within(screen.getByRole('group', { name: 'Order and remove samples' }));
-    expect(order.getByRole('button', { name: 'Move sample group up' })).toBeDisabled();
-    expect(order.getByRole('button', { name: 'Remove sample row' })).toBeDisabled();
-    const settings = within(screen.getByRole('group', { name: 'Sample table settings' }));
-    const formatButton = settings.getByRole('button', { name: 'Format Table' });
+    expect(order.getByRole('button', { name: 'Move row up' })).toBeDisabled();
+    expect(order.getByRole('button', { name: 'Remove' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Add custom column' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add row to group' })).not.toBeInTheDocument();
+    const formatButton = screen.getByRole('button', { name: 'Format Table' });
     formatButton.focus();
     await user.keyboard('{Enter}');
     expect(format).toHaveBeenCalledOnce();
-    await user.tab();
-    expect(settings.getByRole('button', { name: 'Add custom column' })).toHaveFocus();
   });
 
   it('selects the copied or neighboring row in the inspector after a toolbar mutation', async () => {
     const user = userEvent.setup();
     render(<Fixture />);
-    const add = screen.getByRole('button', { name: 'Add sample row' });
-    const duplicate = screen.getByRole('button', { name: /^Copy$/ });
+    const add = screen.getByRole('button', { name: 'Add Row' });
+    const duplicate = screen.getByRole('button', { name: /^Duplicate$/ });
     expect(duplicate).toBeDisabled();
     await user.click(add);
-    await user.type(screen.getByRole('textbox', { name: 'Comments' }), 'retain me');
+    expect(screen.queryByRole('textbox', { name: 'Comments' })).not.toBeInTheDocument();
+    const description = screen.getByRole('textbox', { name: 'Description' });
+    expect(description.tagName).toBe('TEXTAREA');
+    await user.type(description, 'retain me');
     await user.click(duplicate);
     expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_2');
-    expect(screen.getByRole('textbox', { name: 'Comments' })).toHaveValue('retain me');
-    await user.click(screen.getByRole('button', { name: 'Move sample group up' }));
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('retain me');
+    await user.click(screen.getByRole('button', { name: 'Move row up' }));
     expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_2');
-    await user.click(screen.getByRole('button', { name: 'Remove sample row' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.getByRole('textbox', { name: /Sample ID/ })).toHaveValue('Sample_1');
   });
 
@@ -741,7 +985,7 @@ describe('Method Sample Info', () => {
     await waitFor(() => expect(sourceCell()).toBeInTheDocument());
     await user.click(sourceCell()!);
     expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('C2');
-    await user.click(screen.getByRole('button', { name: 'Remove group (2 rows)' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...template, rows: [rows[0], rows[1], rows[3], rows[4]] });
     await waitFor(() => expect(gridRow(rows[1]!.id)).toHaveAttribute('aria-selected', 'true'));
     expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('B1');
@@ -812,7 +1056,7 @@ describe('Method Sample Info', () => {
     const entry = (slots: number[]) => <MethodSampleInfoSection value={EMPTY_SAMPLE_TEMPLATE}
       methodType="Scan" cellSlots={slots} onChange={onChange} />;
     const { rerender } = render(entry([1, 8]));
-    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Paste Excel' }));
     expect(clipboard).toHaveBeenCalledOnce();
     rerender(entry([1]));
     await act(async () => { deliver('Sample ID,Cell\nWould use stale slot,8'); await pending; });
@@ -825,21 +1069,21 @@ describe('Method Sample Info', () => {
     const user = userEvent.setup();
     render(<Fixture />);
     const clipboard = vi.spyOn(navigator.clipboard, 'readText').mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
-    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Paste Excel' }));
     const manual = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
     const text = 'Factor\n1.0500\ninvalid';
-    fireEvent.change(manual.getByRole('textbox', { name: /Table data/ }), { target: { value: text } });
+    fireEvent.change(manual.getByRole('textbox', { name: /Tabular Data/ }), { target: { value: text } });
     await user.click(manual.getByRole('button', { name: /^Paste$/ }));
     clipboard.mockRestore();
-    expect(await screen.findByText('1 rows · Optional default samples')).toBeInTheDocument();
+    expect(await screen.findByText('1 row')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /Pasted row 3 · Factor/ }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Review raw pasted content' }));
-    const source = dialog.getByRole('textbox', { name: /Table data/ });
+    const source = dialog.getByRole('textbox', { name: /Tabular Data/ });
     expect(source).toHaveValue(text);
     expect(source).toHaveAttribute('readonly');
     expect(dialog.queryByRole('button', { name: /^Paste$/ })).not.toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Close' }));
-    expect(screen.getByText('1 rows · Optional default samples')).toBeInTheDocument();
+    await user.click(dialog.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    expect(screen.getByText('1 row')).toBeInTheDocument();
   });
 
 });
@@ -852,26 +1096,39 @@ it.each([
 ])('defaults only a new blank tag with no current-name collision ($expected)', async ({ entered, existing, expected, collision }) => {
   const user = userEvent.setup();
   const change = vi.fn<(value: SampleTemplate) => void>();
+  const blankColumnId = crypto.randomUUID();
+  const blankColumn: SampleTemplate['columns'][number] = {
+    id: blankColumnId, name: '', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [],
+  };
   const other: SampleTemplate['columns'][number] = {
     id: crypto.randomUUID(), name: existing, kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [],
   };
   function Harness() {
-    const [value, setValue] = useState<SampleTemplate>({ ...EMPTY_SAMPLE_TEMPLATE, columns: existing ? [other] : [] });
-    return <MethodSampleInfoSection value={value} methodType="Scan" onChange={next => { change(next); setValue(next); }} />;
+    const [value, setValue] = useState<SampleTemplate>({
+      ...EMPTY_SAMPLE_TEMPLATE,
+      columns: existing ? [other, blankColumn] : [blankColumn],
+    });
+    return (
+      <MethodSampleInfoSection
+        value={value}
+        methodType="Scan"
+        locate={{ path: `${SAMPLE_PATH}.columns[${existing ? 1 : 0}].name`, target: { kind: 'column', id: blankColumnId, field: 'name' } }}
+        onChange={next => { change(next); setValue(next); }}
+      />
+    );
   }
   render(<Harness />);
-  await user.click(screen.getByRole('button', { name: /^Add custom column$/u }));
-  const inspector = within(screen.getByRole('complementary', { name: 'Sample inspector' }));
+  const inspector = within(screen.getByRole('complementary', { name: 'Selected Sample Inspector' }));
   const name = inspector.getByRole('textbox', { name: /^Column name/u });
   if (entered) await user.type(name, entered);
-  const before = change.mock.lastCall![0];
+  const before = change.mock.lastCall?.[0].columns.at(-1) ?? blankColumn;
   change.mockClear();
   await user.click(inspector.getByRole('combobox', { name: /^Column purpose/u }));
   await user.click(screen.getByRole('option', { name: /^Sample tag$/u }));
   expect(name).toHaveValue(expected);
   expect(change).toHaveBeenCalledTimes(1);
   const after = change.mock.lastCall![0];
-  expect(after.columns.at(-1)).toEqual({ ...before.columns.at(-1), name: expected, kind: 'SampleTag', fieldType: 'Enum', choices: [] });
+  expect(after.columns.at(-1)).toEqual({ ...before, name: expected, kind: 'SampleTag', fieldType: 'Enum', choices: [] });
   if (existing) expect(after.columns[0]).toBe(other);
   if (collision) expect(inspector.getByText('Sample Tag is already used by another column. Enter a different name.')).toBeVisible();
 });
@@ -895,9 +1152,9 @@ it('rejects manual paste if row targets change while the dialog is open', async 
   };
   try {
     await focusFirstRow();
-    await user.click(screen.getByRole('button', { name: 'Paste Excel / CSV' }));
+    await user.click(screen.getByRole('button', { name: 'Paste Excel' }));
     const modal = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
-    const input = modal.getByRole('textbox', { name: /Table data/ });
+    const input = modal.getByRole('textbox', { name: /Tabular Data/ });
     const raw = 'Factor\n2.0000\n3.0000';
     fireEvent.change(input, { target: { value: raw } });
     view.rerender(<MethodSampleInfoSection value={{...base, rows:[rows[0]!,rows[2]!,rows[1]!]}} methodType="Scan" onChange={onChange} />);
@@ -907,11 +1164,11 @@ it('rejects manual paste if row targets change while the dialog is open', async 
     expect(modal.getByRole('alert')).toHaveTextContent('Sample table changed');
     await user.click(modal.getByRole('button', {name:'Cancel'}));
     clipboard.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'));
-    const pasteButton = await screen.findByRole('button', { name: 'Paste Excel / CSV' });
+    const pasteButton = await screen.findByRole('button', { name: 'Paste Excel' });
     await focusFirstRow();
     await user.click(pasteButton);
     const fresh = within(await screen.findByRole('dialog', { name: 'Paste from Excel / CSV' }));
-    fireEvent.change(fresh.getByRole('textbox', { name: /Table data/ }), { target: { value: raw } });
+    fireEvent.change(fresh.getByRole('textbox', { name: /Tabular Data/ }), { target: { value: raw } });
     await user.click(fresh.getByRole('button', {name:/^Paste$/}));
     expect(onChange).toHaveBeenCalledOnce();
     expect(onChange.mock.calls[0]?.[0].rows.map(({id, factor}: SampleTemplate['rows'][number]) => [id, factor])).toEqual([

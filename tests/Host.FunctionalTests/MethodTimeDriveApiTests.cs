@@ -75,7 +75,8 @@ public sealed partial class MethodApiTests
         var url = $"{MethodsUrl}/{response["methodId"]!.GetValue<Guid>()}";
         Assert.True(JsonNode.DeepEquals(response, await client.GetFromJsonAsync<JsonObject>(url)));
         using var publish = await client.PostAsJsonAsync(url + "/revisions", new { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
     }
 
     [Theory]
@@ -129,7 +130,7 @@ public sealed partial class MethodApiTests
         });
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         var versions = await fixture.ReadDraftVersionsAsync(id);
-        Assert.Equal(2, versions.Count);
+        Assert.Equal(2, Assert.Single(versions).Version);
         Assert.All(versions, row =>
         {
             var config = JsonNode.Parse(row.Configuration)!;
@@ -182,12 +183,12 @@ public sealed partial class MethodApiTests
         var id = Guid.NewGuid();
         var config = TimeDriveConfig("Lambda 365+", "10", "10");
         await using var fixture = await MethodApiFixture.StartAsync(postgres,
-            beforeDraftHistory: connection => connection.ExecuteAsync("""
-                INSERT INTO wavelength_scan_methods
-                (method_id, method_code, acquisition_type, method_type, name, draft_version, draft_configuration,
-                    create_request_id, create_request, create_response, created_at_utc, updated_at_utc)
-                VALUES (@Id, 'M-001', NULL, 'TimeDrive', 'Old schedule', 1, CAST(@Configuration AS jsonb),
-                    @RequestId, '{}'::jsonb, '{"draftVersion":1}'::jsonb, NOW(), NOW());
+            seedCurrentDraft: connection => connection.ExecuteAsync("""
+                INSERT INTO methods (method_id, instrument_model, method_type, name)
+                VALUES (@Id, 'Lambda 365+', 'TimeDrive', 'Old schedule');
+                INSERT INTO method_drafts (method_id, draft_version, configuration)
+                VALUES (@Id, 1, (CAST(@Configuration AS jsonb) - 'instrumentModel') ||
+                    '{"processing":{"preProcessChain":[],"postProcessChain":[]}}'::jsonb);
                 """, new { Id = id, RequestId = Guid.NewGuid(), Configuration = config.ToJsonString() }));
         using var client = fixture.CreateClient();
         var url = $"{MethodsUrl}/{id}";
@@ -201,7 +202,7 @@ public sealed partial class MethodApiTests
         using var corrected = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 1, name = "Old schedule", configuration = config });
         Assert.Equal(HttpStatusCode.OK, corrected.StatusCode);
         var versions = await fixture.ReadDraftVersionsAsync(id);
-        Assert.Equal(new[] { "10", "20" }, versions.Select(row => JsonNode.Parse(row.Configuration)!["durationSeconds"]!.ToJsonString()));
+        Assert.Equal(new[] { "20" }, versions.Select(row => JsonNode.Parse(row.Configuration)!["durationSeconds"]!.ToJsonString()));
     }
 
     private static JsonObject TimeDriveConfig(string model, string duration, string interval) => JsonNode.Parse(

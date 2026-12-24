@@ -223,6 +223,17 @@ message PassiveScanParameters {
   optional string sample_label = 6;
 }
 
+enum AutoZeroMode {
+  AUTO_ZERO_MODE_UNSPECIFIED = 0;
+  AUTO_ZERO_MODE_SAMPLE = 1;
+  AUTO_ZERO_MODE_PERCENT_100 = 2;
+  AUTO_ZERO_MODE_PERCENT_0 = 3;
+}
+
+message AutoZeroParameters {
+  AutoZeroMode mode = 1;
+}
+
 message DispatchCommandRequest {
   string operation_id = 1;
   string device_command_id = 2;
@@ -238,6 +249,7 @@ message DispatchCommandRequest {
   int64 authority_epoch = 11;
   PassiveScanParameters passive_scan = 12;
   string expected_access_session_id = 13;
+  AutoZeroParameters auto_zero = 14;
 }
 
 message CommandDispatchResponse {

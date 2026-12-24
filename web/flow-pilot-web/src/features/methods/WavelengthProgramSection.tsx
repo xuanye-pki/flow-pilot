@@ -3,8 +3,8 @@ import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
-import { Alert, Box, Button, Chip, IconButton, Stack, TextField, Typography } from '@mui/material';
-import { FormSection } from '../../shared/ui/forms/FormLayout';
+import { Alert, Box, Button, Chip, IconButton, Stack, Typography } from '@mui/material';
+import { FormTextField, FormSection } from '../../shared/ui/form';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
 import { ScanCollectionCard, ScanEstimateFrame } from './ScanCycleAndPreview';
@@ -130,7 +130,7 @@ export function WavelengthProgramSection({ rows, referencedIds, onChange, fieldE
         {rows.length === 0 && <Typography component="li" variant="body2" sx={{ p: 1 }}>{t('wavelengthProgram.emptyRows')}</Typography>}
       </Stack>
       <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start' }}>
-        <TextField size="small" fullWidth multiline maxRows={3} label={t('wavelengthProgram.batchLabel')}
+        <FormTextField size="small" fullWidth multiline maxRows={3} label={t('wavelengthProgram.batchLabel')}
           placeholder={t('wavelengthProgram.batchPlaceholder')} value={batch.input} inputRef={batchInputRef}
           error={!!(batch.error || fieldErrors[wavelengthPath] || errors[wavelengthPath])}
           helperText={batch.error || fieldErrors[wavelengthPath] || errors[wavelengthPath] || t('wavelengthProgram.batchHelper')}

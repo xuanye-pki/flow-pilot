@@ -48,8 +48,8 @@ internal static class MpWavelengthScanMethodRules
 
     private static readonly Lambda35PeakMeasurementModeCapability[] ModeTable =
     [
-        new(WavelengthScanMethodConstants.AbsorbanceMode, "吸光度 (A)", "A", true),
-        new(WavelengthScanMethodConstants.PercentTransmittanceMode, "透射率 (%T)", "%T", true),
+        new(WavelengthScanMethodConstants.AbsorbanceMode, "Absorbance (A)", "A", true),
+        new(WavelengthScanMethodConstants.PercentTransmittanceMode, "Transmittance (%T)", "%T", true),
     ];
 
     public static Lambda35PeakCapabilities Capabilities { get; } = new(

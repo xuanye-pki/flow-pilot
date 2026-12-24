@@ -31,7 +31,7 @@ internal static class MethodConfigurationRules
 
         if (configuration.SchemaVersion != 1)
             issues.Add(new("configuration.schemaVersion", "UnsupportedSchemaVersion", "不支持此方法配置版本。"));
-        if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel or "Lambda 45"))
+        if (configuration.InstrumentModel is not ("Lambda 365+" or "Lambda 365" or ScanModel))
             issues.Add(new("configuration.instrumentModel", "UnknownInstrumentModel", "不支持此仪器型号。"));
         if (configuration is ThermalDenaturationMethodConfiguration thermalConfiguration &&
             !MethodThermalRampRules.SupportsOfflineConfiguration(thermalConfiguration.InstrumentModel))
@@ -44,7 +44,7 @@ internal static class MethodConfigurationRules
         MethodPeltierRules.Validate(configuration, issues);
         MethodFluidicRules.Validate(configuration, issues);
         var preparedConcentrations = MethodSamplePreparationRules.EffectiveConcentrations(configuration, issues);
-        MethodSampleTemplateRules.Validate(configuration, issues);
+        MethodSampleTemplateRules.Validate(configuration, issues, draftOnly);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)
         {
@@ -75,10 +75,13 @@ internal static class MethodConfigurationRules
                 if (scan.Use0Baseline)
                     issues.Add(new("use0Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 0%T 基线。"));
             }
+            MethodDraftMetadataRules.Validate(scan, mode, issues);
             var cyclesValid = ScanCycleRules.Validate(scan.Cycles, issues);
             var combined = issues.Count == 0 ? result : result with { IsValid = false, Issues = [.. result.Issues, .. issues] };
             return combined with { ScanPreview = ScanCycleRules.Estimate(scan, combined, cyclesValid) };
         }
+
+        MethodDraftMetadataRules.Validate(configuration, scanMeasurementMode: null, issues);
 
         void Check(bool condition, string field, string message)
         {
@@ -95,7 +98,7 @@ internal static class MethodConfigurationRules
                 issues.Add(new("configuration.wavelengths", "InvalidWavelengthCount", "必须提供 1 到 1000 个离散波长。"));
                 return;
             }
-            // All four supported models at the pinned reference share this discrete range.
+            // All three supported models at the pinned reference share this discrete range.
             var ids = new HashSet<Guid>();
             for (var i = 0; i < wavelengths.Count; i++)
             {

@@ -7,7 +7,7 @@ internal static class MethodThermalRampRules
     private const string Path = "configuration.ramp";
 
     public static bool SupportsOfflineConfiguration(string model) =>
-        model is "Lambda 365+" or "Lambda 365" or "Lambda 45";
+        model is "Lambda 365+" or "Lambda 365";
 
     public static void Validate(IReadOnlyList<MethodThermalRampStage>? ramp, List<MethodValidationIssue> issues)
     {

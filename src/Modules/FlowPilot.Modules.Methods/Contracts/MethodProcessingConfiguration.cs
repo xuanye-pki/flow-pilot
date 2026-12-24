@@ -31,11 +31,16 @@ public static class MethodPeakThresholdPair
 public sealed record MethodProcessingStep(
     [property: JsonRequired] Guid Id,
     [property: JsonRequired] string Type,
-    [property: JsonRequired] string Name,
     [property: JsonRequired] bool Enabled,
     [property: JsonRequired] IReadOnlyList<Guid> DependsOn,
     [property: JsonRequired] IReadOnlyDictionary<string, string> Parameters,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodEquationDefinition? Equation = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodEquationDefinition? Equation = null,
+    string? Name = null)
+{
+    // Accept legacy labels on input, but only equations own a name.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; } = Type == "Equation" ? Name : null;
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodEquationDefinition(

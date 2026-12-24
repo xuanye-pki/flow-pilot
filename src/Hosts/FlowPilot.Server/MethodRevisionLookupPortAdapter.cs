@@ -15,7 +15,7 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
         }
 
         var revision = await methods.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
-        if (revision is { MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
+        if (revision is { Parameters: not null, ExpectedPointCount: { } points, ResultUnit: not null, ScanSpeedNmPerMin: not null, MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
         {
             var publication = revision.Publication;
             // Revisions published before slit position was stored retain the legacy lookup behavior.
@@ -35,7 +35,7 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
                 EndWavelengthNm: revision.Parameters.EndWavelengthNm,
                 IntervalNm: revision.Parameters.IntervalNm,
                 ScanSpeedCode: checked((uint)revision.Parameters.ScanSpeedCode),
-                ScanSpeedNmPerMin: revision.ScanSpeedNmPerMin,
+                ScanSpeedNmPerMin: revision.ScanSpeedNmPerMin.Value,
                 MeasurementMode: revision.Parameters.MeasurementMode,
                 ResultUnit: revision.ResultUnit,
                 SlitBandwidthNm: revision.Parameters.SlitBandwidthNm,
@@ -44,7 +44,7 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
                 VisibleLampEnabled: revision.Parameters.VisibleLampEnabled,
                 LampSwitchWavelengthNm: revision.Parameters.LampSwitchWavelengthNm,
                 EffectiveLampSwitchWavelengthNm: revision.EffectiveLampSwitchWavelengthNm,
-                ExpectedPointCount: revision.ExpectedPointCount,
+                ExpectedPointCount: points,
                 MethodPublication: new MethodPublicationSnapshot(
                     revision.DraftVersion,
                     revision.PublishedAtUtc,

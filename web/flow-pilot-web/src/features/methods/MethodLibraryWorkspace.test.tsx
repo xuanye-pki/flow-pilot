@@ -93,6 +93,8 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     const { newMethod, api } = setup();
     const { user, dialog } = await begin();
     expect(dialog.getByRole('button', { name: 'Lambda 35 Peak' })).toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getAllByRole('button', { name: /^Lambda / }).map(button => button.textContent))
+      .toEqual(['Lambda 35 Peak', 'Lambda 365+', 'Lambda 365']);
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
     expect(dialog.getByRole('radio', { name: 'Thermal denaturation' })).toBeDisabled();
     const getName = () => dialog.getByRole('textbox', { name: 'Method name' });
@@ -789,7 +791,7 @@ describe('C1 method-library navigation and inspection', () => {
       ...details(row),
       acquisitionType: null,
       configuration: {
-        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 45',
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 365',
         referenceAcquisition: {
           startWavelengthNm: 210.25, endWavelengthNm: 600, intervalNm: 0.5, speedNmPerMin: 120,
           slitBandwidthNm: 2, measurementMode: 'E1', lampSwitchWavelengthNm: null,
@@ -798,7 +800,7 @@ describe('C1 method-library navigation and inspection', () => {
       },
     });
     await userEvent.click(cell(await findRow('Open Visible scan')));
-    expect(await inspector().findByText('Lambda 45')).toBeInTheDocument();
+    expect(await inspector().findByText('Lambda 365')).toBeInTheDocument();
     expect(inspector().getByText('210.25–600 nm')).toBeInTheDocument();
     expect(inspector().getByText('E1')).toBeInTheDocument();
   });

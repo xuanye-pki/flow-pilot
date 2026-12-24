@@ -18,7 +18,7 @@ internal sealed partial class PostgresWavelengthScanMethods
     private const string DraftState = """
         CASE
             WHEN latest_published_revision_id IS NULL THEN 'draft'
-            WHEN latest_published_draft_version IS DISTINCT FROM draft_version THEN 'modified'
+            WHEN has_draft THEN 'modified'
             ELSE 'published'
         END
         """;
@@ -46,7 +46,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         var metadata = query.SearchMetadata && pattern is not null ? """
             OR description ILIKE @Pattern ESCAPE '\'
             OR updated_by ILIKE @Pattern ESCAPE '\'
-            OR draft_configuration->>'instrumentModel' ILIKE @Pattern ESCAPE '\'
+            OR instrument_model ILIKE @Pattern ESCAPE '\'
             OR folder_id IN (
                 WITH RECURSIVE paths AS (
                     SELECT folder_id, name::text AS path FROM method_folders WHERE parent_folder_id IS NULL
@@ -58,7 +58,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             )
             """ : "";
         var where = $"""
-            WHERE archived_at_utc IS NULL AND {folderScope}
+            WHERE (archived_at_utc IS NOT NULL) = @ArchivedOnly AND {folderScope}
               AND (CAST(@MethodType AS text) IS NULL OR method_type = @MethodType)
               AND (CAST(@Status AS text) IS NULL OR ({DraftState}) = @Status)
               AND (CAST(@LifecycleStatus AS text) IS NULL OR lifecycle_status = @LifecycleStatus)
@@ -67,7 +67,7 @@ internal sealed partial class PostgresWavelengthScanMethods
             """;
         var args = new
         {
-            query.FolderOnly, query.FolderId, query.MethodType, query.Status, query.LifecycleStatus, query.FavoritesOnly, Pattern = pattern,
+            query.ArchivedOnly, query.FolderOnly, query.FolderId, query.MethodType, query.Status, query.LifecycleStatus, query.FavoritesOnly, Pattern = pattern,
             Issuer = owner?.Issuer, Subject = owner?.Subject, query.PageSize, Offset = query.Page * query.PageSize,
         };
 
@@ -76,18 +76,18 @@ internal sealed partial class PostgresWavelengthScanMethods
         // One snapshot keeps page rows, total and folder counts consistent within a response.
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         using var results = await connection.QueryMultipleAsync(new CommandDefinition($"""
-            SELECT {MethodColumns}, draft_configuration->>'instrumentModel' AS InstrumentModel,
+            SELECT {MethodColumns}, instrument_model AS InstrumentModel,
                    COALESCE(is_favorite, false) AS IsFavorite
-            FROM wavelength_scan_methods m {FavoriteLookup} {where}
+            FROM method_heads m {FavoriteLookup} {where}
             ORDER BY {order} {direction}, m.method_id ASC
             LIMIT @PageSize OFFSET @Offset;
 
-            SELECT count(*)::integer FROM wavelength_scan_methods m {FavoriteLookup} {where};
+            SELECT count(*)::integer FROM method_heads m {FavoriteLookup} {where};
 
             SELECT folder_id AS FolderId, count(*)::integer AS MethodCount,
                    count(*) FILTER (WHERE is_favorite)::integer AS FavoriteCount
-            FROM wavelength_scan_methods m {FavoriteLookup}
-            WHERE archived_at_utc IS NULL
+            FROM method_heads m {FavoriteLookup}
+            WHERE (archived_at_utc IS NOT NULL) = @ArchivedOnly
             GROUP BY folder_id;
             """, args, transaction, cancellationToken: ct));
         var items = (await results.ReadAsync<MethodRow>())
@@ -115,7 +115,7 @@ internal sealed partial class PostgresWavelengthScanMethods
         await using var transaction = await connection.BeginTransactionAsync(ct);
         var args = new { MethodId = methodId, owner.Issuer, owner.Subject };
         var method = await connection.QuerySingleOrDefaultAsync<Guid?>(new CommandDefinition("""
-            SELECT method_id FROM wavelength_scan_methods WHERE method_id = @MethodId AND archived_at_utc IS NULL FOR SHARE;
+            SELECT method_id FROM methods WHERE method_id = @MethodId AND archived_at_utc IS NULL FOR SHARE;
             """, args, transaction, cancellationToken: ct));
         if (method is null)
             return false;

@@ -54,17 +54,18 @@ public sealed record WavelengthScanMethodRevisionSummary(
     Guid MethodId,
     string MethodCode,
     string MethodName,
-    string AcquisitionType,
+    string? AcquisitionType,
     int RevisionNumber,
     long DraftVersion,
-    MpWavelengthScanParameters Parameters,
+    MpWavelengthScanParameters? Parameters,
     int? EffectiveLampSwitchWavelengthNm,
-    int ExpectedPointCount,
-    double ScanSpeedNmPerMin,
-    string ResultUnit,
+    int? ExpectedPointCount,
+    double? ScanSpeedNmPerMin,
+    string? ResultUnit,
     DateTimeOffset PublishedAtUtc,
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsArchived = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsArchived = false,
+    Guid? BaseRevisionId = null);
 
 public sealed record WavelengthScanMethodSummary(
     Guid MethodId,
@@ -123,18 +124,20 @@ public sealed record WavelengthScanMethodRevision(
     string MethodCode,
     string MethodName,
     string? MethodDescription,
-    string AcquisitionType,
+    string? AcquisitionType,
     int RevisionNumber,
     long DraftVersion,
-    MpWavelengthScanParameters Parameters,
+    MpWavelengthScanParameters? Parameters,
     int? EffectiveLampSwitchWavelengthNm,
-    int ExpectedPointCount,
-    double ScanSpeedNmPerMin,
-    string ResultUnit,
+    int? ExpectedPointCount,
+    double? ScanSpeedNmPerMin,
+    string? ResultUnit,
     string SemanticDigest,
     DateTimeOffset PublishedAtUtc,
     string MethodType = WavelengthScanMethodConstants.DefaultMethodType,
-    ScanRevisionPublication? Publication = null);
+    ScanRevisionPublication? Publication = null,
+    MethodConfiguration? Configuration = null,
+    Guid? BaseRevisionId = null);
 
 public sealed record ScanRevisionPublication(
     MethodConfiguration Configuration,
@@ -203,7 +206,8 @@ public sealed record CreateMethodDraftRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedSampleTextEditsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedSampleDisplayEditsVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantBaselineEditsVersion = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantAnalyticalEditsVersion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PreparedWaveDormantAnalyticalEditsVersion = null,
+    string InstrumentTier = "mid-range");
 
 // Copy intent only. Values come from the ordinary typed, validated configuration and exact optical companions.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -231,7 +235,8 @@ public sealed record SaveMethodDraftRequest(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ThermalDecimalText? ThermalDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SipperDecimalText? SipperDecimalText = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AutoSamplerDecimalText? AutoSamplerDecimalText = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PeltierDecimalText? PeltierDecimalText = null,
+    long? ExpectedLibraryVersion = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ValidateMethodDraftRequest(
@@ -249,7 +254,8 @@ public sealed record ValidateMethodDraftRequest(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PublishWavelengthScanMethodRequest(
     [property: JsonRequired] long ExpectedDraftVersion,
-    [property: JsonRequired] Guid RequestId);
+    [property: JsonRequired] Guid RequestId,
+    long? ExpectedLibraryVersion = null);
 
 public sealed record CreateWavelengthScanMethodResult(
     WavelengthScanMethodDetail? Method = null,
@@ -369,7 +375,7 @@ public interface IWavelengthScanMethods
     Task<WavelengthScanMethodDetail?> GetMethodAsync(Guid methodId, CancellationToken ct = default);
     Task<SaveWavelengthScanMethodDraftResult> SaveDraftAsync(Guid methodId, SaveMethodDraftRequest request, CancellationToken ct = default, string? updatedBy = null, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false);
     Task<MethodValidationResult?> ValidateMethodDraftAsync(Guid methodId, ValidateMethodDraftRequest? request = null, CancellationToken ct = default, MethodPreparationSupport preparationSupport = MethodPreparationSupport.None, bool allowPeakThresholdPair = false);
-    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null);
+    Task<PublishWavelengthScanMethodResult> PublishAsync(Guid methodId, PublishWavelengthScanMethodRequest request, CancellationToken ct = default, string? updatedBy = null, MethodVerifiedPrincipal? principal = null, Func<string, bool>? validateEquation = null);
     Task<WavelengthScanMethodRevision?> ReadPublishReceiptAsync(Guid requestId, MethodVerifiedPrincipal principal, CancellationToken ct = default);
     Task<IReadOnlyList<WavelengthScanMethodRevisionSummary>> ListPublishedRevisionsAsync(CancellationToken ct = default);
     Task<WavelengthScanMethodRevision?> GetRevisionAsync(Guid revisionId, CancellationToken ct = default);
@@ -380,8 +386,20 @@ public interface IWavelengthScanMethods
     Task<MethodLibraryResult<MethodFolderSummary>> MoveFolderAsync(Guid folderId, MoveMethodFolderRequest request, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> GetFolderDeleteImpactAsync(Guid folderId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodFolderDeleteImpact>> DeleteFolderAsync(Guid folderId, DeleteMethodFolderRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<bool> RestoreAsync(Guid id, RestoreMethodRequest request, string actor, CancellationToken ct);
+    Task<bool> DeleteUnpublishedAsync(Guid id, long expectedLibraryVersion, CancellationToken ct);
+    Task<bool> MoveManyAsync(MoveMethodsRequest request, string? actor, CancellationToken ct);
+    Task<bool> EditRevisionAsync(Guid id, EditRevisionRequest request, string? actor, CancellationToken ct);
+    Task<bool> DiscardDraftAsync(Guid id, DiscardDraftRequest request, string? actor, CancellationToken ct);
     Task<bool> IsMethodArchivedAsync(Guid methodId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodArchiveSource>> GetArchiveSourceAsync(Guid methodId, CancellationToken ct = default);
     Task<MethodLibraryResult<MethodArchiveReceipt>> ArchiveMethodAsync(Guid methodId, MethodArchiveVersion expected, string actor, CancellationToken ct = default);
     Task<MethodLibraryResult<WavelengthScanMethodSummary>> MoveMethodAsync(Guid methodId, MoveMethodRequest request, CancellationToken ct = default, string? updatedBy = null);
+    Task<MethodLifecycleTransitionResult> TransitionLifecycleAsync(
+        Guid methodId,
+        MethodLifecycleTransitionRequest request,
+        CancellationToken ct = default,
+        string? authenticatedActorName = null,
+        MethodVerifiedPrincipal? principal = null);
+    Task<IReadOnlyList<MethodLifecycleEvent>?> ListLifecycleEventsAsync(Guid methodId, CancellationToken ct = default);
 }

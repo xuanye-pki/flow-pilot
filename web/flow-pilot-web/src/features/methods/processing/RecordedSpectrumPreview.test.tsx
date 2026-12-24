@@ -229,7 +229,8 @@ describe('Recorded spectrum preview', () => {
       }
       await renderAndCalculate({ steps: [fixture.step] });
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent(result.retainsRaw ? `${fixture.step.name}: ${result.message}` : result.message);
+      const labels: Record<string, string> = { Interpolate: 'Interpolate', ConvertY: 'Convert Y', PeakTable: 'Peak Table' };
+      expect(alert).toHaveTextContent(result.retainsRaw ? `${labels[fixture.step.type]}: ${result.message}` : result.message);
       if (result.retainsRaw) {
         expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: fixture.xUnit, yUnit: fixture.yUnit });
       } else {
@@ -376,8 +377,9 @@ describe('Recorded spectrum preview', () => {
 
       http.POST.mockResolvedValueOnce({ data: preview });
       await calc(user);
-      expect(group(firstId)).toHaveTextContent('Renamed after preview');
-      expect(group(secondId)).toHaveTextContent('Repeated reference');
+      expect(group(firstId)).not.toHaveTextContent('Renamed after preview');
+      expect(group(firstId)).toHaveTextContent('Verified reference: Difference');
+      expect(group(secondId)).toHaveTextContent('Verified reference: Difference');
     });
 
     it('does not imply verification for failed, empty, mismatched or out-of-scope evidence', async () => {
@@ -419,9 +421,64 @@ describe('Recorded spectrum preview', () => {
 
       http.POST.mockResolvedValueOnce({ data: { ...preview, references: [{ ...evidence[1], differenceFactor: null }] } });
       await calc(user);
-      expect(group(firstId)).toHaveTextContent('Repeated reference');
+      expect(group(firstId)).toHaveTextContent('Verified reference: Arithmetic');
       expect(group(firstId)).not.toHaveTextContent('Factor:');
     });
+  });
+
+  it('ignores a stale recorded preview response after switching steps', async () => {
+    const secondStep: ProcessingStep = {
+      ...steps[0],
+      id: '00000000-0000-4000-8000-000000000041',
+      name: 'Second step',
+    };
+    const bothSteps = [steps[0], secondStep];
+    let resolveFirst: (value: object) => void = () => {};
+    http.POST
+      .mockReturnValueOnce(new Promise((settle) => { resolveFirst = settle; }))
+      .mockResolvedValueOnce({
+        data: {
+          raw: vector.input,
+          output: [{ x: 500, y: 0.42 }],
+          xUnit: vector.xUnit,
+          yUnit: vector.yUnit,
+          rawOverlayCompatible: true,
+          issue: null,
+        },
+      });
+
+    const user = userEvent.setup();
+    const view = render(<RecordedSpectrumPreview ports={ports} steps={bothSteps} selectedId={steps[0].id} />);
+    await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+    await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+
+    await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
+
+    // Switch selected step while the first request is still pending
+    view.rerender(<RecordedSpectrumPreview ports={ports} steps={bothSteps} selectedId={secondStep.id} />);
+    const calcButton = screen.getByRole('button', { name: 'Calculate preview' });
+    expect(calcButton).toBeEnabled();
+
+    await user.click(calcButton);
+    const curve = () => JSON.parse(within(screen.getByRole('region', { name: 'Processed preview' })).getByRole('status').textContent!);
+    await screen.findByRole('region', { name: 'Processed preview' });
+    expect(curve().points).toEqual([{ x: 500, y: 0.42 }]);
+
+    // Late response from the first step arrives and must be ignored
+    resolveFirst({
+      data: {
+        raw: vector.input,
+        output: [{ x: 999, y: 9.99 }],
+        xUnit: vector.xUnit,
+        yUnit: vector.yUnit,
+        rawOverlayCompatible: true,
+        issue: null,
+      },
+    });
+    await Promise.resolve();
+    expect(curve().points).toEqual([{ x: 500, y: 0.42 }]);
   });
 
   it('has an explicit empty state without making a synthetic preview', async () => {

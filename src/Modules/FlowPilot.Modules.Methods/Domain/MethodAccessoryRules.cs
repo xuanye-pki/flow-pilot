@@ -9,7 +9,6 @@ internal static class MethodAccessoryRules
     {
         "Lambda 365+" or "Lambda 365" => [5, 8],
         MethodConfigurationRules.ScanModel => [8],
-        "Lambda 45" => [5, 6, 8, 9, 13],
         _ => [],
     };
 

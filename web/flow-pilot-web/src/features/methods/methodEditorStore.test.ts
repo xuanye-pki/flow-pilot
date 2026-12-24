@@ -399,7 +399,7 @@ describe('separate Formula working copy', () => {
     const original = a.store.getState().fields.processing!;
     const draft = () => a.store.getState().equationText!;
     a.beginEquationText('preProcessChain', first.id);
-    const name = second.name.toUpperCase();
+    const name = second.name!.toUpperCase();
     const variableName = second.parameters.variableName.toLowerCase();
     a.stageEquationText(draft(), { name, variableName });
     a.finishEquationText(draft(), true);
@@ -431,7 +431,7 @@ describe('separate Formula working copy', () => {
     a.beginEquationText('preProcessChain', first.id);
     for (const [field, value] of [['name', '\u0085'], ['name', 'n'.repeat(101)],
       ['variableName', '1variable'], ['variableName', 'Variable\n']] as const) {
-      a.stageEquationText(edit(), { name: legacy.name, variableName: legacy.parameters.variableName, [field]: value });
+      a.stageEquationText(edit(), { name: legacy.name ?? '', variableName: legacy.parameters.variableName, [field]: value });
       a.finishEquationText(edit(), true);
       expect(edit()).toMatchObject({ [field]: value, nameIssue: { field } });
       expect(working()).toBe(original);
@@ -595,10 +595,10 @@ describe('methodEditorStore', () => {
       return { source, sipper, accessories, sampleTemplate, configuration, wavelengthDecimalText, sipperDecimalText };
     }
 
-    it.each(['Lambda 365+', 'Lambda 45'])('preserves the verified disabled %s Sipper without weakening the precision gate', instrumentModel => {
+    it('preserves the disabled Lambda 365+ Sipper without weakening the precision gate', () => {
       const { source, sipper, configuration, accessories, sipperDecimalText } = fixture();
       const disabled = { ...sipper, enabled: false };
-      const config = { ...configuration, instrumentModel, accessories: { ...accessories, sipper: disabled } };
+      const config = { ...configuration, accessories: { ...accessories, sipper: disabled } };
       const dormant = { ...source, configuration: config };
       expect(readMethodLibraryClone(dormant)).toMatchObject({ configuration: config, sipperDecimalText });
       expect(readMethodLibraryClone({ ...dormant, sipperDecimalText: undefined })).toBeUndefined();
@@ -635,23 +635,16 @@ describe('methodEditorStore', () => {
       expect(source.configuration.sampleTemplate?.rows[0].sipper?.fillSecondsOverride).toBe('1.23000');
     });
 
-    it.each([
-      ['Lambda 45', false], ['Lambda 45', true], ['Lambda 365+', true],
-    ] as const)('copies the saved %s Sipper profile (with RPM: %s) without changing its companion', async (instrumentModel, hasRpm) => {
-      const { source, configuration, sipper, wavelengthDecimalText, sipperDecimalText } = fixture();
-      const { pumpSpeedRpm, ...timedSipper } = sipper;
-      const { pumpSpeedRpm: exactRpm, ...timings } = sipperDecimalText;
-      const exact = { ...timings, ...(hasRpm ? { pumpSpeedRpm: exactRpm } : {}) };
-      const settings = { ...timedSipper, ...(hasRpm ? { pumpSpeedRpm } : {}) };
-      const accessories = { sipper: settings,
-        ...(instrumentModel === 'Lambda 365+' ? { stirrer: { enabled: true, speed: 'Low', description: 'Saved profile' } } : {}) };
-      const config = { ...configuration, instrumentModel, accessories };
+    it('copies the saved Lambda 365+ Sipper profile with its exact RPM', async () => {
+      const { source, configuration, sipper, wavelengthDecimalText, sipperDecimalText: exact } = fixture();
+      const accessories = { sipper, stirrer: { enabled: true, speed: 'Low', description: 'Saved profile' } };
+      const config = { ...configuration, accessories };
       const detail = { ...source, configuration: config, sipperDecimalText: exact };
       const draft = readMethodLibraryClone(detail);
       expect(draft?.configuration).toEqual(config);
-      expect(readMethodLibraryClone({ ...detail, sipperDecimalText: hasRpm ? timings : { ...exact, delaySeconds: undefined } })).toBeUndefined();
+      expect(readMethodLibraryClone({ ...detail, sipperDecimalText: { ...exact, pumpSpeedRpm: undefined } })).toBeUndefined();
       expect(readMethodLibraryClone({ ...detail, configuration: { ...config, accessories: { ...accessories,
-        stirrer: { enabled: true, speed: instrumentModel === 'Lambda 45' ? 'Low' : 'Turbo' },
+        stirrer: { enabled: true, speed: 'Turbo' },
       } } })).toBeUndefined();
       const origin = { operation: 'Clone', sourceMethodId: detail.methodId, sourceDraftVersion: detail.draftVersion } as const;
       const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...detail, methodId: 'new', draftVersion: 1, origin });
@@ -1024,49 +1017,9 @@ describe('methodEditorStore', () => {
     },
   );
 
-  it('clones the active Lambda 45 Routine wavelength fixture without changing its precise override', async () => {
-    const waveId = crypto.randomUUID();
-    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    const sample = { ...row, targetTemperatureCOverride: '37.123456789012345678901230000' };
-    const peltier = { enabled: true, kind: 'Routine', targetTemperatureC: -4,
-      routine: { temperatureControl: true, externalProbe: false } };
-    const exact = { targetTemperatureC: '-4.000000000000000000000000001' };
-    const config = { methodType: 'WavelengthProgram' as const, schemaVersion: 1, instrumentModel: 'Lambda 45',
-      wavelengths: [{ id: waveId, wavelengthNm: 270 }], sampleTemplate: { ...template, rows: [sample] }, accessories: { peltier } };
-    const source: WavelengthScanMethodDetail = { ...makeMethodDetail(), methodType: 'WavelengthProgram', acquisitionType: null,
-      draftVersion: 2, configuration: config, wavelengthDecimalText: [{ id: waveId, text: '270' }], peltierDecimalText: exact };
-    type Accessories = NonNullable<WavelengthScanMethodDetail['configuration']['accessories']>;
-    const withAccessories = (accessories: Accessories) => ({ ...source, configuration: { ...config, accessories } });
-    for (const refused of [
-      { ...source, wavelengthDecimalText: undefined }, { ...source, peltierDecimalText: undefined },
-      { ...source, peltierDecimalText: { targetTemperatureC: '-5' } },
-      { ...source, configuration: { ...config, instrumentModel: 'Lambda 365+' } },
-      { ...source, configuration: { ...config, processing: { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] } } },
-      withAccessories({ peltier: { ...peltier, enabled: false } }),
-      withAccessories({ peltier: { ...peltier, routine: { ...peltier.routine, temperatureControl: false } } }),
-      withAccessories({ peltier: { ...peltier, routine: { ...peltier.routine, externalProbe: true } } }),
-      withAccessories({ peltier: { ...peltier, ptck: { predicted: false } } }),
-      withAccessories({ peltier, linearCellChanger: { enabled: false, slotCount: 6, enabledSlots: [], autozeroEveryCell: false } }),
-      { ...withAccessories({ peltier: { ...peltier, targetTemperatureC: undefined } }), peltierDecimalText: undefined },
-    ]) expect(readMethodLibraryClone(refused)).toBeUndefined();
-
-    const draft = readMethodLibraryClone(source);
-    expect(draft?.peltierDecimalText).toEqual(exact);
-    const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
-    const copy = { ...source, methodId: 'routine-copy', draftVersion: 1, origin };
-    const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(copy);
-    const controller = createMethodEditorController({ ...draft!, name: 'Routine clone', origin }, {
-      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
-      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
-    await controller.load();
-    expect(controller.store.getState().fields.sampleTemplate?.rows[0]).toEqual(sample);
-    expect(controller.store.getState().fields.sampleTemplate?.rows[0]).not.toBe(sample);
-    expect(create).not.toHaveBeenCalled();
-    expect(await controller.saveDraft()).toBe(true);
-    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin, peltierDecimalText: exact,
-      configuration: expect.objectContaining({ sampleTemplate: config.sampleTemplate, accessories: config.accessories }),
-    }));
+  it('rejects Lambda 45 as a clone source even without accessories', () => {
+    const source = makeMethodDetail();
+    expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration, instrumentModel: 'Lambda 45' } })).toBeUndefined();
   });
 
   it('keeps Format Table local, blocks method commands beforehand, and applies one exact undo record', async () => {
@@ -1101,6 +1054,29 @@ describe('methodEditorStore', () => {
     controller.session.undo?.();
     expect(controller.store.getState().fields.sampleTemplate).toBe(existing);
     expect(controller.session.closeState()).toBe('clean');
+  });
+
+  it('prunes stale concentration on a mode-only change and restores it on undo', async () => {
+    const source = makeMethodDetail();
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const factor = { columnId: 'factor', hidden: true };
+    const existing = { ...template, preparationMode: 'DissolvedSolid',
+      display: { columns: [{ columnId: 'concentration' }, factor] } };
+    source.configuration.sampleTemplate = existing;
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    expect(controller.openFormatTable()).toBe(true);
+    controller.setFormatTableDirty(true);
+    expect(controller.finishFormatTable(undefined, undefined, undefined, { preparationMode: 'Dilution' })).toBe(true);
+    expect(controller.store.getState().fields.sampleTemplate).toEqual({
+      ...existing, preparationMode: 'Dilution', display: { columns: [factor] },
+    });
+    controller.session.undo?.();
+    expect(controller.store.getState().fields.sampleTemplate).toEqual(existing);
   });
 
   it('opens Format for the exact current issue editSeq but refuses a target invalidated by an inline edit', async () => {
@@ -2585,7 +2561,7 @@ describe('methodEditorStore', () => {
     }] };
     const source: WavelengthScanMethodDetail = {
       ...makeMethodDetail(), methodType: 'ThermalDenaturation', draftVersion: 6, acquisitionType: null, thermalDecimalText: exact,
-      configuration: { methodType: 'ThermalDenaturation', instrumentModel: 'Lambda 45', schemaVersion: 1, wavelengthNm: 260.125,
+      configuration: { methodType: 'ThermalDenaturation', instrumentModel: 'Lambda 365', schemaVersion: 1, wavelengthNm: 260.125,
         ramp: [{ id, startTemperatureC: 25, targetTemperatureC: 95, rampRateCPerMin: 2.375, intervalTemperatureC: 1,
           toleranceTemperatureC: 0.2, waitSeconds: 30.625, holdSeconds: 1e-28, cycles: 1 }] },
     };
@@ -2601,7 +2577,7 @@ describe('methodEditorStore', () => {
     const controller = createMethodEditorController({ ...cloned!, origin, name: 'Thermal copy' }, api);
     await controller.load();
     const local = controller.store.getState();
-    expect(local).toMatchObject({ methodId: '', loadState: 'ready', detail: { configuration: { instrumentModel: 'Lambda 45' } },
+    expect(local).toMatchObject({ methodId: '', loadState: 'ready', detail: { configuration: { instrumentModel: 'Lambda 365' } },
       fields: { thermalWavelengthInput: exact.wavelengthNm, thermalRows: [{ id, savedSeconds: {
         waitSeconds: exact.ramp[0].waitSeconds, holdSeconds: exact.ramp[0].holdSeconds,
       } }] } });
@@ -3027,7 +3003,7 @@ describe('methodEditorStore', () => {
     controller.setField('startWavelengthInput', '710');
     resolveReplay(revision);
     expect(await replay).toEqual(revision);
-    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String)]);
+    expect(publish.mock.calls[0]).toEqual([draft.methodId, 1, expect.any(String), draft.libraryVersion]);
     expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0]);
     expect(controller.store.getState().detail?.draftVersion).toBe(1);
     expect(controller.store.getState().fields.startWavelengthInput).toBe('710');

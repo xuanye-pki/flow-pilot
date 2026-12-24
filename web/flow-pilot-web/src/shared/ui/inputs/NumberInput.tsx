@@ -2,7 +2,7 @@ import { useState } from 'react';
 import InputAdornment from '@mui/material/InputAdornment';
 import OutlinedInput, { outlinedInputClasses } from '@mui/material/OutlinedInput';
 import { typography } from '../../tokens/designTokens';
-import { FormField } from '../forms/FormLayout';
+import { FormField } from '../form';
 import { formControlSx } from '../forms/formStyles';
 import type { FieldProps } from './FieldProps';
 import { numberIssueText, parseNumberDraft, type NumberRules } from './numberDraft';

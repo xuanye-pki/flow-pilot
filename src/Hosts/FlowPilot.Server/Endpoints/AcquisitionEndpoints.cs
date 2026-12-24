@@ -12,6 +12,7 @@ namespace FlowPilot.Server.Endpoints;
 
 public static class AcquisitionEndpoints
 {
+    internal const string MultiSampleAcquisitionNotSupportedCode = "MultiSampleAcquisitionNotSupported";
     private const string RecoveryConfirmationRequiredMessage = "存在待人工核对确认的操作，请先前往「状态与恢复」完成确认。";
     private const string ServerGateClosedMessage = "服务端采集准入闸门未打开。";
 
@@ -92,9 +93,16 @@ public static class AcquisitionEndpoints
                             ct).ConfigureAwait(false);
                         if (!check.IsCompatible)
                         {
-                            var reason = check.CompatibilityIssues.FirstOrDefault()?.Message
+                            var multiSampleIssue = check.CompatibilityIssues.FirstOrDefault(
+                                i => i.Code == MultiSampleAcquisitionNotSupportedCode);
+                            var onlyMultiSample = multiSampleIssue is not null &&
+                                check.CompatibilityIssues.All(i => i.Code == MultiSampleAcquisitionNotSupportedCode);
+                            var errorCode = onlyMultiSample ? MultiSampleAcquisitionNotSupportedCode : "MethodIncompatible";
+                            var reason = (onlyMultiSample
+                                ? multiSampleIssue!.Message
+                                : check.CompatibilityIssues.FirstOrDefault()?.Message)
                                 ?? "所选方法修订与当前仪器或配置不兼容。";
-                            return Results.BadRequest(new ApiErrorResponse("MethodIncompatible", reason));
+                            return Results.BadRequest(new ApiErrorResponse(errorCode, reason));
                         }
 
                         // The process gate can close before the DeviceHost and persisted instrument checks reflect it.
@@ -1325,6 +1333,8 @@ public static class AcquisitionEndpoints
             }
         }
 
+        EvaluateSampleTemplateCompatibility(frozen.SampleTemplate, issues);
+
         // Allow peak threshold pairs here so ValidateDraft continues checking the rest of the frozen configuration
         // without duplicating or short-circuiting the MethodPeakThresholdsExecutionUnavailable issue above.
         var frozenValidation = methods.ValidateDraft(
@@ -1338,6 +1348,46 @@ public static class AcquisitionEndpoints
             {
                 issues.Add(new MethodCompatibilityIssueHttpDto(issue.Code, issue.Message, issue.Field));
             }
+        }
+    }
+
+    internal static void EvaluateSampleTemplateCompatibility(
+        MethodSampleTemplate? template,
+        List<MethodCompatibilityIssueHttpDto> issues)
+    {
+        if (template is null) return;
+
+        if (template.Rows is { Count: > 1 })
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                MultiSampleAcquisitionNotSupportedCode,
+                $"独立单次扫描采集不支持多样品表运行（当前包含 {template.Rows.Count} 行样品），不能自动退化为单次扫描。",
+                "configuration.sampleTemplate.rows"));
+        }
+
+        if (template.ReplicatesPerSample is > 1)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                MultiSampleAcquisitionNotSupportedCode,
+                $"独立单次扫描采集不支持重复测定（replicatesPerSample={template.ReplicatesPerSample}），不能自动退化为单次扫描。",
+                "configuration.sampleTemplate.replicatesPerSample"));
+        }
+
+        if (template.FormatSettings is { } fmt &&
+            (fmt.ControlAtStart == true || fmt.ControlAtEnd == true || fmt.ControlEveryRows is not null))
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                MultiSampleAcquisitionNotSupportedCode,
+                "独立单次扫描采集不支持自动插入控制样配置（controlAtStart / controlEveryRows / controlAtEnd），不能自动退化为单次扫描。",
+                "configuration.sampleTemplate.formatSettings"));
+        }
+
+        if (template.Rows?.Any(r => r?.Type == "Control") == true)
+        {
+            issues.Add(new MethodCompatibilityIssueHttpDto(
+                MultiSampleAcquisitionNotSupportedCode,
+                "独立单次扫描采集不支持控制样（Control）行运行，不能自动退化为单次扫描。",
+                "configuration.sampleTemplate.rows"));
         }
     }
 

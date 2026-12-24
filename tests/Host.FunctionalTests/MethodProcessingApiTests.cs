@@ -2,20 +2,25 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Tests.Host;
 
 public sealed partial class MethodApiTests
 {
-    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn) => new()
+    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn)
     {
-        ["id"] = id,
-        ["type"] = type,
-        ["name"] = type,
-        ["enabled"] = true,
-        ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
-        ["parameters"] = new JsonObject(),
-    };
+        var step = new JsonObject
+        {
+            ["id"] = id,
+            ["type"] = type,
+            ["enabled"] = true,
+            ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
+            ["parameters"] = new JsonObject(),
+        };
+        if (type == "Equation") step["name"] = type;
+        return step;
+    }
 
     private static JsonObject WithProcessing(JsonObject configuration, JsonArray pre, JsonArray? post = null)
     {
@@ -78,13 +83,8 @@ public sealed partial class MethodApiTests
 
         var historyUrl = $"{draftUrl}/processing-revisions";
         var newRevision = processingOnly["processingRevision"]!.GetValue<string>();
-        var historical = (await reopener.GetFromJsonAsync<JsonObject>($"{historyUrl}/{revision}"))!;
-        var historicalSteps = historical["configuration"]!["preProcessChain"]!.AsArray();
-        Assert.Equal(revision, historical["revision"]!.GetValue<string>());
-        Assert.Equal(1, historical["firstSavedDraftVersion"]!.GetValue<int>());
-        Assert.Equal(new[] { smoothId, derivativeId }, historicalSteps.Select(step => step!["id"]!.GetValue<Guid>()));
-        Assert.Equal(smoothId, historicalSteps[1]!["dependsOn"]![0]!.GetValue<Guid>());
-        Assert.Equal("9", historicalSteps[0]!["parameters"]!["width"]!.GetValue<string>());
+        using var stale = await reopener.GetAsync($"{historyUrl}/{revision}");
+        Assert.Equal(HttpStatusCode.NotFound, stale.StatusCode);
         var newer = (await reopener.GetFromJsonAsync<JsonObject>($"{historyUrl}/{newRevision}"))!;
         Assert.Equal(3, newer["firstSavedDraftVersion"]!.GetValue<int>());
         Assert.Equal("11", newer["configuration"]!["preProcessChain"]![0]!["parameters"]!["width"]!.GetValue<string>());
@@ -97,13 +97,16 @@ public sealed partial class MethodApiTests
         using var revert = await client.PutAsJsonAsync($"{draftUrl}/draft", new { expectedDraftVersion = 3, name, configuration });
         Assert.Equal(HttpStatusCode.OK, revert.StatusCode);
         Assert.Equal(revision, (await revert.Content.ReadFromJsonAsync<JsonObject>())!["processingRevision"]!.GetValue<string>());
-        Assert.True(JsonNode.DeepEquals(historical, await reopener.GetFromJsonAsync<JsonObject>($"{historyUrl}/{revision}")));
-        Assert.True(JsonNode.DeepEquals(newer, await reopener.GetFromJsonAsync<JsonObject>($"{historyUrl}/{newRevision}")));
-
         using var publish = await client.PostAsJsonAsync($"{draftUrl}/revisions", new { expectedDraftVersion = 4, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publish.StatusCode);
-        Assert.Equal("MethodProcessingExecutionUnavailable", (await publish.Content.ReadFromJsonAsync<JsonObject>())!["issues"]![0]!["code"]!.GetValue<string>());
-        Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
+        Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
+        var active = (await publish.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(active["parameters"]);
+        var frozenUrl = $"{historyUrl}/{active["revisionId"]!.GetValue<Guid>()}";
+        var frozen = (await client.GetFromJsonAsync<JsonObject>(frozenUrl))!;
+        var steps = frozen["configuration"]!["preProcessChain"]!.AsArray();
+        Assert.Equal(new[] { smoothId, derivativeId }, steps.Select(step => step!["id"]!.GetValue<Guid>()));
+        Assert.Equal(smoothId, steps[1]!["dependsOn"]![0]!.GetValue<Guid>());
+        Assert.Equal("9", steps[0]!["parameters"]!["width"]!.GetValue<string>());
 
         smooth["enabled"] = false;
         derivative["enabled"] = false;
@@ -113,19 +116,16 @@ public sealed partial class MethodApiTests
         using var publishInactive = await client.PostAsJsonAsync($"{draftUrl}/revisions", new { expectedDraftVersion = 5, requestId = Guid.NewGuid() });
         Assert.Equal(HttpStatusCode.Created, publishInactive.StatusCode);
         var inactivePublication = (await publishInactive.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Equal(inactiveRevision, inactivePublication["publication"]!["processingRevision"]!.GetValue<string>());
+        Assert.Equal(2, inactivePublication["revisionNumber"]!.GetValue<int>());
         Assert.Null(inactivePublication["publication"]!["processingAlgorithmVersion"]);
         Assert.True(JsonNode.DeepEquals(configuration["processing"], inactivePublication["publication"]!["configuration"]!["processing"]));
 
         configuration["processing"]!["preProcessChain"] = new JsonArray();
         using var clear = await client.PutAsJsonAsync($"{draftUrl}/draft", new { expectedDraftVersion = 5, name, configuration });
         Assert.Equal(HttpStatusCode.OK, clear.StatusCode);
-        var cleared = (await clear.Content.ReadFromJsonAsync<JsonObject>())!["processingRevision"]!.GetValue<string>();
-        Assert.NotEqual(inactiveRevision, cleared);
-        var clearedHistory = (await reopener.GetFromJsonAsync<JsonObject>($"{historyUrl}/{cleared}"))!;
-        Assert.Empty(clearedHistory["configuration"]!["preProcessChain"]!.AsArray());
-        var oldPublished = (await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{inactivePublication["revisionId"]!.GetValue<Guid>()}"))!;
-        Assert.Equal(inactiveRevision, oldPublished["publication"]!["processingRevision"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(frozen, await reopener.GetFromJsonAsync<JsonObject>(frozenUrl)));
+        var oldPublished = await client.GetFromJsonAsync<JsonObject>($"{RevisionsUrl}/{inactivePublication["revisionId"]!.GetValue<Guid>()}");
+        Assert.True(JsonNode.DeepEquals(inactivePublication, oldPublished));
     }
 
     [Theory]
@@ -224,5 +224,26 @@ public sealed partial class MethodApiTests
         var reopened = (await client.GetFromJsonAsync<JsonObject>(url))!;
         Assert.True(JsonNode.DeepEquals(configuration, reopened["configuration"]));
         Assert.Equal(saved["processingRevision"]!.GetValue<string>(), reopened["processingRevision"]!.GetValue<string>());
+    }
+}
+
+public sealed class MethodProcessingContractTests
+{
+    [Theory]
+    [InlineData("Smooth", null)]
+    [InlineData("Equation", "Custom")]
+    public void OnlyEquationsKeepProcessingNames(string type, string? expected)
+    {
+        var payload = JsonSerializer.SerializeToNode(new
+        {
+            id = Guid.NewGuid(), type, name = "Custom", enabled = true, dependsOn = Array.Empty<Guid>(), parameters = new { },
+        });
+        var step = payload.Deserialize<MethodProcessingStep>(JsonSerializerOptions.Web)!;
+        var saved = JsonSerializer.SerializeToNode(step, JsonSerializerOptions.Web)!.AsObject();
+        Assert.Equal(expected, step.Name);
+        Assert.Equal(expected is not null, saved.ContainsKey("name"));
+        Assert.Equal(expected, saved["name"]?.GetValue<string>());
+        if (expected is null)
+            Assert.Null(saved.Deserialize<MethodProcessingStep>(JsonSerializerOptions.Web)!.Name);
     }
 }

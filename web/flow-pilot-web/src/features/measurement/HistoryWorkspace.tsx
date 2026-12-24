@@ -1,7 +1,7 @@
+import { FormTextField } from '../../shared/ui/form';
 import { useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import TextField from '@mui/material/TextField';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { ClientSideRowModelModule, type ColDef, type ICellRendererParams } from 'ag-grid-community';
 import { AgGridReact } from 'ag-grid-react';
@@ -73,7 +73,7 @@ export function HistoryWorkspace({ runtime, open, dense, visible }: {
     {runtime.historyError && <Alert severity="warning">{t('history.unavailable', { error: runtime.historyError })}</Alert>}
     <section className="wb-history">
       <div className="wb-section-head"><p>{t('history.loadedCount', { loaded: runtime.acquisitions.length, total: runtime.totalCount })}</p>
-        <TextField label={t('history.searchLabel')} value={search} onChange={(event) => setSearch(event.target.value)} />
+        <FormTextField label={t('history.searchLabel')} value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
       {rows.length ? <div className="wb-grid" aria-label={t('history.gridAriaLabel')}>
         {visible && <AgGridReact modules={modules} theme={gridTheme} rowData={rows} columnDefs={columns}

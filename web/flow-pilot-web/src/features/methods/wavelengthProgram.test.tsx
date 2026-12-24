@@ -64,7 +64,13 @@ describe('discrete wavelength editor', () => {
       expect(estimate).toHaveTextContent('Estimated points: —');
       expect(estimate).toHaveTextContent('Reference single-run time: —');
       expect(screen.queryByRole('img', { name: /Discrete wavelength preview/u })).not.toBeInTheDocument();
-      expect(screen.getByRole('alert')).toBeVisible();
+      const previewHint = screen.getByText('Enter complete, valid discrete wavelengths to show preview.');
+      expect(previewHint.closest('[role="alert"]')).toBeVisible();
+      if (rows.length === 0) {
+        const batch = screen.getByRole('textbox', { name: 'Add or paste wavelengths (nm)' });
+        expect(batch).toBeInvalid();
+        expect(batch).toHaveAccessibleDescription('Enter 1 to 1,000 discrete wavelengths.');
+      }
     }
 
     const third = [{ id: 'new', input: '500.0000000000000000001' }, ...bcaRows];

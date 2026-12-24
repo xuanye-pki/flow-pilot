@@ -1,5 +1,6 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { List, ListItemButton, Paper, TextField } from '@mui/material';
+import { List, ListItemButton, Paper } from '@mui/material';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { typography } from '../../../shared/tokens/designTokens';
 import type { components } from '../../../infrastructure/http/generated/schema';
@@ -104,7 +105,7 @@ export function EquationOperandEditor({ text, operands, functions, fieldError, e
   }
 
   return <>
-    <TextField fullWidth multiline minRows={rows} maxRows={8} size="small" label="Formula" inputRef={input}
+    <FormTextField fullWidth multiline minRows={rows} maxRows={8} size="small" label="Formula" inputRef={input}
       value={text} disabled={disabled} autoFocus={autoFocus}
       onChange={(event) => {
         const value = event.target.value;

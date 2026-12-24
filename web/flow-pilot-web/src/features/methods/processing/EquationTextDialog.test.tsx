@@ -32,7 +32,7 @@ function fixture(
   const draft: EquationTextDraft = {
     chain, step, configuration,
     methodId: 'method', editSeq: 0, draftVersion: 1, processingRevision: null,
-    name: step.name, variableName: step.parameters.variableName ?? '', originalText: text, text,
+    name: step.name ?? '', variableName: step.parameters.variableName ?? '', originalText: text, text,
     operands: step.equation.operands, visible: true,
   };
   const finish = vi.fn();
@@ -268,6 +268,7 @@ describe('Equation Studio panels', () => {
     const { user, modal, finish } = fixture();
     const editor = modal().getByRole('textbox', { name: 'Formula' });
     expect(screen.getByRole('dialog', { name: 'Equation Studio · Equation' })).toBeVisible();
+    expect(modal().getByRole('textbox', { name: 'Equation name' })).toHaveValue('Equation');
     expect(modal().getByRole('region', { name: 'Variables' })).toBeVisible();
     expect(modal().getByRole('region', { name: 'Output and results' })).toBeVisible();
     await user.type(modal().getByRole('textbox', { name: 'Search variables' }), 'nothing');
@@ -352,7 +353,7 @@ describe('Equation Studio panels', () => {
       methodType: 'ScanningQuant', chain: 'postProcessChain', preProcessChain: [preStep],
     });
     const earlier = within(modal().getByRole('region', { name: 'Earlier steps' }));
-    expect(earlier.getByRole('button', { name: 'Baseline smooth' })).toBeDisabled();
+    expect(earlier.getByRole('button', { name: 'Smooth' })).toBeDisabled();
   });
 });
 

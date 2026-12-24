@@ -1,5 +1,6 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
@@ -160,7 +161,7 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
       <Typography id={functionsTitleId} component="h3" variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
         Function Library{catalog && ` (${visibleFunctions?.length ?? 0} / ${catalog.functions.length})`}
       </Typography>
-      {catalog && <TextField size="small" placeholder="e.g., Yval, Area" value={functionSearch}
+      {catalog && <FormTextField size="small" placeholder="e.g., Yval, Area" value={functionSearch}
         onChange={(event) => setFunctionSearch(event.target.value)}
         slotProps={{ htmlInput: { 'aria-label': 'Search functions' } }} sx={(theme) => ({ ...formControlSx(theme), width: 165 })} />}
     </Stack>
@@ -217,13 +218,13 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
         </Alert>}
         {!catalog && !catalogError && <Typography role="status" variant="body2">Loading functions…</Typography>}
         {catalog && <Stack direction="row" spacing={1} sx={{ my: 1, alignItems: 'center' }}>
-          <TextField fullWidth size="small" autoFocus label="Search functions" value={functionSearch}
+          <FormTextField fullWidth size="small" autoFocus label="Search functions" value={functionSearch}
             onChange={(event) => setFunctionSearch(event.target.value)} sx={formControlSx} />
-          <TextField select size="small" label="Category" value={functionCategory}
+          <FormTextField select size="small" label="Category" value={functionCategory}
             onChange={(event) => setFunctionCategory(event.target.value)} sx={{ ...formControlSx, minWidth: 144 }}>
             <MenuItem value="">All categories</MenuItem>
             {catalogCategories.map((category) => <MenuItem key={category} value={category}>{category}</MenuItem>)}
-          </TextField>
+          </FormTextField>
         </Stack>}
         {catalog && allowInsert && !functionTarget && <Alert severity="info" sx={{ mb: 1 }}>
           Reopen Functions to insert into the current Formula.

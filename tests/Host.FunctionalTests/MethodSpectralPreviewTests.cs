@@ -237,7 +237,11 @@ public sealed partial class MethodAcquisitionEndToEndTests
         var transformRevision = transformDetail["processingRevision"]!.GetValue<string>();
         using var publication = await client.PostAsJsonAsync($"/api/methods/{transformMethodId:D}/revisions", new
             { expectedDraftVersion = 1, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, publication.StatusCode);
+        var publishedTransform = (await publication.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(publishedTransform["parameters"]);
+        Assert.Null(publishedTransform["acquisitionType"]);
+        var transformPublishedRevisionId = publishedTransform["revisionId"]!.GetValue<Guid>();
 
         var beforeTransform = await ReadPreviewAsync(client, transformSteps);
         Assert.Null(beforeTransform["issue"]);
@@ -538,8 +542,11 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.True(JsonNode.DeepEquals(beforeReference, await ReadPreviewAsync(newClient, referenceHistory["configuration"]!["preProcessChain"])));
         Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
         Assert.Equal(referenceBytes, await newClient.GetByteArrayAsync($"/api/acquisitions/{referenceAcquisition:D}/sp"));
-        var transformHistory = await newClient.GetFromJsonAsync<JsonObject>(
+        using var consumedTransformDraft = await newClient.GetAsync(
             $"/api/methods/{transformMethodId:D}/processing-revisions/{transformRevision}");
+        Assert.Equal(HttpStatusCode.NotFound, consumedTransformDraft.StatusCode);
+        var transformHistory = await newClient.GetFromJsonAsync<JsonObject>(
+            $"/api/methods/{transformMethodId:D}/processing-revisions/{transformPublishedRevisionId:D}");
         Assert.True(JsonNode.DeepEquals(transformConfig["processing"], transformHistory!["configuration"]));
         Assert.True(JsonNode.DeepEquals(beforeTransform, await ReadPreviewAsync(newClient, transformHistory["configuration"]!["preProcessChain"])));
         Assert.Equal(rawBefore, await newClient.GetByteArrayAsync(rawPath));
@@ -599,7 +606,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.Null(response["peakTable"]);
     }
 
-    private sealed record PeakPairFixture(Guid MethodId, string LegacyRevision, string PairRevision, Guid StepId, JsonObject Expected);
+    private sealed record PeakPairFixture(Guid MethodId, string LegacyRevision, string LegacyDraftRevision, string PairRevision, Guid StepId, JsonObject Expected);
 
     private static async Task<PeakPairFixture> ExercisePeakThresholdPairDraftAsync(HttpClient client)
     {
@@ -620,7 +627,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         {
             ["preProcessChain"] = new JsonArray(new JsonObject
             {
-                ["id"] = stepId, ["type"] = "PeakTable", ["name"] = "Peak Table",
+                ["id"] = stepId, ["type"] = "PeakTable",
                 ["enabled"] = false, ["dependsOn"] = new JsonArray(),
                 ["parameters"] = new JsonObject { ["threshold"] = "9.00000000000000000001" },
             }),
@@ -644,6 +651,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         using var legacyPublish = await SendPeakPairAsync(client, HttpMethod.Post, publishPath,
             new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 });
         Assert.Equal(HttpStatusCode.Created, legacyPublish.StatusCode);
+        var legacyPublishedRevision = (await legacyPublish.Content.ReadFromJsonAsync<JsonObject>())!["revisionId"]!.GetValue<Guid>().ToString("D");
 
         var paired = (JsonObject)legacy.DeepClone();
         Parameters(paired)[MethodPeakThresholdPair.AbsorbanceKey] = "1e-5";
@@ -688,11 +696,6 @@ public sealed partial class MethodAcquisitionEndToEndTests
             new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 });
         // A fresh command against the former revision is stale; an actual old receipt replay remains unaffected.
         await AssertPeakPairClientRequiredAsync(unawareStalePublish);
-        using var awarePublish = await SendPeakPairAsync(client, HttpMethod.Post, publishPath,
-            new { requestId = Guid.NewGuid(), expectedDraftVersion = 2 }, supportsPair: true);
-        Assert.Equal(HttpStatusCode.BadRequest, awarePublish.StatusCode);
-        await AssertPeakPairIssueAsync(awarePublish, "MethodPeakThresholdsExecutionUnavailable", "configuration.processing");
-
         foreach (var operation in new[] { "Clone", "SaveAs" })
         {
             var origin = new { operation, sourceMethodId = methodId, sourceDraftVersion = 2 };
@@ -713,7 +716,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         using var historicalLegacyCopy = await SendPeakPairAsync(client, HttpMethod.Post, methods,
             new { requestId = Guid.NewGuid(), name = "Historical legacy copy", configuration = legacy,
                 origin = new { operation = "SaveAs", sourceMethodId = methodId, sourceDraftVersion = 1 } });
-        Assert.True(historicalLegacyCopy.StatusCode == HttpStatusCode.Created, await historicalLegacyCopy.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, historicalLegacyCopy.StatusCode);
 
         var dormant = (JsonObject)paired.DeepClone();
         Parameters(dormant)["threshold"] = "1e-";
@@ -724,6 +727,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.Equal("1e-", (string?)Parameters(dormantDetail["configuration"]!.AsObject())["threshold"]);
 
         var requestId = Guid.NewGuid();
+        var pairedSnapshot = (JsonObject)paired.DeepClone();
         using var createdPair = await SendPeakPairAsync(client, HttpMethod.Post, methods,
             new { requestId, name = "Separate Peak thresholds create", configuration = paired }, supportsPair: true);
         Assert.Equal(HttpStatusCode.Created, createdPair.StatusCode);
@@ -738,7 +742,15 @@ public sealed partial class MethodAcquisitionEndToEndTests
             new { requestId, name = "Separate Peak thresholds create", configuration = paired }, supportsPair: true);
         Assert.Equal(HttpStatusCode.Conflict, replayMismatch.StatusCode);
         Assert.Equal("MethodCreateRequestConflict", (string?)(await replayMismatch.Content.ReadFromJsonAsync<JsonObject>())!["code"]);
-        return new(methodId, legacyRevision, pairRevision, stepId, (JsonObject)PeakStep(v2["configuration"]!.AsObject()).DeepClone());
+        var createdPairId = first["methodId"]!.GetValue<Guid>();
+        using var awarePublish = await SendPeakPairAsync(client, HttpMethod.Post, $"{methods}/{createdPairId:D}/revisions",
+            new { requestId = Guid.NewGuid(), expectedDraftVersion = 1 }, supportsPair: true);
+        Assert.Equal(HttpStatusCode.Created, awarePublish.StatusCode);
+        var publishedPaired = (await awarePublish.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(publishedPaired["parameters"]);
+        Assert.Null(publishedPaired["acquisitionType"]);
+        Assert.True(JsonNode.DeepEquals(PeakStep(pairedSnapshot), PeakStep(publishedPaired["configuration"]!.AsObject())));
+        return new(methodId, legacyPublishedRevision, legacyRevision, pairRevision, stepId, (JsonObject)PeakStep(v2["configuration"]!.AsObject()).DeepClone());
     }
 
     private static async Task AssertPeakThresholdPairDraftAfterRestartAsync(HttpClient client, PeakPairFixture fixture)
@@ -756,6 +768,9 @@ public sealed partial class MethodAcquisitionEndToEndTests
         Assert.Equal(HttpStatusCode.OK, historicalPair.StatusCode);
         var paired = (await historicalPair.Content.ReadFromJsonAsync<JsonObject>())!;
         Assert.True(JsonNode.DeepEquals(fixture.Expected, paired["configuration"]!["preProcessChain"]![0]));
+        using var supersededDraft = await SendPeakPairAsync(client, HttpMethod.Get,
+            $"{detailPath}/processing-revisions/{fixture.LegacyDraftRevision}");
+        Assert.Equal(HttpStatusCode.NotFound, supersededDraft.StatusCode);
         using var historicalLegacy = await SendPeakPairAsync(client, HttpMethod.Get,
             $"{detailPath}/processing-revisions/{fixture.LegacyRevision}");
         Assert.Equal(HttpStatusCode.OK, historicalLegacy.StatusCode);
@@ -872,7 +887,9 @@ public sealed partial class MethodAcquisitionEndToEndTests
             await verify.OpenAsync();
             Assert.Equal(settings.Database, await verify.ExecuteScalarAsync<string>("SELECT current_database();"));
             Assert.Equal(settings.Username, await verify.ExecuteScalarAsync<string>("SELECT current_user;"));
-            Assert.Equal("127.0.0.1", await verify.ExecuteScalarAsync<string>("SELECT host(inet_server_addr());"));
+            var cluster = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES_CLUSTER_ID");
+            Assert.False(string.IsNullOrWhiteSpace(cluster));
+            Assert.Equal(cluster, await verify.ExecuteScalarAsync<string>("SELECT system_identifier::text FROM pg_control_system();"));
             Assert.Equal(0, await verify.ExecuteScalarAsync<int>("""
                 SELECT count(*) FROM pg_catalog.pg_tables
                 WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
@@ -973,5 +990,5 @@ public sealed partial class MethodAcquisitionEndToEndTests
     }
 
     private static object Step(Guid id, string type, Guid[] dependsOn, Dictionary<string, string> parameters) =>
-        new { id, type, name = type, enabled = true, dependsOn, parameters };
+        new { id, type, enabled = true, dependsOn, parameters };
 }

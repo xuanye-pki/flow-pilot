@@ -46,14 +46,13 @@ public sealed partial class MethodApiTests
         Assert.Equal(cooling["id"]!.GetValue<Guid>(), after["configuration"]!["ramp"]![0]!["id"]!.GetValue<Guid>());
         Assert.Equal(30.625m, after["configuration"]!["ramp"]![0]!["waitSeconds"]!.GetValue<decimal>());
         Assert.Equal(.98m, after["configuration"]!["ramp"]![0]!["holdSeconds"]!.GetValue<decimal>());
-        Assert.Equal(2, (await fixture.ReadDraftVersionsAsync(method)).Count);
+        Assert.Equal(2, Assert.Single(await fixture.ReadDraftVersionsAsync(method)).Version);
 
         using var publication = await freshClient.PostAsJsonAsync(url + "/revisions",
             new { expectedDraftVersion = 2, requestId = Guid.NewGuid() });
-        Assert.Equal(HttpStatusCode.BadRequest, publication.StatusCode);
-        var refusal = (await publication.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Contains(refusal["issues"]!.AsArray(), item => item?["code"]?.GetValue<string>() == "MethodExecutionUnavailable");
-        Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(method));
+        Assert.Equal(HttpStatusCode.Created, publication.StatusCode);
+        Assert.Null((await publication.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
+        Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(method));
     }
 
     [FolderDeleteAcceptanceFact]
@@ -77,7 +76,7 @@ public sealed partial class MethodApiTests
             row[field] = JsonNode.Parse(value);
             using var response = await client.PostAsJsonAsync(MethodsUrl, new
             {
-                requestId = Guid.NewGuid(), name = "Invalid temperature program", configuration = Thermal("Lambda 45", row),
+                requestId = Guid.NewGuid(), name = "Invalid temperature program", configuration = Thermal("Lambda 365", row),
             });
             await ThermalIssue(response, $"configuration.ramp[0].{field}", HttpStatusCode.BadRequest);
         }
@@ -155,7 +154,7 @@ public sealed partial class MethodApiTests
         var different = precision.DeepClone().AsObject();
         different["ramp"]![1]!["rampRateCPerMin"] = "2.3750000000000000000000003";
         await AssertCode(HttpStatusCode.Conflict, "MethodCreateRequestConflict", fresh.PostAsJsonAsync(MethodsUrl, Create(different)));
-        Assert.Equal(new long[] { 1, 2 }, (await reopened.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
+        Assert.Equal(new long[] { 2 }, (await reopened.ReadDraftVersionsAsync(methodId)).Select(row => row.Version));
     }
 
     [FolderDeleteAcceptanceFact]

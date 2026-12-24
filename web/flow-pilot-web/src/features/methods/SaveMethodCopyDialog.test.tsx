@@ -181,4 +181,38 @@ describe('ordinary Save As source folder', () => {
     expect(getMethod).not.toHaveBeenCalled();
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'old' }));
   });
+
+  it('shows explicit adjustment warning when saving a Scan copy to another instrument model', async () => {
+    const scanDetail: WavelengthScanMethodDetail = {
+      ...detail,
+      methodType: 'Scan',
+      configuration: {
+        methodType: 'Scan',
+        schemaVersion: 1,
+        instrumentModel: 'Lambda 365+',
+        referenceAcquisition: {
+          startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
+          slitBandwidthNm: 1, measurementMode: 'Absorbance', uvLampEnabled: true,
+          visibleLampEnabled: true, lampSwitchWavelengthNm: 319.2,
+        },
+        accessories: {
+          linearCellChanger: { enabled: true, slotCount: 8, autozeroCell: 1, enabledSlots: [1], autozeroEveryCell: false },
+        },
+      },
+    };
+    const { user, onSave } = fixture(vi.fn(async () => scanDetail), { detail: scanDetail });
+    await screen.findByRole('button', { name: /Method library \/ 旧目录/u });
+    await user.click(screen.getByRole('combobox', { name: 'Target instrument model' }));
+    await user.click(await screen.findByRole('option', { name: 'Lambda 35 Peak' }));
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent('Reference scan profile');
+    expect(warning).toHaveTextContent('Linear Cell Changer');
+    await user.click(screen.getByRole('button', { name: 'Save independent copy' }));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      name: '本地名称_Copy',
+      description: '本地说明',
+      folderId: 'old',
+      targetModel: 'Lambda 35 Peak',
+    });
+  });
 });

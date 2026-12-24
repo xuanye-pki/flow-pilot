@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import Box from '@mui/material/Box';
-import { FormGrid } from '../../ui/forms/FormLayout';
+import { FormGrid } from '../../ui/form';
 import { rangeOrderIssue, type RangeDraft, type RangeOrder } from '../../ui/inputs/rangeDraft';
 import { parseNumberDraft } from '../../ui/inputs/numberDraft';
 import type { FieldProps } from '../../ui/inputs/FieldProps';

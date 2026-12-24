@@ -164,20 +164,35 @@ public sealed class MethodRevisionSelectionApiTests
         {
             await conn.OpenAsync();
             originalPublicationJson = await conn.ExecuteScalarAsync<string?>(
-                "SELECT publication::text FROM methods.wavelength_scan_method_revisions WHERE revision_id = @RevisionId;",
+                "SELECT publication::text FROM methods.method_revisions WHERE revision_id = @RevisionId;",
                 new { RevisionId = revisionId }) ?? throw new InvalidOperationException("Expected publication JSON.");
         }
 
-        async Task SetPublicationAsync(string? publicationJson)
+        var originalId = revisionId;
+        await using (var conn = new NpgsqlConnection(connectionString))
         {
-            await using var conn = new NpgsqlConnection(connectionString);
-            await conn.OpenAsync();
-            await conn.ExecuteAsync(
-                "UPDATE methods.wavelength_scan_method_revisions SET publication = @Publication::jsonb WHERE revision_id = @RevisionId;",
-                new { Publication = publicationJson, RevisionId = revisionId });
+            await Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+                "UPDATE methods.method_revisions SET publication = publication WHERE revision_id = @originalId", new { originalId }));
         }
 
-        var checkUrl = $"{AcquisitionsUrl}/method-check?methodRevisionId={revisionId}&instrumentId={fixture.InstrumentId}";
+        async Task AppendPublicationAsync(string publicationJson)
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            revisionId = Guid.NewGuid();
+            await conn.ExecuteAsync("""
+                INSERT INTO methods.method_revisions (revision_id, method_id, method_name, instrument_model, method_type,
+                    revision_number, draft_version, configuration, semantic_digest, acquisition_type, parameters,
+                    effective_lamp_switch_wavelength_nm, expected_point_count, publication)
+                SELECT @revisionId, method_id, method_name, instrument_model, method_type,
+                    n, n, configuration, semantic_digest, acquisition_type, parameters,
+                    effective_lamp_switch_wavelength_nm, expected_point_count, CAST(@publicationJson AS jsonb)
+                FROM methods.method_revisions CROSS JOIN
+                    (SELECT max(revision_number) + 1 AS n FROM methods.method_revisions WHERE method_id = @methodId) numbers
+                WHERE revision_id = @originalId;
+                """, new { revisionId, publicationJson, originalId, methodId });
+        }
+
+        string CheckUrl() => $"{AcquisitionsUrl}/method-check?methodRevisionId={revisionId}&instrumentId={fixture.InstrumentId}";
 
         var invalidCases = new (string Name, Action<JsonObject> Mutate, string[] ExpectedCodes)[]
         {
@@ -249,9 +264,9 @@ public sealed class MethodRevisionSelectionApiTests
         {
             var mutated = JsonNode.Parse(originalPublicationJson)!.AsObject();
             mutate(mutated["configuration"]!.AsObject());
-            await SetPublicationAsync(mutated.ToJsonString());
+            await AppendPublicationAsync(mutated.ToJsonString());
 
-            var check = (await client.GetFromJsonAsync<JsonObject>(checkUrl))!;
+            var check = (await client.GetFromJsonAsync<JsonObject>(CheckUrl()))!;
             Assert.False(check["isCompatible"]!.GetValue<bool>(), $"Expected incompatible for {name}");
             Assert.False(check["canStartAcquisition"]!.GetValue<bool>(), $"Expected blocked start for {name}");
             foreach (var expectedCode in expectedCodes)
@@ -279,9 +294,9 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(0, await fixture.CountRowsAsync("instruments.instrument_operations"));
         Assert.Equal(0, fixture.Gateway.DispatchCount);
 
-        // Legacy revisions without publication provenance still fall back to revision.Parameters.
-        await SetPublicationAsync(null);
-        var legacyCheck = (await client.GetFromJsonAsync<JsonObject>(checkUrl))!;
+        // The valid original remains selectable and unchanged.
+        revisionId = originalId;
+        var legacyCheck = (await client.GetFromJsonAsync<JsonObject>(CheckUrl()))!;
         Assert.True(legacyCheck["isCompatible"]!.GetValue<bool>());
         Assert.True(legacyCheck["canStartAcquisition"]!.GetValue<bool>());
         Assert.Empty(legacyCheck["compatibilityIssues"]!.AsArray());
@@ -1067,14 +1082,14 @@ public sealed class MethodRevisionSelectionApiTests
             try
             {
                 var assembly = typeof(MethodEndpoints).Assembly;
-                foreach (var file in new[] { "0013_wavelength_scan_methods.sql", "0015_wavelength_scan_method_type.sql", "0022_method_library.sql", "0023_versioned_method_configuration.sql", "0024_method_draft_versions.sql", "0025_method_publication_receipts.sql", "0026_reference_scan_drafts.sql", "0027_method_processing_revisions.sql", "0028_method_favorites.sql", "0029_method_draft_origin.sql", "0030_method_archive.sql", "0031_method_concurrency_receipts.sql", "0033_method_lifecycle.sql" })
+                foreach (var file in new[] { "0002_methods.sql" })
                 {
                     var migration = Assert.Single(assembly.GetManifestResourceNames(),
                         name => name.EndsWith($".Persistence.Migrations.{file}", StringComparison.Ordinal));
                     using var stream = assembly.GetManifestResourceStream(migration)!;
                     using var reader = new StreamReader(stream);
                     var sql = (await reader.ReadToEndAsync())
-                        .Replace("EXISTS methods;", $"EXISTS {fixture._schema};", StringComparison.Ordinal)
+                        .Replace("SCHEMA methods;", $"SCHEMA {fixture._schema};", StringComparison.Ordinal)
                         .Replace("methods.", fixture._schema + ".", StringComparison.Ordinal);
                     await fixture.ExecuteAsync(sql);
                 }
@@ -1381,6 +1396,9 @@ public sealed class MethodRevisionSelectionApiTests
             return Task.FromResult(new DeviceCommandDispatchResult(
                 request.OperationId, request.DeviceCommandId, DeviceCommandStatus.Accepted, 1, 1, DeviceOperationState.InFlight, 0, null));
         }
+
+        public Task<DeviceCommandDispatchResult> DispatchAutoZeroAsync(AutoZeroCommandRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task<DeviceStopResult> DispatchStopAsync(DeviceStopRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();

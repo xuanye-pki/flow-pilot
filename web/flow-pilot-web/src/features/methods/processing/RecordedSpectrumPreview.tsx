@@ -1,16 +1,16 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
-import type { ProcessingStep } from './processingChains';
+import { processingStepLabel, type ProcessingStep } from './processingChains';
 import { referenceRequired } from './ProcessingReferenceField';
 import { formatPeakNumber } from './peakTablePrecision';
 import { hasPeakThresholdPair, peakThresholdHeaders, peakThresholdVersionHeader } from './peakThresholdPair';
@@ -80,21 +80,42 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<{ key: string; data?: PreviewResponse; error?: string }>();
   const [highlighted, setHighlighted] = useState<{ key: string; row: number }>();
+  const requestTokenRef = useRef(0);
+  const loadTokenRef = useRef(0);
   const body = { acquisitionId, steps, throughStepId: view === 'step' ? selectedId : undefined };
   const key = JSON.stringify(body);
   const displayed = preview?.key === key ? preview : undefined;
 
+  useLayoutEffect(() => () => {
+    loadTokenRef.current += 1;
+  }, []);
+
+  useLayoutEffect(() => {
+    requestTokenRef.current += 1;
+    setRunning(false);
+    return () => {
+      requestTokenRef.current += 1;
+    };
+  }, [key]);
+
   async function load() {
+    const token = ++loadTokenRef.current;
     setLoading(true);
     setLoadError('');
     try {
-      setSources(await ports.listSources());
+      const loaded = await ports.listSources();
+      if (loadTokenRef.current === token) setSources(loaded);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load recorded spectra.');
-    } finally { setLoading(false); }
+      if (loadTokenRef.current === token)
+        setLoadError(error instanceof Error ? error.message : 'Could not load recorded spectra.');
+    } finally {
+      if (loadTokenRef.current === token) setLoading(false);
+    }
   }
 
   async function calculate() {
+    const token = ++requestTokenRef.current;
+    const requestKey = key;
     setRunning(true);
     setPreview(undefined);
     setHighlighted(undefined);
@@ -106,10 +127,13 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
       if (usesThresholdPair && response?.headers.get(peakThresholdVersionHeader) !== '1') {
         throw new Error('This server cannot preview separate peak thresholds.');
       }
-      setPreview({ key, data: requireData(data) });
+      if (requestTokenRef.current === token) setPreview({ key: requestKey, data: requireData(data) });
     } catch (error) {
-      setPreview({ key, error: error instanceof Error ? error.message : 'Spectrum preview failed.' });
-    } finally { setRunning(false); }
+      if (requestTokenRef.current === token)
+        setPreview({ key: requestKey, error: error instanceof Error ? error.message : 'Spectrum preview failed.' });
+    } finally {
+      if (requestTokenRef.current === token) setRunning(false);
+    }
   }
 
   return <Stack spacing={1} sx={{ minWidth: 0 }}>
@@ -119,19 +143,19 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
     </Button> : sources.length === 0 ? <Typography variant="caption" color="text.secondary">
       No complete saved scans among the 50 newest acquisitions.
     </Typography> : <>
-      <TextField select size="small" label="Recorded spectrum" value={acquisitionId}
+      <FormTextField select size="small" label="Recorded spectrum" value={acquisitionId}
         onChange={(event) => setAcquisitionId(event.target.value)} sx={formControlSx}>
         <MenuItem value="" disabled>Select…</MenuItem>
         {sources.map((source) => <MenuItem key={source.acquisitionId} value={source.acquisitionId}
           sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           {source.label} · {new Date(source.createdAtUtc).toLocaleString()}
         </MenuItem>)}
-      </TextField>
-      <TextField select size="small" label="Preview scope" value={view}
+      </FormTextField>
+      <FormTextField select size="small" label="Preview scope" value={view}
         onChange={(event) => setView(event.target.value === 'final' ? 'final' : 'step')} sx={formControlSx}>
         <MenuItem value="step">Up to selected step</MenuItem>
         <MenuItem value="final">Final chain</MenuItem>
-      </TextField>
+      </FormTextField>
       <Button size="small" variant="outlined" disabled={!acquisitionId || running} onClick={() => void calculate()}>
         {running ? 'Calculating…' : 'Calculate preview'}
       </Button>
@@ -158,7 +182,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
         ? convertedGridBounds(data.output, output) : undefined;
       return <>
         {data.issue && <Alert severity="warning">
-          {failedStep ? `${failedStep.name}: ` : ''}
+          {failedStep ? `${processingStepLabel(failedStep)}: ` : ''}
           {data.issue.message}
         </Alert>}
         {references.map(reference => {
@@ -172,11 +196,9 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
             !reference.formatId || reference.formatId !== step.parameters.referenceFormatId ||
             !reference.contentSha256 || reference.contentSha256 !== step.parameters.referenceSha256 ||
             (step.type === 'Difference' ? !Number.isFinite(reference.differenceFactor) : reference.differenceFactor != null)) return null;
-          const name = step.name.trim();
-          const label = name && steps.filter(candidate => candidate.name.trim() === name).length === 1 ? name : '';
           return <Stack key={reference.stepId} role="group" aria-label={`Verified reference for step ${reference.stepId}`}
             spacing={0.25} sx={{ overflowWrap: 'anywhere', borderLeft: '2px solid var(--wb-rule)', pl: 1 }}>
-            <Typography variant="subtitle2">Verified reference:{label && ` ${label}`}</Typography>
+            <Typography variant="subtitle2">Verified reference: {processingStepLabel(step)}</Typography>
             <Typography variant="caption">Step ID: {reference.stepId}</Typography>
             <Typography variant="caption" color="text.secondary">Acquisition: {reference.acquisitionId}</Typography>
             <Typography variant="caption" color="text.secondary">Artifact: {reference.artifactId}</Typography>
@@ -206,7 +228,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
             highlight: feature ? { x: feature.x, y: feature.y } : undefined })}
         </>}
         {peak && <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-          <Typography variant="subtitle2">Detected features · {foundStep?.name ?? 'Peak Table'}</Typography>
+          <Typography variant="subtitle2">Detected features · {foundStep ? processingStepLabel(foundStep) : 'Peak Table'}</Typography>
           <Typography variant="caption" color="text.secondary">
             {peak.basis.derivedGrid ? 'This table uses a resampled grid; its points are not new measurements.' :
               'This table uses the coordinate grid at the detection step.'}

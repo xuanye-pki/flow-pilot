@@ -84,11 +84,11 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(scanText, source["scanningQuantDecimalText"]));
         Assert.True(JsonNode.DeepEquals(waveText, source["wavelengthDecimalText"]));
         var originalHistory = await fixture.ReadDraftVersionsAsync(sourceId);
-        Assert.Equal(new long[] { 1, 2 }, originalHistory.Select(item => item.Version));
+        Assert.Equal(new long[] { 2 }, originalHistory.Select(item => item.Version));
         if (discrete)
         {
             Assert.Equal("650", (string?)waveText![1]!["text"]);
-            Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(originalHistory[1].Configuration));
+            Assert.Equal(untouchedScaledWave, ReadRawSecondWavelength(Assert.Single(originalHistory).Configuration));
         }
 
         var expected = manual.DeepClone();
