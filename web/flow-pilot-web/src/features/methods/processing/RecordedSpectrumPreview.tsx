@@ -10,7 +10,7 @@ import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
-import type { ProcessingStep } from './processingChains';
+import { processingStepLabel, type ProcessingStep } from './processingChains';
 import { referenceRequired } from './ProcessingReferenceField';
 import { formatPeakNumber } from './peakTablePrecision';
 import { hasPeakThresholdPair, peakThresholdHeaders, peakThresholdVersionHeader } from './peakThresholdPair';
@@ -182,7 +182,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
         ? convertedGridBounds(data.output, output) : undefined;
       return <>
         {data.issue && <Alert severity="warning">
-          {failedStep ? `${failedStep.name}: ` : ''}
+          {failedStep ? `${processingStepLabel(failedStep)}: ` : ''}
           {data.issue.message}
         </Alert>}
         {references.map(reference => {
@@ -196,11 +196,9 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
             !reference.formatId || reference.formatId !== step.parameters.referenceFormatId ||
             !reference.contentSha256 || reference.contentSha256 !== step.parameters.referenceSha256 ||
             (step.type === 'Difference' ? !Number.isFinite(reference.differenceFactor) : reference.differenceFactor != null)) return null;
-          const name = step.name.trim();
-          const label = name && steps.filter(candidate => candidate.name.trim() === name).length === 1 ? name : '';
           return <Stack key={reference.stepId} role="group" aria-label={`Verified reference for step ${reference.stepId}`}
             spacing={0.25} sx={{ overflowWrap: 'anywhere', borderLeft: '2px solid var(--wb-rule)', pl: 1 }}>
-            <Typography variant="subtitle2">Verified reference:{label && ` ${label}`}</Typography>
+            <Typography variant="subtitle2">Verified reference: {processingStepLabel(step)}</Typography>
             <Typography variant="caption">Step ID: {reference.stepId}</Typography>
             <Typography variant="caption" color="text.secondary">Acquisition: {reference.acquisitionId}</Typography>
             <Typography variant="caption" color="text.secondary">Artifact: {reference.artifactId}</Typography>
@@ -230,7 +228,7 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
             highlight: feature ? { x: feature.x, y: feature.y } : undefined })}
         </>}
         {peak && <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-          <Typography variant="subtitle2">Detected features · {foundStep?.name ?? 'Peak Table'}</Typography>
+          <Typography variant="subtitle2">Detected features · {foundStep ? processingStepLabel(foundStep) : 'Peak Table'}</Typography>
           <Typography variant="caption" color="text.secondary">
             {peak.basis.derivedGrid ? 'This table uses a resampled grid; its points are not new measurements.' :
               'This table uses the coordinate grid at the detection step.'}

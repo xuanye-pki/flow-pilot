@@ -52,7 +52,7 @@ function resolveDisplayedPreview(
 }
 
 function equationDisplayName(step: ProcessingStep): string {
-  return step.parameters.variableName?.trim() || step.name.trim() || '(Unnamed equation)';
+  return step.parameters.variableName?.trim() || step.name?.trim() || '(Unnamed equation)';
 }
 
 function summarizeStatus(

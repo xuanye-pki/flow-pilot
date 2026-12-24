@@ -620,7 +620,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         {
             ["preProcessChain"] = new JsonArray(new JsonObject
             {
-                ["id"] = stepId, ["type"] = "PeakTable", ["name"] = "Peak Table",
+                ["id"] = stepId, ["type"] = "PeakTable",
                 ["enabled"] = false, ["dependsOn"] = new JsonArray(),
                 ["parameters"] = new JsonObject { ["threshold"] = "9.00000000000000000001" },
             }),
@@ -973,5 +973,5 @@ public sealed partial class MethodAcquisitionEndToEndTests
     }
 
     private static object Step(Guid id, string type, Guid[] dependsOn, Dictionary<string, string> parameters) =>
-        new { id, type, name = type, enabled = true, dependsOn, parameters };
+        new { id, type, enabled = true, dependsOn, parameters };
 }

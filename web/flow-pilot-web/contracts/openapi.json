@@ -9512,7 +9512,6 @@
         "required": [
           "id",
           "type",
-          "name",
           "enabled",
           "dependsOn",
           "parameters"
@@ -9524,9 +9523,6 @@
             "format": "uuid"
           },
           "type": {
-            "type": "string"
-          },
-          "name": {
             "type": "string"
           },
           "enabled": {
@@ -9553,6 +9549,12 @@
               {
                 "$ref": "#/components/schemas/MethodEquationDefinition"
               }
+            ]
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
             ]
           }
         },

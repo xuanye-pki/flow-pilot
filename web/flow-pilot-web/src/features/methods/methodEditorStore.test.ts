@@ -399,7 +399,7 @@ describe('separate Formula working copy', () => {
     const original = a.store.getState().fields.processing!;
     const draft = () => a.store.getState().equationText!;
     a.beginEquationText('preProcessChain', first.id);
-    const name = second.name.toUpperCase();
+    const name = second.name!.toUpperCase();
     const variableName = second.parameters.variableName.toLowerCase();
     a.stageEquationText(draft(), { name, variableName });
     a.finishEquationText(draft(), true);
@@ -431,7 +431,7 @@ describe('separate Formula working copy', () => {
     a.beginEquationText('preProcessChain', first.id);
     for (const [field, value] of [['name', '\u0085'], ['name', 'n'.repeat(101)],
       ['variableName', '1variable'], ['variableName', 'Variable\n']] as const) {
-      a.stageEquationText(edit(), { name: legacy.name, variableName: legacy.parameters.variableName, [field]: value });
+      a.stageEquationText(edit(), { name: legacy.name ?? '', variableName: legacy.parameters.variableName, [field]: value });
       a.finishEquationText(edit(), true);
       expect(edit()).toMatchObject({ [field]: value, nameIssue: { field } });
       expect(working()).toBe(original);

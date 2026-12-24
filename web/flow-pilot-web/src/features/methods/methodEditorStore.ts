@@ -194,8 +194,8 @@ function firstEquationNameIssue(draft: EquationTextDraft, nameChanged: boolean, 
   const folded = (value: string) => value.trim().toLowerCase();
   if (nameChanged) {
     if (name.length > 100 || name.includes('\0') || !/\P{White_Space}/u.test(name))
-      return { field: 'name', message: 'Enter a step name of 1–100 characters, without NUL.' };
-    if (siblings.some(other => folded(other.name) === folded(name)))
+      return { field: 'name', message: 'Enter an Equation name of 1–100 characters, without NUL.' };
+    if (siblings.some(other => folded(other.name ?? '') === folded(name)))
       return { field: 'name', message: 'This Equation name is already used by an enabled step.' };
   }
   if (variableChanged) {
@@ -1578,7 +1578,7 @@ export function createMethodEditorController(
     store.setState({ equationText: {
       chain, step, configuration, methodId: state.methodId, editSeq: state.editSeq,
       draftVersion: state.detail.draftVersion, processingRevision: state.detail.processingRevision,
-      name: step.name, variableName: step.parameters.variableName ?? '',
+      name: step.name ?? '', variableName: step.parameters.variableName ?? '',
       originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands, visible: true,
     } });
   }

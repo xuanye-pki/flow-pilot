@@ -1628,11 +1628,11 @@ export interface components {
     MethodProcessingStep: {
       id: string;
       type: string;
-      name: string;
       enabled: boolean;
       dependsOn: string[];
       parameters: Record<string, string>;
       equation?: null | components["schemas"]["MethodEquationDefinition"];
+      name?: null | string;
     };
     MethodPublicationSnapshot: {
       draftVersion: number;

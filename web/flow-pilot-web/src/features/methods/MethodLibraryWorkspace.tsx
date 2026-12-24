@@ -1,3 +1,4 @@
+import { processingStepLabel } from './processing/processingChains';
 import { FormTextField } from '../../shared/ui/form';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { setCustomNativeDragPreview } from '@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview';
@@ -1102,7 +1103,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                     <Box component="dl" sx={inspectorSection}>
                       <Box><dt>{t('library.samples')}</dt><dd>{config.sampleTemplate?.rows.length ?? t('common.notFilled')}</dd></Box>
                       <Box><dt>{t('library.accessorySummary')}</dt><dd>{enabledAccessories.join(' · ') || t('common.none')}</dd></Box>
-                      <Box><dt>{t('library.processing')}</dt><dd>{activeSteps.map(step => step.name).join(' · ') || t('common.none')}</dd></Box>
+                      <Box><dt>{t('library.processing')}</dt><dd>{activeSteps.map(processingStepLabel).join(' · ') || t('common.none')}</dd></Box>
                     </Box>
                   </Box>}
                 </>}

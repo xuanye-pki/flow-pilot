@@ -51,7 +51,7 @@ import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import type { TimeUnit } from '../timeDriveDraft';
 import {
   allowedStepTypes, downstreamSteps, emptyProcessing, maxStepsPerChain, processingSections,
-  newProcessingStep, processingInputRange, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
+  newProcessingStep, processingInputRange, processingStepLabel, stepTypes, type StepParameter, type ProcessingAxisRange, type ChainKey, type ProcessingConfiguration, type ProcessingStep, type StepType,
 } from './processingChains';
 
 interface Props {
@@ -298,7 +298,7 @@ export function ProcessingChainSection({
   const allSteps = [...configuration.preProcessChain, ...configuration.postProcessChain];
   const types = allowedStepTypes(methodType, chain);
   const referenceLabels = new Map(processingSections(methodType).flatMap(({ key, label }) =>
-    configuration[key].map((step, index) => [step.id, `${step.name.trim() || '(Unnamed step)'} · ${label} #${index + 1}`] as const)));
+    configuration[key].map((step, index) => [step.id, `${processingStepLabel(step)} · ${label} #${index + 1}`] as const)));
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
   const selectedStepId = selected?.id;
@@ -641,15 +641,15 @@ export function ProcessingChainSection({
         Configuration and impact only. No data is processed.
       </Typography>}
       {selected && <>
-        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{selected.name || '(Unnamed step)'} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
+        <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{processingStepLabel(selected)} · {selected.enabled ? 'Active' : 'Disabled'}</Typography>
         {Object.entries(selected.parameters).filter(([key]) => !referenceFields.some(field => field === key)).map(([key, val]) =>
           <Typography key={key} variant="caption" className="tabular-nums" sx={{ overflowWrap: 'anywhere' }}>{key}: {val || '—'}</Typography>)}
         <Typography variant="h3">Downstream order</Typography>
         {later.length ? later.map((step) => <Typography key={step.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {step.name || '(Unnamed step)'}{step.enabled ? '' : ' (disabled)'}
+          {processingStepLabel(step)}{step.enabled ? '' : ' (disabled)'}
         </Typography>) : <Typography variant="caption" color="text.secondary">No later steps.</Typography>}
         {affected.length > 0 && <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>
-          Explicit dependents: {affected.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')}
+          Explicit dependents: {affected.map(step => referenceLabels.get(step.id) ?? processingStepLabel(step)).join(', ')}
         </Typography>}
       </>}
       {revision && <Typography variant="caption" color="text.secondary" className="tabular-nums" title={revision}>
@@ -715,7 +715,7 @@ export function ProcessingChainSection({
               const isSelected = selected?.id === step.id;
               const summary = stepSummary(step);
               const unitBadge = resolveStepUnitBadge(step, steps.slice(0, index), methodType, timeAxisUnit, scanOrdinate);
-              const displayName = `${index + 1}. ${step.name || '(Unnamed step)'}`;
+              const displayName = `${index + 1}. ${processingStepLabel(step)}`;
               return (
                 <Paper
                   component="li"
@@ -773,7 +773,7 @@ export function ProcessingChainSection({
                         size="small"
                         checked={step.enabled}
                         onChange={(_, enabled) => edit(step.id, { enabled })}
-                        slotProps={{ input: { 'aria-label': `Enable ${step.name}` } }}
+                        slotProps={{ input: { 'aria-label': `Enable ${processingStepLabel(step)}` } }}
                         sx={{ p: 0.25 }}
                       />
                       <Button
@@ -833,7 +833,7 @@ export function ProcessingChainSection({
                     </Stack>
                     <IconButton
                       size="small"
-                      aria-label={`Actions for ${step.name}`}
+                      aria-label={`Actions for ${processingStepLabel(step)}`}
                       aria-haspopup="menu"
                       onClick={(event) => setStepMenu({ anchor: event.currentTarget, id: step.id })}
                       sx={{ p: 0.25, flexShrink: 0, color: 'var(--wb-muted)' }}
@@ -853,13 +853,13 @@ export function ProcessingChainSection({
         {selected ? (
           <Stack sx={{ p: 'var(--wb-card-pad)' }} spacing={1.25} tabIndex={-1} aria-label="Step Parameters" data-processing-parameters>
             <FormCardGrid minTwoColWidth={520}>
-              <FormInput
-                label="Step name"
-                value={selected.name}
+              {selected.type === 'Equation' && <FormInput
+                label="Equation name"
+                value={selected.name ?? ''}
                 onChange={(event) => edit(selected.id, { name: event.target.value })}
                 error={fieldErrors[`${activePath}.name`]}
                 htmlInputProps={{ maxLength: 100, 'data-processing-field': 'name' }}
-              />
+              />}
               {visibleParameters.filter(({ group }) => !group).flatMap(parameter =>
                 pairedPeak && parameter.key === 'threshold' ? [
                   ...pairedThresholdFields.map(field => renderParameter(field, selected,
@@ -922,7 +922,7 @@ export function ProcessingChainSection({
                   <Checkbox size="small" checked={checked} sx={{ p: 0.5 }} onChange={(_, on) => edit(selected.id, {
                     dependsOn: on ? [...selected.dependsOn, step.id] : selected.dependsOn.filter((id) => id !== step.id),
                   })} />
-                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{referenceLabels.get(step.id) ?? step.name}</Typography>
+                  <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{referenceLabels.get(step.id) ?? processingStepLabel(step)}</Typography>
                 </Box>;
               })}
               {invalidDependencies.map((id) => {
@@ -1029,7 +1029,7 @@ export function ProcessingChainSection({
       </DialogTitle>
       <DialogContent sx={{ p: 2 }}>
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {directRefs.map(({ id, name }) => referenceLabels.get(id) ?? name).join(', ')} will have unresolved references. Resolve them before saving.
+          {directRefs.map(step => referenceLabels.get(step.id) ?? processingStepLabel(step)).join(', ')} will have unresolved references. Resolve them before saving.
         </Typography>
       </DialogContent>
       <DialogActions sx={{ px: 2, py: 1.25, borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>

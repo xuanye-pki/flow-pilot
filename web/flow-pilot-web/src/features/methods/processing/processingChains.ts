@@ -155,6 +155,12 @@ export const stepTypes = {
 } satisfies Record<string, { label: string; parameters: StepParameter[] }>;
 
 export type StepType = keyof typeof stepTypes;
+
+export function processingStepLabel(step: ProcessingStep): string {
+  if (step.type === 'Equation') return step.name?.trim() || stepTypes.Equation.label;
+  return stepTypes[step.type as StepType]?.label ?? step.type;
+}
+
 const allTypes = Object.keys(stepTypes) as StepType[];
 
 export function allowedStepTypes(methodType: string, chain: ChainKey): StepType[] {
@@ -206,7 +212,7 @@ export function newProcessingStep(
   return {
     id: crypto.randomUUID(),
     type,
-    name: source ? `${source.name.slice(0, 93)} (copy)` : label,
+    ...(type === 'Equation' ? { name: source ? `${processingStepLabel(source).slice(0, 93)} (copy)` : label } : {}),
     enabled: source?.enabled ?? true,
     dependsOn: [...(source?.dependsOn ?? [])],
     parameters: values,

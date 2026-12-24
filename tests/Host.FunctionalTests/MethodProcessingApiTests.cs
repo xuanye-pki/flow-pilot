@@ -2,20 +2,25 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Tests.Host;
 
 public sealed partial class MethodApiTests
 {
-    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn) => new()
+    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn)
     {
-        ["id"] = id,
-        ["type"] = type,
-        ["name"] = type,
-        ["enabled"] = true,
-        ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
-        ["parameters"] = new JsonObject(),
-    };
+        var step = new JsonObject
+        {
+            ["id"] = id,
+            ["type"] = type,
+            ["enabled"] = true,
+            ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
+            ["parameters"] = new JsonObject(),
+        };
+        if (type == "Equation") step["name"] = type;
+        return step;
+    }
 
     private static JsonObject WithProcessing(JsonObject configuration, JsonArray pre, JsonArray? post = null)
     {
@@ -224,5 +229,26 @@ public sealed partial class MethodApiTests
         var reopened = (await client.GetFromJsonAsync<JsonObject>(url))!;
         Assert.True(JsonNode.DeepEquals(configuration, reopened["configuration"]));
         Assert.Equal(saved["processingRevision"]!.GetValue<string>(), reopened["processingRevision"]!.GetValue<string>());
+    }
+}
+
+public sealed class MethodProcessingContractTests
+{
+    [Theory]
+    [InlineData("Smooth", null)]
+    [InlineData("Equation", "Custom")]
+    public void OnlyEquationsKeepProcessingNames(string type, string? expected)
+    {
+        var payload = JsonSerializer.SerializeToNode(new
+        {
+            id = Guid.NewGuid(), type, name = "Custom", enabled = true, dependsOn = Array.Empty<Guid>(), parameters = new { },
+        });
+        var step = payload.Deserialize<MethodProcessingStep>(JsonSerializerOptions.Web)!;
+        var saved = JsonSerializer.SerializeToNode(step, JsonSerializerOptions.Web)!.AsObject();
+        Assert.Equal(expected, step.Name);
+        Assert.Equal(expected is not null, saved.ContainsKey("name"));
+        Assert.Equal(expected, saved["name"]?.GetValue<string>());
+        if (expected is null)
+            Assert.Null(saved.Deserialize<MethodProcessingStep>(JsonSerializerOptions.Web)!.Name);
     }
 }

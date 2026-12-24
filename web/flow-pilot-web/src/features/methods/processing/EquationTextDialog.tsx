@@ -17,7 +17,7 @@ import { EquationFormulaCheck, useEquationFormulaCheck } from './EquationFormula
 import { EquationSpectrumPreview } from './EquationSpectrumPreview';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, maxMethodEquationOperands,
   maxMethodFormulaLength, newEquationOperand, operandCompletions, sameEquationOperands } from './equationOperandCompletion';
-import { processingSections } from './processingChains';
+import { processingSections, processingStepLabel } from './processingChains';
 
 const operators = [
   ['+', '+', 'Add'], ['-', '−', 'Subtract'], ['*', '×', 'Multiply'], ['/', '÷', 'Divide'],
@@ -77,7 +77,7 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
   const earlierSteps = stepIndex < 0 ? [] : [
     ...(draft.chain === 'postProcessChain' ? draft.configuration.preProcessChain : []),
     ...steps.slice(0, stepIndex),
-  ].map(({ id, name }) => ({ id, title: name }));
+  ].map(step => ({ id: step.id, title: processingStepLabel(step) }));
   const insertable = new Set(operandCompletions('[', { start: 1, end: 1 }, operands.map(item => item.name)).map(item => item.text));
   const title = name.trim() || draft.step.name || 'Equation';
   const checkResult = formulaCheck.result;

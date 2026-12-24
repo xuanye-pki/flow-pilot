@@ -229,7 +229,8 @@ describe('Recorded spectrum preview', () => {
       }
       await renderAndCalculate({ steps: [fixture.step] });
       const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent(result.retainsRaw ? `${fixture.step.name}: ${result.message}` : result.message);
+      const labels: Record<string, string> = { Interpolate: 'Interpolate', ConvertY: 'Convert Y', PeakTable: 'Peak Table' };
+      expect(alert).toHaveTextContent(result.retainsRaw ? `${labels[fixture.step.type]}: ${result.message}` : result.message);
       if (result.retainsRaw) {
         expect(await readCurve('Original spectrum')).toEqual({ points: fixture.input, xUnit: fixture.xUnit, yUnit: fixture.yUnit });
       } else {
@@ -376,8 +377,9 @@ describe('Recorded spectrum preview', () => {
 
       http.POST.mockResolvedValueOnce({ data: preview });
       await calc(user);
-      expect(group(firstId)).toHaveTextContent('Renamed after preview');
-      expect(group(secondId)).toHaveTextContent('Repeated reference');
+      expect(group(firstId)).not.toHaveTextContent('Renamed after preview');
+      expect(group(firstId)).toHaveTextContent('Verified reference: Difference');
+      expect(group(secondId)).toHaveTextContent('Verified reference: Difference');
     });
 
     it('does not imply verification for failed, empty, mismatched or out-of-scope evidence', async () => {
@@ -419,7 +421,7 @@ describe('Recorded spectrum preview', () => {
 
       http.POST.mockResolvedValueOnce({ data: { ...preview, references: [{ ...evidence[1], differenceFactor: null }] } });
       await calc(user);
-      expect(group(firstId)).toHaveTextContent('Repeated reference');
+      expect(group(firstId)).toHaveTextContent('Verified reference: Arithmetic');
       expect(group(firstId)).not.toHaveTextContent('Factor:');
     });
   });
