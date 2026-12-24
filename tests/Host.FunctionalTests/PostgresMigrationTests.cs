@@ -146,6 +146,7 @@ public sealed class PostgresMigrationTests : IDisposable
             "0032_method_library_examples.sql",
             "0033_method_lifecycle.sql",
             "0034_method_lifecycle_audit.sql",
+            "0035_remove_method_library_examples.sql",
         ];
 
         // First run applies all migrations.
@@ -171,7 +172,8 @@ public sealed class PostgresMigrationTests : IDisposable
             """)).ToArray();
 
         Assert.Equal(["instruments", "measurement", "scientific_data"], schemas);
-        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_library_examples;"));
+        Assert.True(await conn.ExecuteScalarAsync<bool>("SELECT to_regclass('methods.method_library_examples') IS NULL;"));
+        Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.wavelength_scan_methods;"));
         Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM methods.method_folders;"));
 
         var tables = (await conn.QueryAsync<string>(
