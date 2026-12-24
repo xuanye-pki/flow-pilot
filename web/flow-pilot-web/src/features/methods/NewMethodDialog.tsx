@@ -10,7 +10,7 @@ import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import NoteAddOutlinedIcon from '@mui/icons-material/NoteAddOutlined';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, MethodFolder, WavelengthScanMethodSummary } from './methodApi';
-import { methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, scanModels, type NewMethodDraft } from './methodEditorStore';
+import { isNewMethodModel, methodLibraryCloneUnavailableReason, nativeScanModel, readMethodLibraryClone, newMethodModels, type NewMethodDraft } from './methodEditorStore';
 import type { FolderId } from './methodFolderPreferences';
 import { folderPath, renderFolderDestination, renderFolderPicker } from './methodFolderUi';
 import { methodTypeLabel, methodTypeLabels } from './methodTypes';
@@ -37,7 +37,7 @@ export function NewMethodDialog({
   const { t } = useTranslation('methods');
   const [mode, setMode] = useState<'blank' | 'clone' | 'import'>(initialSource ? 'clone' : 'blank');
   const [methodType, setMethodType] = useState<NewMethodDraft['methodType']>('Scan');
-  const [model, setModel] = useState<typeof scanModels[number]>(nativeScanModel);
+  const [model, setModel] = useState<typeof newMethodModels[number]>(nativeScanModel);
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourcePage, setSourcePage] = useState(0);
@@ -168,7 +168,7 @@ export function NewMethodDialog({
           {mode === 'blank' ? <>
             <FormSegmented<typeof model>
               label={t('dialogs.newMethod.modelLabel')} value={model}
-              options={scanModels.map(item => ({ value: item, label: item }))}
+              options={newMethodModels.map(item => ({ value: item, label: item }))}
               onChange={selection => {
                 setModel(selection);
                 if (methodType === 'ThermalDenaturation' && !supportsOfflineThermal(selection)) setMethodType('Scan');
@@ -207,7 +207,8 @@ export function NewMethodDialog({
               {cloneList.data?.items.map(({ method, instrumentModel }) => {
                 const unavailableReason = methodLibraryCloneUnavailableReason(method.methodType);
                 const selected = method.methodId === source?.methodId;
-                return <ListItemButton key={method.methodId} data-clone-source selected={selected} disabled={Boolean(unavailableReason)}
+                return <ListItemButton key={method.methodId} data-clone-source selected={selected}
+                  disabled={Boolean(unavailableReason) || (instrumentModel !== null && !isNewMethodModel(instrumentModel))}
                   aria-pressed={selected} onClick={() => chooseSource(method)}>
                   <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                     <Typography variant="body2">{method.name}</Typography>

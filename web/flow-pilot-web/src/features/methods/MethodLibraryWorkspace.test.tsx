@@ -93,6 +93,8 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     const { newMethod, api } = setup();
     const { user, dialog } = await begin();
     expect(dialog.getByRole('button', { name: 'Lambda 35 Peak' })).toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getAllByRole('button', { name: /^Lambda / }).map(button => button.textContent))
+      .toEqual(['Lambda 35 Peak', 'Lambda 365+', 'Lambda 365']);
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
     expect(dialog.getByRole('radio', { name: 'Thermal denaturation' })).toBeDisabled();
     const getName = () => dialog.getByRole('textbox', { name: 'Method name' });

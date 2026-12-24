@@ -46,7 +46,9 @@ import {
 } from './methodApi';
 
 export const nativeScanModel = 'Lambda 35 Peak';
-export const scanModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365', 'Lambda 45'] as const;
+export const newMethodModels = [nativeScanModel, 'Lambda 365+', 'Lambda 365'] as const;
+export const isNewMethodModel = (model: string) => newMethodModels.some(candidate => candidate === model);
+const scanModels = [...newMethodModels, 'Lambda 45'] as const;
 export const isEnergyMode = (mode: string) => mode === 'E1' || mode === 'E2';
 
 export type ScanMethodDetail = WavelengthScanMethodDetail & { configuration: ScanConfiguration };
@@ -244,7 +246,7 @@ export type DraftDestination = Pick<CreateMethodPayload, 'folderId' | 'newFolder
 
 export interface NewMethodDraft extends DraftDestination {
   methodType: EditableMethodConfiguration['methodType'];
-  instrumentModel?: typeof scanModels[number];
+  instrumentModel?: typeof newMethodModels[number];
   name: string;
   description?: string;
   configuration?: EditableMethodConfiguration;
@@ -701,6 +703,7 @@ export function isStagedPreparedClone(detail: WavelengthScanMethodDetail | null)
 }
 
 export function methodLibraryCloneUnavailableReason(type?: string, detail?: WavelengthScanMethodDetail, capabilities?: Lambda35PeakCapabilities) {
+  if (detail && !isNewMethodModel(detail.configuration.instrumentModel)) return i18n.t('methods:store.cloneTypeUnsupported');
   if (detail && isManualDormantConcentration(detail.configuration.sampleTemplate) &&
       (detail.latestPublishedRevision || detail.revisions.length))
     return i18n.t('methods:store.cloneManualOnlyDraft');
@@ -724,16 +727,15 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
   const sipperTimings = [sipper?.fillSeconds, sipper?.purgeSeconds, sipper?.delaySeconds];
   const withPump = configuration?.instrumentModel === 'Lambda 365+';
   const activeProgramSipper = type === 'WavelengthProgram' && sipper?.enabled === true;
-  // Lambda 45 has no active RPM control. Any stored dormant RPM still needs exact precision.
   const programStirrer = stirrer == null || (Object.keys(stirrer).every(key =>
     key === 'enabled' || key === 'speed' || key === 'description') &&
     (stirrer.enabled === false ? stirrer.speed == null && stirrer.description == null
-      : withPump && stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
+      : stirrer.enabled === true && ['Stop', 'Low', 'Medium', 'High'].includes(stirrer.speed ?? '')));
   const exactProgramSipperShape = type === 'WavelengthProgram' && sipper != null
     && typeof sipper.enabled === 'boolean' && configuration?.methodType === 'WavelengthProgram'
-    && (withPump || configuration.instrumentModel === 'Lambda 45')
+    && withPump
     && configuration.schemaVersion === 1 && detail?.acquisitionType === null
-    && sipperTimings.every(value => value != null) && (!withPump || sipper.pumpSpeedRpm != null)
+    && sipperTimings.every(value => value != null) && sipper.pumpSpeedRpm != null
     && Object.keys(accessories ?? {}).every(key => key === 'sipper' || key === 'stirrer')
     && Object.keys(sipper).every(key => ['enabled', 'flush', 'promptBeforeFlushing', 'description',
       'fillSeconds', 'purgeSeconds', 'delaySeconds', 'pumpSpeedRpm'].includes(key))
@@ -761,14 +763,8 @@ export function methodLibraryCloneUnavailableReason(type?: string, detail?: Wave
     && ptckBaseDefaults.every(value => value != null)
     && (!correction.precise || ptckPreciseDefaults.every(value => value != null))
     && consistentPeltierProjection(peltier, detail.peltierDecimalText);
-  const routineCloneLane = type === 'WavelengthProgram' && detail?.configuration.instrumentModel === 'Lambda 45'
-    && peltier?.enabled === true && peltier.kind === 'Routine';
-  const exactRoutineClone = routineCloneLane && noProcessing
-    && sampler == null && sipper == null && stirrer == null && linearCellChanger == null && peltier.ptck == null
-    && peltier.routine?.temperatureControl === true && peltier.routine.externalProbe === false
-    && peltier.targetTemperatureC != null && consistentPeltierProjection(peltier, detail.peltierDecimalText);
   if ((!exactSamplerClone && (s23CloneLane || samplerDefaults.some(value => value != null)))
-    || (!exactPtckClone && !exactRoutineClone && (ptckCloneLane || routineCloneLane ||
+    || (!exactPtckClone && (ptckCloneLane ||
       [...ptckBaseDefaults, ...ptckPreciseDefaults].some(value => value != null)))
     || (!exactSipperClone && (activeProgramSipper || sipper?.pumpSpeedRpm != null || sipperTimings.some(value => value != null))))
     return i18n.t('methods:store.cloneAccessoryUnsupported');
