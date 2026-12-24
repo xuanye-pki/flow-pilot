@@ -1702,6 +1702,9 @@ export function MethodEditorWorkspace({
               previewDock={{ open: rightDockOpen, target: processingPreviewTarget }}
               timeAxisUnit={timeDrive ? timeDrive.durationDisplayUnit ?? 's' : undefined}
               scanOrdinate={scan ? scanOrdinate : undefined}
+              discreteWavelengths={(wavelengthProgram || copySource.methodType === 'WavelengthQuant')
+                ? fields.wavelengthRows?.map((row) => Number(row.input)).filter((val) => Number.isFinite(val))
+                : undefined}
               scanPeakThresholdPairVersion={capabilities.scanPeakThresholdPairVersion}
               range={timeDrive ? (timeSchedule ? [0, timeSchedule.duration] : undefined) : !wavelengthProgram && !thermal && fields.startWavelengthInput.trim() && fields.endWavelengthInput.trim() &&
                 Number.isFinite(Number(fields.startWavelengthInput)) && Number.isFinite(Number(fields.endWavelengthInput))
@@ -2102,6 +2105,10 @@ export function MethodEditorWorkspace({
         }} />}
       {equationText && <EquationTextDialog draft={equationText} active={visible}
         methodType={copySource.methodType}
+        previewPorts={timeDrive || thermal ? undefined : previewPorts}
+        discreteWavelengths={(wavelengthProgram || copySource.methodType === 'WavelengthQuant')
+          ? fields.wavelengthRows?.map((row) => Number(row.input)).filter((val) => Number.isFinite(val))
+          : undefined}
         sampleColumns={projectSampleColumns(samplePasteColumns(fields.sampleTemplate ?? EMPTY_SAMPLE_TEMPLATE,
           isQuant(copySource.methodType), !isQuant(copySource.methodType) && copySource.methodType !== 'TimeDrive',
           cellChanger?.enabled ? cellChanger.enabledSlots : undefined, routineTarget(peltier), activeSamplerLayout, !!activeSipperSettings),

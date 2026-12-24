@@ -1504,10 +1504,31 @@ export interface components {
       sourceMethodId: string;
       sourceDraftVersion: number;
     };
+    MethodEquationCondition: {
+      targetVariable: null | string;
+      operator: string;
+      value1: null | string;
+      value2: null | string;
+      trueAction: components["schemas"]["MethodEquationConditionAction"];
+      falseAction: components["schemas"]["MethodEquationConditionAction"];
+    };
+    MethodEquationConditionAction: {
+      actionType: string;
+      extra?: null | string;
+      applyToRow?: boolean;
+      fillColor?: null | string;
+    };
+    MethodEquationDecimalSetting: {
+      mode: string;
+      significantFigure: number;
+      decimalPlace: number;
+    };
     MethodEquationDefinition: {
       kind: string;
       text: string;
       operands: components["schemas"]["MethodEquationOperand"][];
+      equationResult?: null | components["schemas"]["MethodEquationResultColumn"];
+      condition?: null | components["schemas"]["MethodEquationCondition"];
     };
     MethodEquationOperand: {
       name: string;
@@ -1515,6 +1536,12 @@ export interface components {
       scope: string;
       unit?: null | string;
       isResult?: boolean;
+    };
+    MethodEquationResultColumn: {
+      columnName: string;
+      unit?: null | string;
+      color?: null | string;
+      decimalSetting?: null | components["schemas"]["MethodEquationDecimalSetting"];
     };
     MethodFolderDeleteImpact: {
       folderIds: string[];

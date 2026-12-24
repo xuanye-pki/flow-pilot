@@ -12,6 +12,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import { useTheme } from '@mui/material/styles';
 import {
   emptyEquationFormula,
   emptyEquationPreviewEntry,
@@ -24,6 +25,13 @@ import {
   type EquationPreviewEntry,
   type EquationPreviewSnapshot,
 } from './EquationFormulaFields';
+import {
+  evaluateEquationCondition,
+  formatEquationDisplayNumber,
+  resolveConditionAccent,
+  resolveConditionSurface,
+  resolveEquationTextColor,
+} from './equationFormatting';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import type { ProcessingStep } from './processingChains';
 
@@ -118,6 +126,8 @@ export function EquationPreviewPane({
   onSelectStep,
   onLocateIssue,
 }: EquationPreviewPaneProps) {
+  const theme = useTheme();
+  const mode = theme.palette.mode;
   const equationSteps = steps.filter((step) => step.type === 'Equation');
   const effectiveTab: EquationPreviewTab = !recordedPreview && tab === 'spectrum' ? 'current' : tab;
   const currentEntry = entries[selectedStep.id] ?? emptyEquationPreviewEntry;
@@ -201,6 +211,9 @@ export function EquationPreviewPane({
                 <EquationPreviewResultView
                   displayed={currentDisplayed}
                   onLocateIssue={(issue) => onLocateIssue(selectedStep.id, issue)}
+                  equationResult={currentFormula.equationResult}
+                  condition={currentFormula.condition}
+                  variableName={selectedStep.parameters.variableName}
                 />
               ) : !currentFormula.text.trim() ? (
                 <Paper variant="outlined" sx={{ p: 1, borderColor: 'var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
@@ -285,6 +298,23 @@ export function EquationPreviewPane({
                       row.diagnostic && !isMissingEquationDiagnostic(row.diagnostic))?.diagnostic;
                     const issue = (diagnostic && !isMissingEquationDiagnostic(diagnostic) ? diagnostic : undefined) ?? rowError;
                     const name = equationDisplayName(step);
+                    const resultConfig = step.equation?.equationResult;
+                    const condConfig = step.equation?.condition;
+                    const scalar = displayed?.result?.state === 'Ready' ? displayed.result.scalar : null;
+                    const formattedScalar = scalar != null
+                      ? formatEquationDisplayNumber(scalar, resultConfig?.decimalSetting)
+                      : undefined;
+                    const condEval = scalar != null && formattedScalar !== undefined
+                      ? evaluateEquationCondition(condConfig, formattedScalar, scalar, step.parameters.variableName)
+                      : undefined;
+                    const summaryText = condEval?.active
+                      ? condEval.text
+                      : formattedScalar !== undefined
+                        ? `${formattedScalar}${resultConfig?.unit?.trim() || displayed?.result?.unit ? ` ${resultConfig?.unit?.trim() || displayed?.result?.unit}` : ''}`
+                        : summarizeResult(displayed);
+                    const condBg = condEval?.active ? resolveConditionSurface(condEval.fillTone, mode) : '';
+                    const condAccent = condEval?.active ? resolveConditionAccent(condEval.fillTone, mode) : '';
+                    const valueColor = condAccent || (resultConfig?.color ? resolveEquationTextColor(resultConfig.color, mode) : undefined);
                     return (
                       <TableRow
                         key={step.id}
@@ -294,7 +324,9 @@ export function EquationPreviewPane({
                         onClick={() => onSelectStep(step.id)}
                         sx={{
                           cursor: 'pointer',
-                          bgcolor: isSelected ? 'var(--wb-selection)' : undefined,
+                          bgcolor: condEval?.applyToRow && condBg
+                            ? condBg
+                            : isSelected ? 'var(--wb-selection)' : undefined,
                           boxShadow: isSelected ? 'inset 2px 0 var(--wb-accent)' : undefined,
                         }}
                       >
@@ -317,7 +349,18 @@ export function EquationPreviewPane({
                         </TableCell>
                         <TableCell align="right" sx={{ py: 0.45, px: 0.75, whiteSpace: 'nowrap' }}>
                           <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end', alignItems: 'center' }}>
-                            <span>{summarizeResult(displayed)}</span>
+                            <Box
+                              component="span"
+                              sx={{
+                                px: !condEval?.applyToRow && condBg ? 0.5 : 0,
+                                borderRadius: '2px',
+                                bgcolor: !condEval?.applyToRow ? (condBg || undefined) : undefined,
+                                color: valueColor,
+                                fontWeight: condEval?.active ? 600 : undefined,
+                              }}
+                            >
+                              {summaryText}
+                            </Box>
                             {issue && (
                               <Button
                                 size="small"

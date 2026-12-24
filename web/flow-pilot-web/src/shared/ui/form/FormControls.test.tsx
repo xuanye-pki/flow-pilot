@@ -50,6 +50,33 @@ describe('precision form primitives', () => {
     expect(onChange).toHaveBeenCalledWith(5);
   });
 
+  it('supports compactSymbols up to 5 and allowNumericWindowPresets up to 7 before falling back to FormSelect', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const five = ['A', '%T', '%R', 'E1', 'E2'].map(value => ({ value, label: value }));
+    const seven = [5, 9, 13, 19, 25, 37, 49].map(value => ({ value, label: String(value) }));
+    const eight = [...seven, { value: 61, label: '61' }];
+
+    const { rerender } = render(
+      <FormSegmented label="Mode" value="A" options={five} compactSymbols onChange={onChange} />,
+    );
+    expect(screen.getAllByRole('button')).toHaveLength(5);
+
+    rerender(
+      <FormSegmented label="Window width" value={9} options={seven} numeric allowNumericWindowPresets onChange={onChange} />,
+    );
+    const widthButtons = screen.getAllByRole('button');
+    expect(widthButtons).toHaveLength(7);
+    expect(widthButtons[0]).toHaveClass('tabular-nums');
+    await user.click(screen.getByRole('button', { name: '37' }));
+    expect(onChange).toHaveBeenCalledWith(37);
+
+    rerender(
+      <FormSegmented label="Window width" value={9} options={eight} numeric allowNumericWindowPresets onChange={onChange} />,
+    );
+    expect(screen.getByRole('combobox', { name: /Window width/ })).toBeInTheDocument();
+  });
+
   it('renders FormSectionCard with step badge, meta, tooltip button, and FormCardGrid', () => {
     render(
       <FormCardGrid>

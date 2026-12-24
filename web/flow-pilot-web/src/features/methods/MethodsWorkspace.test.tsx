@@ -1989,7 +1989,7 @@ describe('Method Library and Editor Workspaces', () => {
     const editor = within(await screen.findByRole('tabpanel', { name: '公式链方法' }));
     const nav = within(editor.getByRole('navigation', { name: 'Method Sections' }));
     await user.click(nav.getByRole('button', { name: /^Processing/ }));
-    await user.click(await editor.findByRole('button', { name: 'Edit Formula separately' }));
+    await user.click(await editor.findByRole('button', { name: 'Expand' }));
 
     const dialog = within(await screen.findByRole('dialog', { name: /Equation Studio/i }));
     expect(dialog.getByText('Processing')).toBeInTheDocument();

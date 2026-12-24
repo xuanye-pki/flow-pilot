@@ -89,10 +89,56 @@ export function MethodRevisionDocument({ revisionId, api }: MethodRevisionDocume
       ? t('revision.modeTransmittance')
       : p.measurementMode;
 
+  const formatProcessingSummary = (processing: typeof configuration extends infer T ? T extends { processing?: infer P } ? P : never : never): string => {
+    if (!processing || typeof processing !== 'object') return String(processing ?? '');
+    const summarizeChain = (title: string, steps: ReadonlyArray<Record<string, unknown>> | undefined) => {
+      if (!steps?.length) return [];
+      return steps.map((step, index) => {
+        const type = String(step.type ?? '');
+        const name = typeof step.name === 'string' && step.name.trim() ? step.name.trim() : type;
+        const status = step.enabled === false ? 'disabled' : 'enabled';
+        const eq = step.equation as {
+          text?: string;
+          equationResult?: { columnName?: string; unit?: string | null; decimalSetting?: { mode?: string; significantFigure?: number; decimalPlace?: number } | null } | null;
+          condition?: { targetVariable?: string | null; operator?: string; value1?: string | null; value2?: string | null; trueAction?: { actionType?: string; extra?: string | null; fillColor?: string | null }; falseAction?: { actionType?: string; extra?: string | null; fillColor?: string | null } } | null;
+        } | undefined;
+        const parts = [`${title} #${index + 1}: ${name} (${status})`];
+        if (eq?.text) parts.push(`Formula: ${eq.text}`);
+        if (eq?.equationResult?.columnName) {
+          const ds = eq.equationResult.decimalSetting;
+          const precision = ds
+            ? ds.mode === 'SignificantFigure' ? `${ds.significantFigure} sf` : `${ds.decimalPlace} dp`
+            : '';
+          parts.push(`Column: ${eq.equationResult.columnName}${eq.equationResult.unit ? ` (${eq.equationResult.unit})` : ''}${precision ? `, ${precision}` : ''}`);
+        }
+        if (eq?.condition?.targetVariable) {
+          const rangeText = eq.condition.operator === 'Between' || eq.condition.operator === 'NotBetween'
+            ? `${eq.condition.value1 ?? ''}..${eq.condition.value2 ?? ''}`
+            : (eq.condition.value1 ?? '');
+          const trueAct = eq.condition.trueAction?.actionType && eq.condition.trueAction.actionType !== 'None'
+            ? ` → ${eq.condition.trueAction.actionType}${eq.condition.trueAction.extra ? `(${eq.condition.trueAction.extra})` : ''}`
+            : '';
+          parts.push(`If ${eq.condition.targetVariable} ${eq.condition.operator} ${rangeText}${trueAct}`);
+        }
+        return parts.join(' | ');
+      });
+    };
+    const pObj = processing as { preProcessChain?: Array<Record<string, unknown>>; postProcessChain?: Array<Record<string, unknown>> };
+    const lines = [
+      ...summarizeChain('Pre', pObj.preProcessChain),
+      ...summarizeChain('Post', pObj.postProcessChain),
+    ];
+    return lines.length > 0 ? lines.join('\n') : 'None';
+  };
+
   const rows: Array<{ label: string; value: string; mono?: boolean }> = !p || !revision.resultUnit ? [
     { label: t('revision.fields.schemaVersion'), value: String(configuration?.schemaVersion ?? t('common.unrecorded')) },
     ...Object.entries(configuration ?? {}).filter(([key]) => key !== 'schemaVersion').map(([label, value]) => ({
-      label, value: typeof value === 'object' ? JSON.stringify(value) : String(value), mono: true,
+      label,
+      value: label === 'processing'
+        ? formatProcessingSummary(value as typeof configuration extends { processing?: infer P } ? P : never)
+        : typeof value === 'object' ? JSON.stringify(value) : String(value),
+      mono: label !== 'processing',
     })),
   ] : [
     { label: t('revision.fields.startWavelength'), value: `${p.startWavelengthNm} nm`, mono: true },

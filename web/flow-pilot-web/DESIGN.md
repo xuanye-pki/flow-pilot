@@ -502,7 +502,7 @@ WCAG 2.2 AA 为验收目标。普通文字至少 4.5:1，大字号文字至少 3
 - 统一从 `src/shared/ui/form` 引入表单组件。字段只有一个 `FormField` 实现，普通控件、科学量输入与 React Hook Form 适配器共享标签、必填标记、反馈和可访问性关联。`FormLayout` 只负责布局。
 - 普通字段使用上置、左对齐的固定标签（label-sm），必填星号紧随标签。标签间距使用 labelGap。单行输入、下拉和分段按钮使用同一密度的 control 高度。多行输入按内容扩展。表格单元格和工具栏可由列头或可访问名称标识。
 - MUI TextField 与共享 FormField 使用同一主题的 FormLabel、OutlinedInput 和 FormHelperText。错误使用 negative 标签和边框，聚焦时保留错误色。字段错误消息放在控件下方，带图标并通过 aria-describedby 关联。保留原始输入和各字段的校验时机。
-- 单个布尔值用复选框或开关。互斥且能在一行完整显示的 2–4 个短选项用 FormSegmented。光度模式的五个短符号允许使用 compactSymbols。超过上限时自动转为下拉。
+- 单个布尔值用复选框或开关。互斥且能在一行完整显示的 2–4 个短选项用 FormSegmented。光度模式的五个短符号允许使用 compactSymbols。已批准例外：Smooth 与 Derivative 的 7 项离散窗口宽度（5/9/13/19/25/37/49）可通过 FormSegmented 的显式 allowNumericWindowPresets 属性渲染为 7 段紧凑数字按钮，窄容器下自动压缩字距并允许换行以避免溢出。超过对应上限时自动转为下拉。
 - 长文本、目录或设备提供的可变列表、单位、窄栏、表格和工具栏筛选使用下拉。需要检索的列表用 SearchSelect。需同时比较完整长文本时可用纵向单选组。已有值、禁用项和单位不得因布局切换而改变。
 
 ### Document tabs

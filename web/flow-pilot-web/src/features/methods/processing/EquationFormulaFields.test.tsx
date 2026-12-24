@@ -164,20 +164,20 @@ describe('Method Equation offline authoring', () => {
   it('lists the pinned catalogue without enabling an unsupported function', async () => {
     const user = userEvent.setup();
     get.mockResolvedValueOnce({ data: { version: 'equation-numeric-preview/4', functions: [
-      { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, previewMaxArguments: 1, supportsOfflinePreview: true },
-      { name: 'Atan2', category: 'Math & Trig', spectrumUvMinArguments: 2, previewMaxArguments: 2, supportsOfflinePreview: true },
-      { name: 'Index', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: 2,
+      { name: 'Mean', category: 'Statistics', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 3, previewMaxArguments: 1, supportsOfflinePreview: true },
+      { name: 'Atan2', category: 'Math & Trig', spectrumUvMinArguments: 2, spectrumUvMaxArguments: 2, previewMaxArguments: 2, supportsOfflinePreview: true },
+      { name: 'Index', category: 'Spectroscopy', spectrumUvMinArguments: 2, spectrumUvMaxArguments: 2, previewMaxArguments: 2,
         supportsOfflinePreview: true, previewSignature: 'Numeric series, unitless scalar position' },
-      { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, previewMaxArguments: 2,
+      { name: 'Yval', category: 'Spectroscopy', spectrumUvMinArguments: 2, spectrumUvMaxArguments: 2, previewMaxArguments: 2,
         supportsOfflinePreview: true, previewSignature: 'Numeric series, unitless scalar position' },
-      { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, previewMaxArguments: null, supportsOfflinePreview: false },
+      { name: 'PeakX', category: 'Spectroscopy', spectrumUvMinArguments: 1, spectrumUvMaxArguments: 7, previewMaxArguments: null, supportsOfflinePreview: false },
     ] } });
     editor();
     await user.click(screen.getByRole('button', { name: 'Functions' }));
-    expect(await screen.findByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Yval Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'PeakX Spectroscopy Not available' })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position' })).toBeInTheDocument();
+    expect(await screen.findByRole('row', { name: 'Mean Statistics 1 arguments Insert' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Yval Spectroscopy Numeric series, unitless scalar position Insert' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'PeakX Spectroscopy CSV / draft only Insert' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Index Spectroscopy Numeric series, unitless scalar position Insert' })).toBeInTheDocument();
     expect(screen.getByText('Trigonometric angles are in radians. Atan2 takes y, then x.')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/methods/equation-functions', { signal: expect.any(AbortSignal) });
   });
@@ -211,8 +211,8 @@ describe('Method Equation function selection', () => {
     const search = await open(user);
     await user.click(within(row()).getByRole('combobox', { name: 'Category' }));
     await user.click(screen.getByRole('option', { name: 'Statistics' }));
-    expect(within(row()).getByRole('row', { name: 'Mean Statistics 1 arguments' })).toBeInTheDocument();
-    expect(within(row()).queryByRole('button', { name: 'Insert Mean' })).not.toBeInTheDocument();
+    expect(within(row()).getByRole('row', { name: 'Mean Statistics 1 arguments Insert' })).toBeInTheDocument();
+    expect(within(row()).getByRole('button', { name: 'Insert Mean' })).toBeEnabled();
     await user.click(within(row()).getByRole('combobox', { name: 'Category' }));
     await user.click(screen.getByRole('option', { name: 'All categories' }));
     await user.type(search, 'SQr');
@@ -235,8 +235,8 @@ describe('Method Equation function selection', () => {
     input.setSelectionRange(2, 5);
     const search = await open(user);
     await user.type(search, 'PeakX');
-    expect(within(row()).getByRole('row', { name: 'PeakX Spectroscopy Not available' })).toBeInTheDocument();
-    expect(within(row()).queryByRole('button', { name: 'Insert PeakX' })).not.toBeInTheDocument();
+    expect(within(row()).getByRole('row', { name: 'PeakX Spectroscopy CSV / draft only Insert' })).toBeInTheDocument();
+    expect(within(row()).getByRole('button', { name: 'Insert PeakX' })).toBeEnabled();
     await user.type(search, 'None');
     expect(within(row()).getByRole('status')).toHaveTextContent('No matching functions.');
     await user.keyboard('{Escape}');
@@ -619,7 +619,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     const previewPorts = { listSources: vi.fn().mockResolvedValue([]), renderCurve: () => null };
     const { eq1 } = twoEquationEditor({ onEditFormula, previewPorts, includeSmooth: true });
 
-    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^2\. Equation/u }));
     expect(screen.getByRole('heading', { name: 'Equation Results' })).toBeInTheDocument();
     const tabs = screen.getByRole('tablist', { name: 'Equation preview view' });
     expect(within(tabs).getByRole('tab', { name: 'Current' })).toHaveAttribute('aria-selected', 'true');
@@ -628,8 +628,8 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     expect(screen.getByText('No formula entered.')).toBeInTheDocument();
 
     const formula = screen.getByRole('textbox', { name: 'Formula' });
-    const separateButton = screen.getByRole('button', { name: 'Edit Formula separately' });
-    expect(formula.compareDocumentPosition(separateButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const expandButton = screen.getByRole('button', { name: 'Expand' });
+    expect(expandButton).toBeInTheDocument();
 
     fireEvent.change(formula, { target: { value: '[A] * 2' } });
     expect(screen.getByText('No preview data calculated.')).toBeInTheDocument();
@@ -645,7 +645,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     expect(await screen.findByText('12.5', { selector: 'output' })).toBeInTheDocument();
 
     // Switch to Equation2 inline and calculate a separate preview
-    await user.click(screen.getByRole('button', { name: /^3\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^3\. Equation/u }));
     expect(screen.getByText('No formula entered.')).toBeInTheDocument();
     expect(screen.queryByText('12.5', { selector: 'output' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '10 + 5' } });
@@ -668,7 +668,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     expect(screen.getByText('12.5', { selector: 'output' })).toBeInTheDocument();
 
     // Optional separate editor button still invokes callback for Equation1
-    await user.click(screen.getByRole('button', { name: 'Edit Formula separately' }));
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
     expect(onEditFormula).toHaveBeenCalledWith(eq1.id);
   });
 
@@ -698,7 +698,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
     expect(await screen.findByText('Sqrt is undefined.')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^2\. Equation/u }));
     const tabs = screen.getByRole('tablist', { name: 'Equation preview view' });
     await user.click(within(tabs).getByRole('tab', { name: 'All Results (2)' }));
     await user.click(screen.getByRole('button', { name: 'Locate issue in Equation1' }));
@@ -721,7 +721,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
 
     // Switch to Equation2 while Equation1 preview is still in flight
-    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^2\. Equation/u }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Formula' }), { target: { value: '20' } });
     post.mockResolvedValueOnce({ data: { state: 'Ready', target: 'SampleCustom', scalar: 20 } });
     await user.click(screen.getByRole('button', { name: 'Calculate Equation Preview' }));
@@ -737,7 +737,7 @@ describe('Equation inline workspace & preview pane (P1-02)', () => {
     expect(screen.queryByText('999', { selector: 'output' })).not.toBeInTheDocument();
 
     // Switching back to Equation1 must not show the discarded stale result or stay calculating
-    await user.click(screen.getByRole('button', { name: /^1\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^1\. Equation/u }));
     expect(screen.queryByText('999', { selector: 'output' })).not.toBeInTheDocument();
     expect(screen.queryByText('Calculating…')).not.toBeInTheDocument();
     expect(screen.getByText('No preview data calculated.')).toBeInTheDocument();

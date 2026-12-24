@@ -122,6 +122,14 @@ internal static class MethodProcessingRules
                     Add("equation", "InvalidEquationDefinition", "公式或其输入声明超出草稿支持的范围。");
 
                 if (!step.Enabled) continue;
+                if (step.Type == "Equation" && step.Equation?.Condition is { } cond &&
+                    !string.IsNullOrWhiteSpace(cond.TargetVariable))
+                {
+                    if (string.IsNullOrWhiteSpace(cond.Value1))
+                        Add("equation.condition.value1", "InvalidEquationCondition", "条件格式启用后必须填写比较值。");
+                    if (cond.Operator is "Between" or "NotBetween" && string.IsNullOrWhiteSpace(cond.Value2))
+                        Add("equation.condition.value2", "InvalidEquationCondition", "区间条件格式必须填写第二个比较值。");
+                }
                 if (step.Type == "Smooth" && step.Parameters.GetValueOrDefault("overRange") == "true")
                 {
                     CheckPosition("start");

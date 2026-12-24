@@ -49,10 +49,10 @@ describe('Studio inline Equation function library', () => {
   it('lists actual capabilities, with category buttons, signature search, and unavailable entries', async () => {
     get.mockResolvedValueOnce(catalog);
     const { input, library, user, insert } = fixture();
-    const area = await library().findByRole('button', { name: 'Area' });
+    await library().findByRole('button', { name: 'Area' });
     await user.click(input);
-    expect(area).toBeDisabled();
-    expect(library().getByRole('button', { name: 'Yval' })).toBeDisabled();
+    expect(library().getByRole('button', { name: 'Area' })).toBeEnabled();
+    expect(library().getByRole('button', { name: 'Yval' })).toBeEnabled();
     expect(library().getByRole('button', { name: 'Sqrt' })).toBeEnabled();
     expect(screen.getByRole('heading', { name: 'Function Library (4 / 4)' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Functions' })).not.toBeInTheDocument();
@@ -64,7 +64,7 @@ describe('Studio inline Equation function library', () => {
     const search = library().getByRole('textbox', { name: 'Search functions' });
     await user.type(search, 'unitless');
     expect(screen.getByRole('heading', { name: 'Function Library (1 / 4)' })).toBeVisible();
-    expect(library().getByRole('button', { name: 'Yval' })).toBeDisabled();
+    expect(library().getByRole('button', { name: 'Yval' })).toBeEnabled();
     expect(library().queryByRole('button', { name: 'Area' })).not.toBeInTheDocument();
     await user.clear(search);
     await user.type(search, 'no match');
