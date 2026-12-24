@@ -1103,6 +1103,29 @@ describe('methodEditorStore', () => {
     expect(controller.session.closeState()).toBe('clean');
   });
 
+  it('prunes stale concentration on a mode-only change and restores it on undo', async () => {
+    const source = makeMethodDetail();
+    const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
+    const factor = { columnId: 'factor', hidden: true };
+    const existing = { ...template, preparationMode: 'DissolvedSolid',
+      display: { columns: [{ columnId: 'concentration' }, factor] } };
+    source.configuration.sampleTemplate = existing;
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
+      list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(source.methodId, api);
+    await controller.load();
+    expect(controller.openFormatTable()).toBe(true);
+    controller.setFormatTableDirty(true);
+    expect(controller.finishFormatTable(undefined, undefined, undefined, { preparationMode: 'Dilution' })).toBe(true);
+    expect(controller.store.getState().fields.sampleTemplate).toEqual({
+      ...existing, preparationMode: 'Dilution', display: { columns: [factor] },
+    });
+    controller.session.undo?.();
+    expect(controller.store.getState().fields.sampleTemplate).toEqual(existing);
+  });
+
   it('opens Format for the exact current issue editSeq but refuses a target invalidated by an inline edit', async () => {
     const source = makeMethodDetail();
     const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);

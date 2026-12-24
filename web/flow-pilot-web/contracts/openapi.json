@@ -9714,6 +9714,47 @@
         },
         "additionalProperties": false
       },
+      "MethodSampleDefaultVolumes": {
+        "type": "object",
+        "properties": {
+          "preparationVolumeMl": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "aliquotVolumeMl": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "finalVolumeMl": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "startingVolumeMl": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          },
+          "addedVolumeMl": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodSampleSipper": {
         "type": "object",
         "properties": {
@@ -9749,6 +9790,71 @@
             "items": {
               "$ref": "#/components/schemas/MethodSampleColumnDisplay"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodSampleTableFormatSettings": {
+        "type": "object",
+        "properties": {
+          "autoId": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "sampleIdPrefix": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "designMode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sequenceOrder": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "controlAtStart": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "controlEveryRows": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "controlAtEnd": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "defaultVolumes": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSampleDefaultVolumes"
+              }
+            ]
+          },
+          "requireComplete": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         },
         "additionalProperties": false
@@ -9794,6 +9900,16 @@
               "integer"
             ],
             "format": "int32"
+          },
+          "formatSettings": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodSampleTableFormatSettings"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -9837,6 +9953,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "dataProtection": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false

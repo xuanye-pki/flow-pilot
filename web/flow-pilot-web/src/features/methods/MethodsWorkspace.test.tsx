@@ -459,20 +459,18 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     const command = (name: string) => editor.getByRole('button', { name });
     const rows = () => Array.from(panel.querySelectorAll('[role="row"][row-id]'), row => row.getAttribute('row-id'));
-    const append = () => command('Add row to group');
-    expect(append()).toBeDisabled();
-    await user.click(command('Add sample row'));
+    const append = () => editor.queryByRole('button', { name: 'Add row to group' });
+    expect(append()).not.toBeInTheDocument();
+    expect(editor.queryByRole('button', { name: 'Add custom column' })).not.toBeInTheDocument();
+    await user.click(command('Add Row'));
     await waitFor(() => expect(rows()).toHaveLength(1));
-    const original = rows();
-    await user.click(append());
+    expect(editor.getByRole('textbox', { name: 'Samples' })).toHaveValue('1');
+    await user.click(command('Duplicate'));
     await waitFor(() => expect(rows()).toHaveLength(2));
     const expanded = rows();
-    expect(expanded[0]).toBe(original[0]);
-    expect(expanded[1]).not.toBe(original[0]);
-    expect(editor.getByRole('textbox', { name: 'Sample groups' })).toHaveValue('1');
+    expect(editor.getByRole('textbox', { name: 'Samples' })).toHaveValue('2');
     await user.click(command('Undo'));
-    await waitFor(() => expect(rows()).toEqual(original));
-    expect(append()).toBeDisabled();
+    await waitFor(() => expect(rows()).toHaveLength(1));
     await user.click(command('Redo'));
     await waitFor(() => expect(rows()).toEqual(expanded));
     expect(api.create).not.toHaveBeenCalled();
@@ -481,7 +479,6 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
     const saved = vi.mocked(api.create).mock.calls[0]?.[0].configuration.sampleTemplate?.rows;
     expect(saved?.map(row => row.id)).toEqual(expanded);
-    expect(saved?.[1]).toMatchObject({ groupId: original[0], type: 'Sample', values: {} });
   }, 20000);
 
   it('keeps sample table and valid per-method selection beside one dock, and locates the same exact issue twice', async () => {
@@ -506,18 +503,20 @@ describe('Method Library and Editor Workspaces', () => {
     };
     const editor = await open('Dock Alpha');
     const dock = within(editor.getByRole('complementary', { name: 'Method inspector' }));
-    expect(editor.queryByRole('complementary', { name: 'Sample inspector' })).not.toBeInTheDocument();
+    expect(editor.queryByRole('complementary', { name: 'Selected Sample Inspector' })).not.toBeInTheDocument();
     const issues = () => dock.getByRole('tab', { name: /^Issues/u });
     const inspect = () => dock.getByRole('tab', { name: 'Inspector' });
     const sampleName = () => dock.getByRole('textbox', { name: 'Sample ID' });
     const preview = () => dock.getByRole('tab', { name: 'Preview' });
     expect(preview()).toHaveAttribute('aria-selected', 'true');
-    expect(within(dock.getByRole('tabpanel', { name: 'Preview' })).getByText('600 nm → 400 nm')).toBeVisible();
+    const previewPanel = within(dock.getByRole('tabpanel', { name: 'Preview' }));
+    expect(previewPanel.getByText('Sequence')).toBeVisible();
+    expect(previewPanel.getByText('Total rows')).toBeVisible();
     expect(dock.queryByRole('textbox', { name: 'Sample ID' })).not.toBeInTheDocument();
     expect(api.validate).not.toHaveBeenCalled();
 
     await user.click(inspect());
-    expect(dock.getByText('Select a sample row or column header to view details.')).toBeVisible();
+    expect(dock.getByText('No sample selected')).toBeVisible();
     await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     expect(inspect()).toHaveAttribute('aria-selected', 'true');
     await user.click(editor.getByRole('button', { name: 'General' }));
@@ -526,12 +525,12 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     expect(preview()).toHaveAttribute('aria-selected', 'true');
 
-    await user.click(editor.getByRole('button', { name: 'Add sample row' }));
+    await user.click(editor.getByRole('button', { name: 'Add Row' }));
     expect(dock.queryByRole('textbox', { name: 'Sample ID' })).not.toBeInTheDocument();
     await user.click(editor.getByRole('button', { name: 'Inspector' }));
     expect(inspect()).toHaveAttribute('aria-selected', 'true');
     fireEvent.change(sampleName(), { target: { value: 'Alpha first' } });
-    await user.click(editor.getByRole('button', { name: 'Add sample row' }));
+    await user.click(editor.getByRole('button', { name: 'Add Row' }));
     fireEvent.change(sampleName(), { target: { value: 'Alpha second' } });
 
     await user.click(editor.getByRole('button', { name: 'Validate' }));
@@ -551,16 +550,14 @@ describe('Method Library and Editor Workspaces', () => {
     const other = await open('Dock Beta');
     const otherDock = within(other.getByRole('complementary', { name: 'Method inspector' }));
     await user.click(other.getByRole('button', { name: 'Inspector' }));
-    expect(otherDock.getByText('Select a sample row or column header to view details.')).toBeVisible();
+    expect(otherDock.getByText('No sample selected')).toBeVisible();
     expect(otherDock.queryByRole('textbox', { name: 'Sample ID' })).not.toBeInTheDocument();
     const alphaTab = screen.getByRole('tab', { name: /Dock Alpha/u });
     await user.click(alphaTab);
     expect(sampleName()).toHaveValue('Alpha first');
     expect(sampleName()).not.toHaveFocus();
 
-    await user.click(editor.getByRole('button', { name: 'Add custom column' }));
-    expect(dock.getByRole('textbox', { name: 'Column name' })).toBeVisible();
-    expect(dock.queryByRole('textbox', { name: 'Sample ID' })).not.toBeInTheDocument();
+    expect(editor.queryByRole('button', { name: 'Add custom column' })).not.toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();
     expect(api.saveDraft).not.toHaveBeenCalled();
   }, 20000);
@@ -602,7 +599,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(preview.getByText(/does not represent measured data/)).toBeVisible();
 
     await user.click(dock.getByRole('tab', { name: 'Inspector' }));
-    expect(dock.getByText('Select a sample row or column header to view details.')).toBeVisible();
+    expect(dock.getByText('No sample selected')).toBeVisible();
     await user.click(dock.getByRole('tab', { name: 'Preview' }));
     expect(preview.getByText('200.125 nm')).toBeVisible();
     expect(previewScan).not.toHaveBeenCalled();
@@ -733,8 +730,8 @@ describe('Method Library and Editor Workspaces', () => {
     const command = async (name: string) => user.click(await editor().findByRole('button', { name }));
 
     await command(/^Sample Info/ as unknown as string);
-    await command('Add sample row');
-    await command('Add sample row');
+    await command('Add Row');
+    await command('Add Row');
     await command(/^Accessories/ as unknown as string);
     expect(editor().queryByRole('button', { name: /Peltier/u })).not.toBeInTheDocument();
     await user.click(editor().getByRole('switch', { name: 'Enable Cell Changer' }));

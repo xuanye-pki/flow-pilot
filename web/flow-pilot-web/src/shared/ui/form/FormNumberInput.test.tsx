@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FormCheckInputRow, FormUnitInput } from './FormControls';
@@ -186,5 +186,72 @@ describe('FormNumberInput', () => {
     await user.type(upper, '5E-1');
     expect(upper).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getAllByRole('alert')[1]).toHaveTextContent('Scientific notation is not accepted in this field.');
+  });
+
+  it('forwards composition events and suppresses transient errors during IME composition', () => {
+    const onCompositionStart = vi.fn();
+    const onCompositionEnd = vi.fn();
+    function Fixture() {
+      const [val, setVal] = useState('10');
+      return (
+        <FormNumberInput
+          label="Start Wavelength"
+          value={val}
+          onValueChange={setVal}
+          min={190}
+          max={1100}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+        />
+      );
+    }
+
+    render(<Fixture />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Start Wavelength' });
+    fireEvent.focus(input);
+    fireEvent.compositionStart(input);
+    expect(onCompositionStart).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: '1e2' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.compositionEnd(input);
+    expect(onCompositionEnd).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Scientific notation is not accepted in this field.');
+  });
+
+  it('shows a single alert without duplicate messages on FormUnitInput blur', async () => {
+    const user = userEvent.setup();
+    function Fixture() {
+      const [val, setVal] = useState('10');
+      const [unit, setUnit] = useState<'s' | 'min'>('s');
+      return (
+        <FormUnitInput
+          id="unit-blur"
+          label="Hold Time"
+          value={val}
+          onValueChange={setVal}
+          unitValue={unit}
+          onUnitChange={setUnit}
+          unitOptions={[
+            { value: 's', label: 's' },
+            { value: 'min', label: 'min' },
+          ]}
+          min={1}
+        />
+      );
+    }
+
+    render(<Fixture />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Hold Time' });
+    await user.clear(input);
+    await user.type(input, '-');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await user.tab();
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('Enter a complete number.');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAttribute('aria-describedby', alerts[0].id);
   });
 });

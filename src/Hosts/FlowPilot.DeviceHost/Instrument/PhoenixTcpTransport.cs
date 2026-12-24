@@ -14,10 +14,23 @@ public sealed record PhoenixWireExchange(
     IReadOnlyList<PhoenixWireResponse> Responses,
     bool TimedOut,
     bool Disconnected,
-    string? ErrorDetail)
+    string? ErrorDetail,
+    bool ReceivedNack = false,
+    bool CorruptedFrame = false)
 {
     public PhoenixWireResponse? FinalResponse => Responses.Count > 0 ? Responses[^1] : null;
-    public bool Succeeded => FinalResponse is not null && !TimedOut && !Disconnected && ErrorDetail is null;
+    public bool Succeeded =>
+        FinalResponse is not null &&
+        !TimedOut &&
+        !Disconnected &&
+        !ReceivedNack &&
+        !CorruptedFrame &&
+        ErrorDetail is null;
+    public bool IsExplicitRejection =>
+        !TimedOut &&
+        !Disconnected &&
+        !CorruptedFrame &&
+        (ReceivedNack || (ErrorDetail is null && FinalResponse is { ResponseType: not PhoenixResponseType.Success and not PhoenixResponseType.MoreData }));
 }
 
 /// <summary>
@@ -163,7 +176,14 @@ public sealed class PhoenixTcpTransport : IAsyncDisposable
 
             if (read.Frame is null)
             {
-                return new PhoenixWireExchange(seq, hasAck, responses, TimedOut: false, Disconnected: false, ErrorDetail: read.Error ?? "Decode error.");
+                return new PhoenixWireExchange(
+                    seq,
+                    hasAck,
+                    responses,
+                    TimedOut: false,
+                    Disconnected: false,
+                    ErrorDetail: read.Error ?? "Decode error.",
+                    CorruptedFrame: true);
             }
 
             var next = read.Frame;
@@ -182,7 +202,14 @@ public sealed class PhoenixTcpTransport : IAsyncDisposable
             {
                 if (next.SequenceNumber == seq)
                 {
-                    return new PhoenixWireExchange(seq, false, responses, TimedOut: false, Disconnected: false, ErrorDetail: $"Received NACK ({next.AckCode}).");
+                    return new PhoenixWireExchange(
+                        seq,
+                        false,
+                        responses,
+                        TimedOut: false,
+                        Disconnected: false,
+                        ErrorDetail: $"Received NACK ({next.AckCode}).",
+                        ReceivedNack: true);
                 }
 
                 continue;
@@ -234,7 +261,7 @@ public sealed class PhoenixTcpTransport : IAsyncDisposable
     {
         if (_decoder.TryReadFrame(out var bufferedFrame, out _, out var bufferedErr))
         {
-            return (bufferedFrame, false, false, null);
+            return (bufferedFrame, false, false, bufferedErr);
         }
 
         if (bufferedErr is not null)
@@ -269,7 +296,7 @@ public sealed class PhoenixTcpTransport : IAsyncDisposable
             _decoder.Append(_readBuffer.AsSpan(0, bytesRead));
             if (_decoder.TryReadFrame(out var decoded, out _, out var decodeErr))
             {
-                return (decoded, false, false, null);
+                return (decoded, false, false, decodeErr);
             }
 
             if (decodeErr is not null)

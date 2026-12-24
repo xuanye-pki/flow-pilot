@@ -65,7 +65,7 @@ import { MethodAccessoriesWorkspace, type AccessoryPane } from './MethodAccessor
 import { MethodCorrectionsSection, MethodOutputOptionsSection } from './MethodSecondarySections';
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { appendOrdinarySampleMember, canResizeCleanManualSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
+import { canGrowPreparedSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isMultiSampleTemplate, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
 import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
 import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
@@ -214,6 +214,16 @@ export function MethodEditorWorkspace({
   const [lifecycleEvents, setLifecycleEvents] = useState<MethodLifecycleEvent[] | null>(null);
   const [lifecycleEventsError, setLifecycleEventsError] = useState('');
   const panels = useWorkspacePanels('editor', rightDockOpen, !state.formatTable);
+  const autoZeroRequestRef = useRef(0);
+  const activeInstrumentRef = useRef(instrumentId);
+  const activeMethodIdRef = useRef(state.methodId);
+  const mountedRef = useRef(true);
+  activeInstrumentRef.current = instrumentId;
+  activeMethodIdRef.current = state.methodId;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const formatButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFormatFocus = useRef(false);
@@ -452,7 +462,6 @@ export function MethodEditorWorkspace({
   const scanOrdinate = fields.measurementMode === 'Absorbance' ? 'A'
     : fields.measurementMode === 'PercentTransmittance' ? '%T' : undefined;
   const model = detail.configuration.instrumentModel;
-  const offline = Boolean(referenceProfile);
   const wavelengthProgram = detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant';
   const timeDrive = fields.timeDrive;
   const timeSchedule = timeDrive && readTimeSchedule(timeDrive, model === nativeScanModel);
@@ -516,15 +525,13 @@ export function MethodEditorWorkspace({
   const preparedCopyUnavailable = copyPreparation && !pendingCopyRecovery
     ? ordinaryPreparedSaveAsUnavailableReason(state) : undefined;
   const preparedCopyReasonId = `prepared-copy-reason-${detail.methodId}`;
-  const manualResizeAllowed = canResizeCleanManualSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
-    && Object.values(fields.accessories ?? {}).every(value => value == null);
-  const sampleResizeBlock = preparationPresent && !manualResizeAllowed
+  const preparedResizeAllowed = canGrowPreparedSampleGroups(fields.sampleTemplate, detail.configuration.methodType)
+    && (fields.sampleTemplate?.preparationMode !== 'Concentration' ||
+      Object.values(fields.accessories ?? {}).every(value => value == null));
+  const sampleResizeBlock = preparationPresent && !preparedResizeAllowed
     ? fields.sampleTemplate?.preparationMode === 'Concentration' ? manualSampleResizeUnavailable : t('editor.sampleResizeBlocked.preparation')
     : busy !== null ? t('editor.sampleResizeBlocked.busy')
     : invalidResizeHolder || invalidResizeSampler ? t('editor.sampleResizeBlocked.invalidAccessory') : undefined;
-  const sampleAppendBlock = preparationPresent ? t('editor.sampleAppendBlocked.preparation')
-    : cellChanger?.enabled || legacyAutoSampler?.enabled ? t('editor.sampleAppendBlocked.accessory')
-      : busy !== null ? t('editor.sampleAppendBlocked.busy') : undefined;
   const accessoryExecutionUnavailable = peltier?.enabled === true
     || cellChanger?.enabled === true || fields.accessories?.legacyAutoSampler?.enabled === true;
 
@@ -613,27 +620,12 @@ export function MethodEditorWorkspace({
       concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} />;
   }
 
-  // Sample Preview reads only configured draft inputs. The acquisition chart also shows
-  // an illustrative curve, which is not a measurement and does not belong in this dock.
+  // Sample Preview uses MethodSectionPreview (Sequence summary) for Scan methods, matching spectrum-uv.
   function renderSamplePreview() {
     if (quant) return renderScanningQuantPreview();
     if (wavelengthProgram) return <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />;
     if (timeDrive) return <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel} />;
-    if (!scan) return undefined;
-
-    const order = compareNumberDrafts(fields.startWavelengthInput, fields.endWavelengthInput, {
-      min: capabilities.minWavelengthNm, max: capabilities.maxWavelengthNm, allowScientificNotation: true,
-    });
-    if (!order || (offline && order > 0)) return (
-      <Typography variant="body2" color="text.secondary">{t('editor.samplePreviewNeedRange')}</Typography>
-    );
-    return <Stack component="section" aria-label={t('editor.samplePreviewRangeAria')} spacing={0.75}>
-      <Typography component="h2" variant="body2" sx={{ fontWeight: 600 }}>{t('editor.samplePreviewRangeTitle')}</Typography>
-      <Typography variant="body2">
-        {fields.startWavelengthInput.trim()} nm → {fields.endWavelengthInput.trim()} nm
-      </Typography>
-      <Typography variant="caption" color="text.secondary">{t('editor.samplePreviewDisclaimer')}</Typography>
-    </Stack>;
+    return undefined;
   }
 
   function pulseElement(el: HTMLElement | null | undefined) {
@@ -804,6 +796,7 @@ export function MethodEditorWorkspace({
           ? t('workbench.blocks.instrumentBlocked', { state: instrumentReadiness.linkState })
           : null;
 
+  const multiSampleUnsupported = isMultiSampleTemplate(fields.sampleTemplate);
   const startAcquisitionBlockReason = !onStartAcquisition
     ? t('workbench.blocks.acquisitionUnavailable')
     : !detail.acquisitionType
@@ -812,11 +805,13 @@ export function MethodEditorWorkspace({
         ? t('workbench.blocks.unsavedMethod')
         : dirty
           ? t('workbench.blocks.saveBeforeStart')
-          : startDraftRestriction
-            ? startDraftRestriction
-            : !instrumentReady
-              ? instrumentSummary
-              : null;
+          : multiSampleUnsupported
+            ? t('run.multiSampleNotSupported')
+            : startDraftRestriction
+              ? startDraftRestriction
+              : !instrumentReady
+                ? instrumentSummary
+                : null;
 
   const openLifecycleDialog = (action: MethodESignRequest['action']) => {
     if (action === 'lock' && (dirty || unsaved)) {
@@ -849,14 +844,32 @@ export function MethodEditorWorkspace({
   async function handleAutoZero() {
     if (!onAutoZero || autoZeroBlockReason) return;
     const idempotencyKey = crypto.randomUUID();
+    const targetInstrumentId = instrumentId;
+    const targetMethodId = state.methodId;
+    const requestToken = ++autoZeroRequestRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      requestToken !== autoZeroRequestRef.current ||
+      targetInstrumentId !== activeInstrumentRef.current ||
+      targetMethodId !== activeMethodIdRef.current;
     setAutoZeroBusy(true);
     setCommandAlert(null);
     try {
       const response = await onAutoZero({
-        ...(instrumentId ? { instrumentId } : {}),
+        ...(targetInstrumentId ? { instrumentId: targetInstrumentId } : {}),
         mode: 'Percent100',
         idempotencyKey,
       });
+      const opRef = response.operationId ?? idempotencyKey;
+      if (isStale()) {
+        if (mountedRef.current) {
+          setCommandAlert({
+            severity: 'info',
+            message: t('autoZero.staleResponse', { operationId: opRef }),
+          });
+        }
+        return;
+      }
       if (response.status === 'Unknown' || response.executionState === 'Unknown') {
         setCommandAlert({
           severity: 'error',
@@ -867,28 +880,37 @@ export function MethodEditorWorkspace({
       } else if (response.status === 'Completed') {
         setCommandAlert({
           severity: 'success',
-          message: t('autoZero.completed', { operationId: response.operationId ?? idempotencyKey }),
+          message: t('autoZero.completed', { operationId: opRef }),
         });
       } else if (response.status === 'IdempotentReplay') {
         setCommandAlert({
           severity: 'info',
-          message: t('autoZero.replay', { operationId: response.operationId ?? idempotencyKey }),
+          message: t('autoZero.replay', { operationId: opRef }),
         });
       } else if (response.executionState === 'InFlight' || response.executionState === 'PreInvokeJournaled') {
         setCommandAlert({
           severity: 'info',
           message: t('autoZero.pending', {
             state: response.executionState,
-            operationId: response.operationId ?? idempotencyKey,
+            operationId: opRef,
           }),
         });
       } else {
         setCommandAlert({
           severity: 'error',
-          message: t('autoZero.failed', { detail: response.detail || response.status }),
+          message: t('autoZero.failed', { detail: `${response.detail || response.status} (operation ${opRef})` }),
         });
       }
     } catch (error) {
+      if (isStale()) {
+        if (mountedRef.current) {
+          setCommandAlert({
+            severity: 'info',
+            message: t('autoZero.staleResponse', { operationId: idempotencyKey }),
+          });
+        }
+        return;
+      }
       if (error instanceof TransportError && (error.kind === 'timeout' || error.kind === 'network')) {
         // NEVER auto-retry an uncertain physical command.
         setCommandAlert({
@@ -899,12 +921,14 @@ export function MethodEditorWorkspace({
         setCommandAlert({
           severity: 'error',
           message: t('autoZero.failed', {
-            detail: error instanceof ApiError ? error.message : String(error),
+            detail: `${error instanceof ApiError ? error.message : String(error)} (key ${idempotencyKey})`,
           }),
         });
       }
     } finally {
-      setAutoZeroBusy(false);
+      if (mountedRef.current && requestToken === autoZeroRequestRef.current) {
+        setAutoZeroBusy(false);
+      }
     }
   }
 
@@ -961,12 +985,19 @@ export function MethodEditorWorkspace({
         message: t('run.started', { acquisitionId: record.acquisitionId }),
       });
     } catch (error) {
-      setCommandAlert({
-        severity: 'error',
-        message: t('run.failed', {
-          message: error instanceof ApiError ? error.message : String(error),
-        }),
-      });
+      if (error instanceof ApiError && error.code === 'MultiSampleAcquisitionNotSupported') {
+        setCommandAlert({
+          severity: 'error',
+          message: t('run.multiSampleServerRejected', { code: error.code, message: error.message }),
+        });
+      } else {
+        setCommandAlert({
+          severity: 'error',
+          message: t('run.failed', {
+            message: error instanceof ApiError ? error.message : String(error),
+          }),
+        });
+      }
     } finally {
       setStartBusy(false);
     }
@@ -1071,7 +1102,7 @@ export function MethodEditorWorkspace({
 
   return (
     <Box
-      sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+      sx={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       onFocusCapture={(event) => {
         const focused = Object.keys(fieldRefs.current).find((field) => fieldRefs.current[field] === event.target);
         if (focused) lastFocusedField.current = focused;
@@ -1448,8 +1479,17 @@ export function MethodEditorWorkspace({
 
           {/* Central Main Editor Canvas */}
           <Panel minSize={paneMin.editor}>
-            <Box sx={{ height: '100%', overflowY: 'auto', p: 'var(--wb-workspace-inset)', bgcolor: 'var(--wb-bg)' }}>
-              <Stack spacing={2} sx={{ maxWidth: section === 'samples' ? 'none' : section === 'accessories' ? 1160 : section === 'ramp' ? 1000 : currentChain ? 1280 : 960 }}>
+            <Box sx={{
+              height: '100%',
+              overflowY: 'auto',
+              p: 'var(--wb-workspace-inset)',
+              bgcolor: 'var(--wb-bg)',
+              ...(section === 'samples' && { display: 'flex', flexDirection: 'column' }),
+            }}>
+              <Stack spacing={2} sx={{
+                ...(section === 'samples' && { flex: 1, minHeight: 0 }),
+                maxWidth: section === 'samples' ? 'none' : section === 'accessories' ? 1160 : section === 'ramp' ? 1000 : currentChain ? 1280 : 960,
+              }}>
                 {commandAlert && (
                   <Alert severity={commandAlert.severity} role="alert" onClose={() => setCommandAlert(null)}>
                     {commandAlert.message}
@@ -1681,18 +1721,6 @@ export function MethodEditorWorkspace({
                 effectiveConcentrations={calibrationResult?.effectiveSampleConcentrations ?? undefined}
                 inspectorDock={{ target: sampleInspectorTarget, selected: dockTab === 'inspector',
                   open: () => setDockTab('inspector') }}
-                groupAppend={{ blockedReason: sampleAppendBlock, apply: (base, selected) => {
-                  if (!visible || sampleAppendBlock) return;
-                  controller.session.commitPendingEdit();
-                  const current = controller.store.getState();
-                  if (current.loadState !== 'ready' || current.busy !== null || current.editSeq !== state.editSeq
-                      || current.fields.sampleTemplate !== base || current.formatTable || current.equationText
-                      || current.conflictDialogOpen || current.fields.accessories?.linearCellChanger?.enabled
-                      || current.fields.accessories?.legacyAutoSampler?.enabled) return;
-                  const appended = appendOrdinarySampleMember(base, selected);
-                  if (appended) controller.setField('sampleTemplate', appended.template);
-                  return appended?.row;
-                } }}
                 resize={{ editSeq: state.editSeq, blockedReason: sampleResizeBlock, apply: (next, base, editSeq) => {
                   const current = controller.store.getState();
                   if (!visible || sampleResizeBlock || current.loadState !== 'ready' || current.busy !== null

@@ -5,7 +5,10 @@ namespace FlowPilot.Modules.Methods.Domain;
 
 internal static class MethodSampleTemplateRules
 {
-    public static void Validate(MethodConfiguration configuration, List<MethodValidationIssue> issues)
+    private const decimal MaxVolumeMl = 999999.99m;
+    private const int MaxSampleIdPrefixLength = 64;
+
+    public static void Validate(MethodConfiguration configuration, List<MethodValidationIssue> issues, bool draftOnly = false)
     {
         if (configuration.SampleTemplate is not { } template) return;
 
@@ -14,6 +17,13 @@ internal static class MethodSampleTemplateRules
 
         if (template.ReplicatesPerSample is < 1 or > 9)
             Issue("replicatesPerSample", "InvalidSampleReplicateCount", "每个样品的重复次数必须为 1–9。");
+
+        var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
+        if (!quantitative && template.PreparationMode is { } preparationMode)
+            ValidateNonQuantPreparationMode(configuration, preparationMode, Issue);
+
+        if (template.FormatSettings is { } formatSettings)
+            ValidateFormatSettings(formatSettings, Issue);
 
         static bool SafeText(string? text, int max) => text is null || (text.Length <= max && !text.Contains('\0'));
         static bool DecimalInput(string? text) => string.IsNullOrWhiteSpace(text) ||
@@ -53,7 +63,7 @@ internal static class MethodSampleTemplateRules
                     }
                     if (column.Choices is not { Count: > 0 } choices ||
                         choices.Any(c => string.IsNullOrWhiteSpace(c) || !SafeText(c, 120)) ||
-                        choices.Distinct(StringComparer.Ordinal).Count() != choices.Count)
+                        choices.Select(c => c.Trim()).Distinct(StringComparer.Ordinal).Count() != choices.Count)
                         Issue($"{path}.choices", "InvalidSampleChoices", "下拉选项必须非空、唯一且每项最多 120 字符。");
                     break;
                 default:
@@ -65,10 +75,10 @@ internal static class MethodSampleTemplateRules
         var rowIds = new HashSet<Guid>();
         var groupRows = new Dictionary<Guid, MethodSampleTemplateRow>();
         var displayIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        var quantitative = configuration is ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration;
         var usesPreparation = MethodSamplePreparationRules.IsDerived(template.PreparationMode);
+        var allowDisplayConcentration = quantitative || usesPreparation;
         if (template.Display is { } display)
-            ValidateDisplay(display, columns, quantitative, !quantitative && configuration is not TimeDriveMethodConfiguration, Issue);
+            ValidateDisplay(display, columns, allowDisplayConcentration, quantitative, !quantitative && configuration is not TimeDriveMethodConfiguration, Issue);
         if (template.Rows is null)
             Issue("rows", "MissingSampleRows", "必须提供样品模板行列表。");
         for (var i = 0; i < (template.Rows?.Count ?? 0); i++)
@@ -132,10 +142,117 @@ internal static class MethodSampleTemplateRules
                     Issue($"{path}.values.{column.Id}", "RequiredSampleColumnValue", $"“{column.Name}”为必填项。");
             }
         }
+
+        if (!draftOnly && template.FormatSettings?.RequireComplete == true && template.Rows is { } rows)
+            ValidateCompleteness(rows, template.PreparationMode, quantitative, Issue);
+    }
+
+    private static void ValidateNonQuantPreparationMode(
+        MethodConfiguration configuration, string mode, Action<string, string, string> issue)
+    {
+        var valid = configuration is TimeDriveMethodConfiguration
+            ? mode is "None" or "Dilution" or "SubstrateConcentration"
+            : mode is "None" or "Factor" or "Dilution" or "DissolvedSolid" or "DissolvedAndDilution";
+        if (!valid)
+        {
+            issue("preparationMode", "InvalidSamplePreparationMode", configuration is TimeDriveMethodConfiguration
+                ? "时间扫描制备方式必须为 None、Dilution 或 SubstrateConcentration。"
+                : "制备方式必须为 None、Factor、Dilution、DissolvedSolid 或 DissolvedAndDilution。");
+        }
+    }
+
+    private static void ValidateFormatSettings(
+        MethodSampleTableFormatSettings settings, Action<string, string, string> issue)
+    {
+        const string prefix = "formatSettings";
+
+        if (settings.SampleIdPrefix is { } sampleIdPrefix &&
+            (sampleIdPrefix.Length > MaxSampleIdPrefixLength || sampleIdPrefix.Any(char.IsControl)))
+        {
+            issue($"{prefix}.sampleIdPrefix", "InvalidSampleIdPrefix",
+                $"样品编号前缀不能包含控制字符，且最多 {MaxSampleIdPrefixLength} 个字符。");
+        }
+        else if (settings.AutoId == true && string.IsNullOrWhiteSpace(settings.SampleIdPrefix))
+        {
+            issue($"{prefix}.sampleIdPrefix", "InvalidSampleIdPrefix", "启用自动编号时必须填写样品编号前缀。");
+        }
+
+        if (settings.DesignMode is not (null or "Replicates" or "Measurements"))
+        {
+            issue($"{prefix}.designMode", "InvalidSampleDesignMode", "设计模式必须为 Replicates 或 Measurements。");
+        }
+
+        if (settings.SequenceOrder is not (null or "BySample" or "ByReplicate"))
+        {
+            issue($"{prefix}.sequenceOrder", "InvalidSampleSequenceOrder", "排列顺序必须为 BySample 或 ByReplicate。");
+        }
+
+        if (settings.ControlEveryRows is < 1 or > 999)
+        {
+            issue($"{prefix}.controlEveryRows", "InvalidControlInterval", "控制样间隔行数必须为 1–999 的整数。");
+        }
+
+        if (settings.DefaultVolumes is { } volumes)
+        {
+            CheckVolume(volumes.PreparationVolumeMl, $"{prefix}.defaultVolumes.preparationVolumeMl", issue);
+            CheckVolume(volumes.AliquotVolumeMl, $"{prefix}.defaultVolumes.aliquotVolumeMl", issue);
+            CheckVolume(volumes.FinalVolumeMl, $"{prefix}.defaultVolumes.finalVolumeMl", issue);
+            CheckVolume(volumes.StartingVolumeMl, $"{prefix}.defaultVolumes.startingVolumeMl", issue);
+            CheckVolume(volumes.AddedVolumeMl, $"{prefix}.defaultVolumes.addedVolumeMl", issue);
+        }
+    }
+
+    private static void CheckVolume(decimal? value, string field, Action<string, string, string> issue)
+    {
+        if (value is { } ml && (ml <= 0m || ml > MaxVolumeMl))
+            issue(field, "InvalidSampleDefaultVolume", "默认体积必须大于 0 且不超过 999999.99 mL。");
+    }
+
+    private static void ValidateCompleteness(
+        IReadOnlyList<MethodSampleTemplateRow> rows,
+        string? preparationMode,
+        bool quantitative,
+        Action<string, string, string> issue)
+    {
+        if (rows.Count == 0)
+        {
+            issue("rows", "IncompleteSampleTable", "启用完整性要求时必须至少包含一个样品。");
+            return;
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i] is not { } row || row.Type == "Blank") continue;
+            var path = $"rows[{i}]";
+
+            if (preparationMode == "Factor" && string.IsNullOrWhiteSpace(row.Factor))
+                issue($"{path}.factor", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写因子。");
+
+            if (preparationMode == "Concentration" &&
+                !(quantitative && row.Type is "Standard" or "Control") &&
+                string.IsNullOrWhiteSpace(row.Concentration))
+                issue($"{path}.concentration", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写浓度。");
+
+            if (preparationMode is "DissolvedSolid" or "DissolvedAndDilution" &&
+                !(quantitative && row.Type is "Standard" or "Control"))
+            {
+                if (string.IsNullOrWhiteSpace(row.DissolvedSolid?.WeightMg))
+                    issue($"{path}.dissolvedSolid.weightMg", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写重量。");
+                if (string.IsNullOrWhiteSpace(row.DissolvedSolid?.PreparationVolumeMl))
+                    issue($"{path}.dissolvedSolid.preparationVolumeMl", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写制备体积。");
+                if (preparationMode == "DissolvedAndDilution")
+                {
+                    if (string.IsNullOrWhiteSpace(row.DissolvedSolid?.Dilution?.AliquotVolumeMl))
+                        issue($"{path}.dissolvedSolid.dilution.aliquotVolumeMl", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写取液体积。");
+                    if (string.IsNullOrWhiteSpace(row.DissolvedSolid?.Dilution?.FinalVolumeMl))
+                        issue($"{path}.dissolvedSolid.dilution.finalVolumeMl", "IncompleteSampleTable", "启用完整性要求时非空白样品必须填写终体积。");
+                }
+            }
+        }
     }
 
     private static void ValidateDisplay(MethodSampleTableDisplay display,
-        IReadOnlyDictionary<Guid, MethodSampleTemplateColumn> columns, bool quantitative, bool hasFactor,
+        IReadOnlyDictionary<Guid, MethodSampleTemplateColumn> columns, bool allowConcentration, bool concentrationRequired, bool hasFactor,
         Action<string, string, string> issue)
     {
         if (display.Columns is null || display.Columns.Count > columns.Count + 6)
@@ -159,7 +276,7 @@ internal static class MethodSampleTemplateRules
             {
                 "sampleId" or "type" => (false, true),
                 "description" or "comments" => (false, false),
-                "concentration" when quantitative => (true, true),
+                "concentration" when allowConcentration => (true, concentrationRequired),
                 "factor" when hasFactor => (true, false),
                 _ => null,
             };

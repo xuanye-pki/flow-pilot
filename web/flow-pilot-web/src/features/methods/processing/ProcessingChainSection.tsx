@@ -36,7 +36,16 @@ import Switch from '@mui/material/Switch';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ProcessingReferenceField, referenceFields, referenceRequired } from './ProcessingReferenceField';
-import { EquationFormulaFields } from './EquationFormulaFields';
+import {
+  emptyEquationFormula,
+  emptyEquationPreviewEntry,
+  EquationFormulaFields,
+  equationPreviewKey,
+  requestEquationPreview,
+  type EquationPreviewDiagnostic,
+  type EquationPreviewEntry,
+} from './EquationFormulaFields';
+import { EquationPreviewPane, type EquationPreviewTab } from './EquationPreviewPane';
 import { hasPeakThresholdPair } from './peakThresholdPair';
 import type { MethodIssueLocation } from '../MethodIssuesInspector';
 import type { TimeUnit } from '../timeDriveDraft';
@@ -274,6 +283,14 @@ export function ProcessingChainSection({
   const [deleteId, setDeleteId] = useState<string>();
   const [draggedId, setDraggedId] = useState<string>();
   const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+  const [equationPreviews, setEquationPreviews] = useState<Record<string, EquationPreviewEntry>>({});
+  const [equationPreviewTab, setEquationPreviewTab] = useState<EquationPreviewTab>('current');
+  const [equationSpectrumOpen, setEquationSpectrumOpen] = useState(false);
+  const equationFormulaInputRef = useRef<HTMLTextAreaElement>(null);
+  const equationTokenRef = useRef(0);
+  const activeEquationTokensRef = useRef<Record<string, number>>({});
+  const selectedStepIdRef = useRef<string | undefined>(undefined);
+  const pendingFormulaLocateRef = useRef<{ stepId: string; issue?: EquationPreviewDiagnostic } | null>(null);
   const configuration = value ?? emptyProcessing;
   const steps = configuration[chain];
   const recordedPreview = chain === 'preProcessChain' && steps.some((step) =>
@@ -285,8 +302,32 @@ export function ProcessingChainSection({
   const selectedIndex = Math.max(0, steps.findIndex(({ id }) => id === selectedId));
   const selected = steps[selectedIndex];
   const selectedStepId = selected?.id;
+  selectedStepIdRef.current = selectedStepId;
   useLayoutEffect(() => {
     setFocusedSmoothBound(current => current?.stepId === selectedStepId ? current : undefined);
+  }, [selectedStepId]);
+  useLayoutEffect(() => {
+    setEquationSpectrumOpen(false);
+    return () => {
+      if (!selectedStepId) return;
+      // Invalidate any in-flight equation preview when switching away from this step.
+      equationTokenRef.current += 1;
+      activeEquationTokensRef.current[selectedStepId] = equationTokenRef.current;
+      setEquationPreviews((current) => {
+        const entry = current[selectedStepId];
+        if (!entry?.running) return current;
+        return { ...current, [selectedStepId]: { ...entry, running: false } };
+      });
+    };
+  }, [selectedStepId]);
+  useLayoutEffect(() => {
+    const pending = pendingFormulaLocateRef.current;
+    if (!pending || pending.stepId !== selectedStepId) return;
+    const field = equationFormulaInputRef.current;
+    if (!field) return;
+    pendingFormulaLocateRef.current = null;
+    field.focus();
+    if (pending.issue) field.setSelectionRange(pending.issue.start, pending.issue.start + pending.issue.length);
   }, [selectedStepId]);
   const pairedPeak = selected?.type === 'PeakTable' && hasPeakThresholdPair(selected);
   const canEditPeakPair = methodType === 'Scan' && chain === 'preProcessChain' && scanPeakThresholdPairVersion === 1;
@@ -497,8 +538,98 @@ export function ProcessingChainSection({
     else remove(id);
   }
 
+  function updateEquationValues(
+    stepId: string,
+    updater: (current: Record<string, string | undefined>) => Record<string, string | undefined>,
+  ) {
+    setEquationPreviews((current) => {
+      const entry = current[stepId] ?? emptyEquationPreviewEntry;
+      return { ...current, [stepId]: { ...entry, values: updater(entry.values) } };
+    });
+  }
+
+  function resetEquationPreview(stepId: string) {
+    equationTokenRef.current += 1;
+    activeEquationTokensRef.current[stepId] = equationTokenRef.current;
+    setEquationPreviews((current) => {
+      const entry = current[stepId];
+      if (!entry || (!entry.running && !entry.preview)) return current;
+      return { ...current, [stepId]: { ...entry, running: false, preview: undefined } };
+    });
+  }
+
+  async function calculateEquationPreview(step: ProcessingStep, values: Record<string, string | undefined>) {
+    const stepId = step.id;
+    const definition = step.equation ?? emptyEquationFormula;
+    const requestKey = equationPreviewKey(definition, values);
+    const token = ++equationTokenRef.current;
+    activeEquationTokensRef.current[stepId] = token;
+    setEquationPreviewTab('current');
+    setEquationPreviews((current) => ({
+      ...current,
+      [stepId]: { values, running: true, preview: undefined },
+    }));
+    try {
+      const result = await requestEquationPreview(definition, values);
+      if (selectedStepIdRef.current !== stepId || activeEquationTokensRef.current[stepId] !== token) return;
+      setEquationPreviews((current) => {
+        const entry = current[stepId] ?? { values, running: false };
+        return { ...current, [stepId]: { ...entry, running: false, preview: { key: requestKey, result } } };
+      });
+    } catch (error) {
+      if (selectedStepIdRef.current !== stepId || activeEquationTokensRef.current[stepId] !== token) return;
+      setEquationPreviews((current) => {
+        const entry = current[stepId] ?? { values, running: false };
+        return {
+          ...current,
+          [stepId]: {
+            ...entry,
+            running: false,
+            preview: { key: requestKey, error: error instanceof Error ? error.message : 'Equation preview failed.' },
+          },
+        };
+      });
+    }
+  }
+
+  function locateEquationIssue(stepId: string, issue?: EquationPreviewDiagnostic) {
+    if (selected?.id !== stepId) {
+      pendingFormulaLocateRef.current = { stepId, issue };
+      setSelectedId(stepId);
+      return;
+    }
+    const field = equationFormulaInputRef.current;
+    field?.focus();
+    if (issue) field?.setSelectionRange(issue.start, issue.start + issue.length);
+  }
+
   const showInlinePreview = !previewDock?.open;
-  const previewBody = (
+  const hasPreviewSurface = showInlinePreview || Boolean(previewDock?.target);
+  const isEquationSelected = selected?.type === 'Equation';
+  const previewHeading = isEquationSelected
+    ? 'Equation Results'
+    : recordedPreview
+      ? 'Spectrum Preview'
+      : 'Configuration Preview';
+  const previewBody = isEquationSelected ? (
+    <Stack spacing={0.75}>
+      <EquationPreviewPane
+        steps={steps}
+        selectedStep={selected}
+        selectedFieldError={fieldErrors[`${activePath}.equation`]}
+        entries={equationPreviews}
+        tab={equationPreviewTab}
+        onTabChange={setEquationPreviewTab}
+        spectrumOpen={equationSpectrumOpen}
+        recordedPreview={recordedPreview}
+        onSelectStep={setSelectedId}
+        onLocateIssue={locateEquationIssue}
+      />
+      {revision && <Typography variant="caption" color="text.secondary" className="tabular-nums" title={revision}>
+        Saved processing revision · {revision.slice(0, 15)}
+      </Typography>}
+    </Stack>
+  ) : (
     <Stack spacing={0.75}>
       {recordedPreview && <>
         <RecordedSpectrumPreview steps={steps} selectedId={selected?.id} ports={recordedPreview} />
@@ -764,10 +895,22 @@ export function ProcessingChainSection({
                 edit(selected.id, { parameters: { ...parameters, ...pin } });
               }} />}
             {selected.type === 'Equation' && <>
+              <EquationFormulaFields
+                key={selected.id}
+                formula={selected.equation}
+                fieldError={fieldErrors[`${activePath}.equation`]}
+                inputRef={equationFormulaInputRef}
+                previewEntry={equationPreviews[selected.id] ?? emptyEquationPreviewEntry}
+                onValuesChange={(updater) => updateEquationValues(selected.id, updater)}
+                onRequestResetPreview={() => resetEquationPreview(selected.id)}
+                onCalculatePreview={(values) => void calculateEquationPreview(selected, values)}
+                spectrumOpen={equationSpectrumOpen}
+                onSpectrumOpenChange={setEquationSpectrumOpen}
+                showResult={!hasPreviewSurface}
+                onChange={(equation) => edit(selected.id, { equation })}
+              />
               {onEditFormula && <Button size="small" variant="outlined" color="inherit" sx={{ alignSelf: 'flex-start' }}
                 onClick={() => onEditFormula(selected.id)}>Edit Formula separately</Button>}
-              <EquationFormulaFields key={selected.id} formula={selected.equation}
-                fieldError={fieldErrors[`${activePath}.equation`]} onChange={(equation) => edit(selected.id, { equation })} />
             </>}
             <Box component="fieldset" tabIndex={-1} data-processing-field="dependsOn" sx={{ border: '1px solid var(--wb-rule)', m: 0, px: 1, pb: 0.5, borderRadius: 'var(--wb-radius)', minWidth: 0 }}>
               <Typography component="legend" variant="caption" sx={{ px: 0.5 }}>References to earlier steps</Typography>
@@ -805,7 +948,7 @@ export function ProcessingChainSection({
 
       {showInlinePreview && (
         <Paper variant="outlined" sx={panelSx}>
-          <PanelHeading>{recordedPreview ? 'Spectrum Preview' : 'Configuration Preview'}</PanelHeading>
+          <PanelHeading>{previewHeading}</PanelHeading>
           <Box sx={{ p: 'var(--wb-inset)' }}>{previewBody}</Box>
         </Paper>
       )}

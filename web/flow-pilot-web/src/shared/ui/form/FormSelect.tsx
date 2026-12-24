@@ -26,6 +26,7 @@ export interface FormSelectProps<T extends string | number = string> {
   hint?: string;
   tooltip?: string;
   meta?: ReactNode;
+  displayEmpty?: boolean;
   selectDisplayProps?: HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
   fullWidth?: boolean;
   sx?: SxProps<Theme>;
@@ -53,6 +54,7 @@ export function FormSelect<T extends string | number = string>({
   hint,
   tooltip,
   meta,
+  displayEmpty,
   selectDisplayProps,
   fullWidth = true,
   sx,
@@ -97,6 +99,7 @@ export function FormSelect<T extends string | number = string>({
       onChange={handleChange}
       IconComponent={SelectChevronIcon}
       input={<OutlinedInput notched={false} />}
+      displayEmpty={displayEmpty}
       SelectDisplayProps={selectDisplayProps}
       className={numeric ? 'tabular-nums' : undefined}
       inputProps={{

@@ -12,6 +12,7 @@ import {
   FormSelect,
   FormSlider,
   FormSwitchRow,
+  FormUnitInput,
 } from './index';
 
 describe('precision form primitives', () => {
@@ -105,5 +106,123 @@ describe('precision form primitives', () => {
     await user.click(screen.getByRole('switch', { name: 'Save to DB' }));
     expect(onSwitch).toHaveBeenCalledWith(true);
     expect(screen.getByRole('button', { name: 'About Save to DB' })).toBeInTheDocument();
+  });
+
+  it('keeps FormUnitInput validation synced across typing, blur, unit switch, keyboard path, and single alert', async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+
+    function Fixture() {
+      const [val, setVal] = useState('10');
+      const [unit, setUnit] = useState<'s' | 'min'>('s');
+      return (
+        <FormUnitInput
+          id="cycle-int"
+          label="Cycle Interval"
+          value={val}
+          onValueChange={setVal}
+          onCommit={onCommit}
+          unitValue={unit}
+          onUnitChange={setUnit}
+          unitOptions={[
+            { value: 's', label: 's' },
+            { value: 'min', label: 'min' },
+          ]}
+          required
+          min={1}
+          max={120}
+        />
+      );
+    }
+
+    render(<Fixture />);
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Cycle Interval' });
+    const unitSelect = screen.getByRole('combobox', { name: 'Cycle Interval unit' });
+
+    // Keyboard path: focus input -> clear -> empty is quiet while editing, required alert on Tab to unit select.
+    await user.clear(input);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-invalid');
+
+    await user.tab();
+    expect(unitSelect).toHaveFocus();
+    expect(onCommit).toHaveBeenCalledWith('');
+    const emptyAlerts = screen.getAllByRole('alert');
+    expect(emptyAlerts).toHaveLength(1);
+    expect(emptyAlerts[0]).toHaveTextContent('Enter a number.');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAttribute('aria-describedby', emptyAlerts[0].id);
+
+    // Incomplete decimal is silent while typing, then renders exactly one alert on blur without rewriting draft.
+    await user.tab({ shift: true });
+    expect(input).toHaveFocus();
+    await user.type(input, '0.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute('aria-invalid');
+
+    await user.tab();
+    expect(unitSelect).toHaveFocus();
+    expect(input).toHaveValue('0.');
+    const incompleteAlerts = screen.getAllByRole('alert');
+    expect(incompleteAlerts).toHaveLength(1);
+    expect(incompleteAlerts[0]).toHaveTextContent('Enter a complete number.');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAttribute('aria-describedby', incompleteAlerts[0].id);
+
+    // Switching unit via keyboard preserves raw draft and returns focus to unit combobox.
+    await user.keyboard('{ArrowDown}');
+    const minOption = await screen.findByRole('option', { name: 'min' });
+    await user.click(minOption);
+    expect(unitSelect).toHaveTextContent('min');
+    expect(unitSelect).toHaveFocus();
+    expect(input).toHaveValue('0.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    // 0, negative, decimal, out-of-range, and scientific notation behavior.
+    await user.clear(input);
+    await user.type(input, '0');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value greater than or equal to 1.');
+
+    await user.clear(input);
+    await user.type(input, '-5');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value greater than or equal to 1.');
+
+    await user.clear(input);
+    await user.type(input, '12.50{Enter}');
+    expect(input).toHaveValue('12.50');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(onCommit).toHaveBeenLastCalledWith('12.50');
+
+    await user.clear(input);
+    await user.type(input, '200');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value less than or equal to 120.');
+
+    await user.clear(input);
+    await user.type(input, '1e2');
+    expect(screen.getByRole('alert')).toHaveTextContent('Scientific notation is not accepted in this field.');
+  });
+
+  it('disables both controls and suppresses local validation errors when FormUnitInput is disabled', () => {
+    render(
+      <FormUnitInput
+        id="disabled-unit"
+        label="Expire Time"
+        value="1e2"
+        onValueChange={() => undefined}
+        unitValue="hours"
+        onUnitChange={() => undefined}
+        unitOptions={[{ value: 'hours', label: 'hours' }]}
+        disabled
+        min={1}
+      />,
+    );
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Expire Time' });
+    const unit = screen.getByRole('combobox', { name: 'Expire Time unit' });
+    expect(input).toBeDisabled();
+    expect(unit).toHaveAttribute('aria-disabled', 'true');
+    expect(input).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

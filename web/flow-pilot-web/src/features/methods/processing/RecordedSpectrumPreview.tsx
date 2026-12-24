@@ -80,21 +80,42 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
   const [running, setRunning] = useState(false);
   const [preview, setPreview] = useState<{ key: string; data?: PreviewResponse; error?: string }>();
   const [highlighted, setHighlighted] = useState<{ key: string; row: number }>();
+  const requestTokenRef = useRef(0);
+  const loadTokenRef = useRef(0);
   const body = { acquisitionId, steps, throughStepId: view === 'step' ? selectedId : undefined };
   const key = JSON.stringify(body);
   const displayed = preview?.key === key ? preview : undefined;
 
+  useLayoutEffect(() => () => {
+    loadTokenRef.current += 1;
+  }, []);
+
+  useLayoutEffect(() => {
+    requestTokenRef.current += 1;
+    setRunning(false);
+    return () => {
+      requestTokenRef.current += 1;
+    };
+  }, [key]);
+
   async function load() {
+    const token = ++loadTokenRef.current;
     setLoading(true);
     setLoadError('');
     try {
-      setSources(await ports.listSources());
+      const loaded = await ports.listSources();
+      if (loadTokenRef.current === token) setSources(loaded);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load recorded spectra.');
-    } finally { setLoading(false); }
+      if (loadTokenRef.current === token)
+        setLoadError(error instanceof Error ? error.message : 'Could not load recorded spectra.');
+    } finally {
+      if (loadTokenRef.current === token) setLoading(false);
+    }
   }
 
   async function calculate() {
+    const token = ++requestTokenRef.current;
+    const requestKey = key;
     setRunning(true);
     setPreview(undefined);
     setHighlighted(undefined);
@@ -106,10 +127,13 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
       if (usesThresholdPair && response?.headers.get(peakThresholdVersionHeader) !== '1') {
         throw new Error('This server cannot preview separate peak thresholds.');
       }
-      setPreview({ key, data: requireData(data) });
+      if (requestTokenRef.current === token) setPreview({ key: requestKey, data: requireData(data) });
     } catch (error) {
-      setPreview({ key, error: error instanceof Error ? error.message : 'Spectrum preview failed.' });
-    } finally { setRunning(false); }
+      if (requestTokenRef.current === token)
+        setPreview({ key: requestKey, error: error instanceof Error ? error.message : 'Spectrum preview failed.' });
+    } finally {
+      if (requestTokenRef.current === token) setRunning(false);
+    }
   }
 
   return <Stack spacing={1} sx={{ minWidth: 0 }}>

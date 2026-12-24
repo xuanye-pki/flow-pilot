@@ -1664,6 +1664,13 @@ export interface components {
       precisionMode?: null | string;
       digits?: null | number;
     };
+    MethodSampleDefaultVolumes: {
+      preparationVolumeMl?: null | number;
+      aliquotVolumeMl?: null | number;
+      finalVolumeMl?: null | number;
+      startingVolumeMl?: null | number;
+      addedVolumeMl?: null | number;
+    };
     MethodSampleSipper: {
       fillSecondsOverride?: null | string;
       purgeSecondsOverride?: null | string;
@@ -1672,12 +1679,24 @@ export interface components {
     MethodSampleTableDisplay: {
       columns: components["schemas"]["MethodSampleColumnDisplay"][];
     };
+    MethodSampleTableFormatSettings: {
+      autoId?: null | boolean;
+      sampleIdPrefix?: null | string;
+      designMode?: null | string;
+      sequenceOrder?: null | string;
+      controlAtStart?: null | boolean;
+      controlEveryRows?: null | number;
+      controlAtEnd?: null | boolean;
+      defaultVolumes?: null | components["schemas"]["MethodSampleDefaultVolumes"];
+      requireComplete?: null | boolean;
+    };
     MethodSampleTemplate: {
       rows: components["schemas"]["MethodSampleTemplateRow"][];
       columns: components["schemas"]["MethodSampleTemplateColumn"][];
       display?: null | components["schemas"]["MethodSampleTableDisplay"];
       preparationMode?: null | string;
       replicatesPerSample?: null | number;
+      formatSettings?: null | components["schemas"]["MethodSampleTableFormatSettings"];
     };
     MethodSampleTemplateColumn: {
       id: string;
@@ -1687,6 +1706,7 @@ export interface components {
       unit: null | string;
       required: boolean;
       choices: string[];
+      dataProtection?: boolean;
     };
     MethodSampleTemplateRow: {
       id: string;

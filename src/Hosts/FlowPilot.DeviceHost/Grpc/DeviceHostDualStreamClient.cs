@@ -872,6 +872,11 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 status = CommandDispatchStatus.Rejected;
                 detail = $"ActionType '{req.ActionType}' does not match AutoZero payload.";
             }
+            else if (!string.Equals(req.ActionVersion, "v1", StringComparison.Ordinal))
+            {
+                status = CommandDispatchStatus.Rejected;
+                detail = $"Unsupported AutoZero ActionVersion '{req.ActionVersion}'. Only 'v1' is supported.";
+            }
             else if (TryMapAutoZeroMode(req.AutoZero.Mode) is not { } autoZeroMode)
             {
                 status = CommandDispatchStatus.Rejected;
@@ -922,15 +927,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
                 }
                 else
                 {
-                    status = outcome.JournalOutcome switch
-                    {
-                        PreInvokeJournalOutcome.Journaled => CommandDispatchStatus.Accepted,
-                        PreInvokeJournalOutcome.IdempotentReplay => CommandDispatchStatus.IdempotentReplay,
-                        PreInvokeJournalOutcome.SemanticConflict => CommandDispatchStatus.SemanticConflict,
-                        PreInvokeJournalOutcome.StaleGeneration => CommandDispatchStatus.StaleGeneration,
-                        PreInvokeJournalOutcome.JournalWriteFailed => CommandDispatchStatus.JournalWriteFailed,
-                        _ => CommandDispatchStatus.Rejected,
-                    };
+                    status = MapJournalOutcomeToDispatchStatus(outcome.JournalOutcome);
                 }
             }
         }
@@ -999,15 +996,7 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             }
             else
             {
-                status = outcome.JournalOutcome switch
-                {
-                    PreInvokeJournalOutcome.Journaled => CommandDispatchStatus.Accepted,
-                    PreInvokeJournalOutcome.IdempotentReplay => CommandDispatchStatus.IdempotentReplay,
-                    PreInvokeJournalOutcome.SemanticConflict => CommandDispatchStatus.SemanticConflict,
-                    PreInvokeJournalOutcome.StaleGeneration => CommandDispatchStatus.StaleGeneration,
-                    PreInvokeJournalOutcome.JournalWriteFailed => CommandDispatchStatus.JournalWriteFailed,
-                    _ => CommandDispatchStatus.Rejected,
-                };
+                status = MapJournalOutcomeToDispatchStatus(outcome.JournalOutcome);
             }
         }
 
@@ -1035,6 +1024,16 @@ public sealed class DeviceHostDualStreamClient : IAsyncDisposable
             }, ct).ConfigureAwait(false);
         }
     }
+
+    private static CommandDispatchStatus MapJournalOutcomeToDispatchStatus(PreInvokeJournalOutcome outcome) => outcome switch
+    {
+        PreInvokeJournalOutcome.Journaled => CommandDispatchStatus.Accepted,
+        PreInvokeJournalOutcome.IdempotentReplay => CommandDispatchStatus.IdempotentReplay,
+        PreInvokeJournalOutcome.SemanticConflict => CommandDispatchStatus.SemanticConflict,
+        PreInvokeJournalOutcome.StaleGeneration => CommandDispatchStatus.StaleGeneration,
+        PreInvokeJournalOutcome.JournalWriteFailed => CommandDispatchStatus.JournalWriteFailed,
+        _ => CommandDispatchStatus.Rejected,
+    };
 
     private static PhoenixAutoZeroMode? TryMapAutoZeroMode(AutoZeroMode mode) => mode switch
     {

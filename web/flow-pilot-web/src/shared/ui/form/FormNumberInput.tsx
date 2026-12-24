@@ -1,4 +1,4 @@
-import { useId, useState, type FocusEventHandler, type InputHTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react';
+import { useId, useState, type CompositionEventHandler, type FocusEventHandler, type InputHTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react';
 import { Box, Stack, Typography, type SxProps, type Theme } from '@mui/material';
 import { AlertCircle } from 'lucide-react';
 import { i18n } from '../../i18n';
@@ -64,6 +64,8 @@ export interface FormNumberInputProps {
   onFocus?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   onBlur?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   onKeyDown?: KeyboardEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onCompositionStart?: CompositionEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onCompositionEnd?: CompositionEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   integer?: boolean;
   min?: number;
   max?: number;
@@ -106,6 +108,8 @@ export function FormNumberInput({
   onFocus,
   onBlur,
   onKeyDown,
+  onCompositionStart,
+  onCompositionEnd,
   integer,
   min,
   max,
@@ -180,8 +184,14 @@ export function FormNumberInput({
         }
         onKeyDown?.(event);
       }}
-      onCompositionStart={() => setComposing(true)}
-      onCompositionEnd={() => setComposing(false)}
+      onCompositionStart={(event) => {
+        setComposing(true);
+        onCompositionStart?.(event);
+      }}
+      onCompositionEnd={(event) => {
+        setComposing(false);
+        onCompositionEnd?.(event);
+      }}
       placeholder={placeholder}
       inputRef={inputRef}
       disabled={disabled}

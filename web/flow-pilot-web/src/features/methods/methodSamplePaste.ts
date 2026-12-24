@@ -4,7 +4,16 @@ import { projectSampleColumns } from './sampleTableDisplay';
 import { samplerColumnId, samplerPasteValue, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { sampleTargetValue, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
-import { isRepeatable, expandConfiguredSampleGroups, SAMPLE_TYPES, sampleGroupId, type SampleRow, type SampleTemplate } from './methodSampleTemplate';
+import {
+  isDerivedPreparation,
+  isRepeatable,
+  expandConfiguredSampleGroups,
+  samplePreparationInputIds,
+  SAMPLE_TYPES,
+  sampleGroupId,
+  type SampleRow,
+  type SampleTemplate,
+} from './methodSampleTemplate';
 
 // Per-paste resource ceiling, independent of the >2,000 saved-row performance warning.
 export const SAMPLE_PASTE_MAX_CHARS = 2 * 1024 * 1024;
@@ -43,6 +52,7 @@ export interface PasteColumn {
   aliases?: string[];
   unit?: string | null;
   custom?: boolean;
+  preparation?: boolean;
   numeric?: boolean;
   required?: boolean;
   choices?: readonly string[];
@@ -51,7 +61,30 @@ export interface PasteColumn {
   maxLength: number;
 }
 
-export function samplePasteColumns(template: SampleTemplate, quantified: boolean, factorVisible: boolean, cellSlots?: readonly number[], targetTemperature?: number | null, autoSampler?: SamplerLayout, sipper = false): PasteColumn[] {
+export function samplePreparationColumns(preparationMode?: string | null): PasteColumn[] {
+  return samplePreparationInputIds(preparationMode).map((id) => {
+    return {
+      id,
+      title: i18n.t(`methods:samplePaste.columns.${id}`),
+      unit: id === 'weightMg' ? 'mg' : id === 'substrateConcentration' ? undefined : 'mL',
+      preparation: true,
+      numeric: true,
+      maxLength: 64,
+    };
+  });
+}
+
+export function samplePasteColumns(
+  template: SampleTemplate,
+  quantified: boolean,
+  factorVisible: boolean,
+  cellSlots?: readonly number[],
+  targetTemperature?: number | null,
+  autoSampler?: SamplerLayout,
+  sipper = false,
+  preparationMode = template.preparationMode,
+): PasteColumn[] {
+  const showConcentration = quantified || isDerivedPreparation(preparationMode);
   return [
     { id: 'sampleId', title: i18n.t('methods:samplePaste.columns.sampleId'), aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
     ...(cellSlots ? [{ id: 'cell', title: getCellSlotTitle(), aliases: CELL_SLOT_HEADERS,
@@ -70,9 +103,9 @@ export function samplePasteColumns(template: SampleTemplate, quantified: boolean
     })) : []),
     { id: 'type', title: i18n.t('methods:samplePaste.columns.type'), aliases: ['Type', 'Sample Type'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
     { id: 'description', title: i18n.t('methods:samplePaste.columns.description'), aliases: ['Description'], maxLength: 1000 },
-    ...(quantified ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
+    ...samplePreparationColumns(preparationMode),
+    ...(showConcentration ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
     ...(factorVisible ? [{ id: 'factor', title: i18n.t('methods:samplePaste.columns.factor'), aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
-    { id: 'comments', title: i18n.t('methods:samplePaste.columns.comments'), aliases: ['Comments'], maxLength: 1000 },
     ...template.columns.map((column, index) => ({
       id: column.id, title: column.name || i18n.t('methods:common.unnamedColumn', { index: index + 1 }), custom: true,
       unit: column.unit, numeric: column.fieldType === 'Number', required: column.required,
@@ -308,7 +341,7 @@ export function planSamplePaste(
 
     for (const [c, rawValue] of values.entries()) {
       const column = mapping ? mapping[c] : visibleColumns[offset + c];
-      if (!column) {
+      if (!column || column.preparation || (column.id === 'concentration' && isDerivedPreparation(template.preparationMode))) {
         if (rawValue.trim()) issue(r + 1, c + 1, i18n.t('methods:samplePaste.noEditableColumn'), idRow);
         continue;
       }

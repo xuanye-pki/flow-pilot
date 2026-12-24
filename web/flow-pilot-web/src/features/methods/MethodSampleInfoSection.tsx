@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEventHandler, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ClipboardPaste, Copy, PanelRight, Plus, Settings2, Trash2, TriangleAlert, X } from 'lucide-react';
@@ -14,23 +14,16 @@ import Paper from '@mui/material/Paper';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
-import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
-import TextField, { type TextFieldProps } from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { FormNumberInput, resolveNumberDraftError } from '../../shared/ui/form';
+import { FormInput, FormNumberInput, FormSelect, resolveNumberDraftError } from '../../shared/ui/form';
 import {
   addSampleRow, exceedsReplicateCapacity, changeSampleGroup, changeSampleRole, COLUMN_KINDS, duplicateSampleGroup, editSampleRow, EMPTY_SAMPLE_TEMPLATE, isQuant, isRepeatable,
   countSampleGroups, MAX_SAMPLE_GROUP_COUNT, moveSampleGroup, planSampleGroupResize, removeSampleColumn, removeSampleGroup,
-  SAMPLE_PATH, SAMPLE_TYPES, sampleConcentrationMissing, sampleGroupId, sampleRoleRequiresConcentration, usesPreparedConcentration,
+  SAMPLE_PATH, SAMPLE_TYPES, sampleGroupId, sampleFactorVisible, sampleRoleRequiresConcentration, usesPreparedConcentration,
   type EffectiveSampleConcentrations,
   type SampleColumn, type SampleRow, type SampleTemplate,
 } from './methodSampleTemplate';
@@ -38,8 +31,8 @@ import { sipperColumnId, sipperRowColumns, sipperRowField, sampleSipperValue, wi
 import { samplerColumnId, samplerRowColumns, samplerRowField, sampleSamplerValue, withSamplerRowValue, type SamplerLayout } from './methodAutoSampler';
 import { inheritsTargetTemperature, SAMPLE_TEMPERATURE } from './methodTemperature';
 import { MethodSampleGrid } from './MethodSampleGrid';
-import { configurableSampleColumn, displaySampleNumber, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
-import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type PasteColumn, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
+import { configurableSampleColumn, projectSampleColumns, reconcileSampleTableDisplay } from './sampleTableDisplay';
+import { planSamplePaste, samplePasteColumns, SAMPLE_PASTE_MAX_CHARS, type SamplePasteAnchor, type SamplePasteIssue } from './methodSamplePaste';
 
 import { resolveMethodIssueTarget, type MethodIssueLocation } from './MethodIssuesInspector';
 
@@ -65,7 +58,6 @@ interface SampleInfoProps {
   cellSlots?: readonly number[];
   methodType: string;
   resize?: SampleResizeContext;
-  groupAppend?: { blockedReason?: string; apply: (base: SampleTemplate, selected: SampleRow) => SampleRow | undefined };
   inspectorDock?: { target: HTMLDivElement | null; selected: boolean; open: () => void };
   active?: boolean;
   onOpenFormat?: (initialColumnId?: string) => void;
@@ -78,15 +70,16 @@ interface SampleInfoProps {
   onEditingChange?: (editing: boolean) => void;
 }
 
-export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, onEditingChange, resize, groupAppend, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
+export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTemperature, autoSampler, sipper, active = true, onChange, onOpenFormat, formatButtonRef, fieldErrors = {}, locate, registerPendingEdit, onEditingChange, resize, inspectorDock, effectiveConcentrations }: SampleInfoProps) {
   const { t } = useTranslation('methods');
   const { rows, columns } = value ?? EMPTY_SAMPLE_TEMPLATE;
   const template = value ?? EMPTY_SAMPLE_TEMPLATE;
   const readOnly = !onChange;
   const quantified = isQuant(methodType);
-  const dissolved = quantified && usesPreparedConcentration(template);
+  const dissolved = usesPreparedConcentration(template);
+  const pasteBlocked = quantified && dissolved;
   const dilution = quantified && template.preparationMode === 'DissolvedAndDilution';
-  const factorVisible = !quantified && methodType !== 'TimeDrive';
+  const factorVisible = sampleFactorVisible(methodType, template.preparationMode);
   const replicateRoleMethod = !cellSlots && targetTemperature === undefined && !autoSampler && !sipper ? methodType : undefined;
   const ref = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
@@ -100,7 +93,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const sampleCountInput = useRef<HTMLInputElement>(null);
   const [countDraft, setCountDraft] = useState<string>();
   const [countError, setCountError] = useState<string>();
-  const [appendError, setAppendError] = useState(false);
   const [roleChangeError, setRoleChangeError] = useState(false);
   const [resizePending, setResizePending] = useState<{
     base: SampleInfoProps['value'];
@@ -121,11 +113,9 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     setRoleChangeError(false);
     setResizePending(undefined);
   }, [active, value, resize?.editSeq, resize?.blockedReason]);
-  useLayoutEffect(() => { setAppendError(false); }, [active, value, rowId, groupAppend?.blockedReason]);
   const sampleColumns = samplePasteColumns(template, quantified, factorVisible, cellSlots, targetTemperature, autoSampler, !!sipper);
   const displayColumns = projectSampleColumns(sampleColumns, template.display);
   const displayed = new Set(displayColumns.map(({ id }) => id));
-  const displayById = new Map(template.display?.columns.map((item) => [item.columnId, item]));
   const [pasteDialog, setPasteDialog] = useState<{ anchor: SamplePasteAnchor; attachmentColumns: string; base: SampleTemplate }>();
   const [pasteDraft, setPasteDraft] = useState('');
   const [pasteReview, setPasteReview] = useState(false);
@@ -167,7 +157,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const currentIssuePath = currentRowIssue ? `${activeRowPath}.${currentRowIssue.field}` : undefined;
   const hiddenIssueMessage = currentIssuePath && currentIssuePath === locate?.path ? fieldErrors[currentIssuePath] : undefined;
   const hiddenIssueColumn = hiddenIssueMessage && currentRowIssue
-    ? sampleColumns.find((item) => (item.custom || item.id === 'description' || item.id === 'comments' || item.id === 'factor')
+    ? sampleColumns.find((item) => (item.custom || item.id === 'description' || item.id === 'factor')
       && !displayed.has(item.id) && currentRowIssue.field === (item.custom ? `values.${item.id}` : item.id))
     : undefined;
   const hiddenIssueColumnId = hiddenIssueColumn?.id;
@@ -183,10 +173,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   const groupMembers = row ? groups.get(sampleGroupId(row)) ?? [] : [];
   const groupIds = [...groups.keys()];
   const selectedGroupIndex = row ? groupIds.indexOf(sampleGroupId(row)) : -1;
-  const badRows = new Set(Object.keys(fieldErrors).flatMap((path) => {
-    const index = path.startsWith(SAMPLE_PATH) ? /\.rows\[(\d+)\]/u.exec(path)?.[1] : undefined;
-    return index === undefined ? [] : [Number(index)];
-  }));
 
   useEffect(() => {
     if (!inspectorActive || locate === receivedLocate.current) return;
@@ -237,20 +223,61 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     target?.focus();
   }, [inspectorActive, locate, rows, columns, row?.id, column?.id, activeRowPath, activeColumnPath, hiddenIssueColumnId]);
 
-  function feedback(path: string) {
-    return fieldErrors[path] ? { error: true, helperText: fieldErrors[path] } : {};
-  }
-
-  function input(label: string, path: string, props: TextFieldProps) {
-    return <TextField
-      key={path} size="small" label={label} fullWidth disabled={readOnly}
-      {...feedback(path)} {...props}
-      slotProps={props.select
-        ? { inputLabel: { shrink: true }, select: {
-          displayEmpty: true, SelectDisplayProps: { 'data-sample-field': path } as HTMLAttributes<HTMLDivElement>,
-        } }
-        : { htmlInput: { 'data-sample-field': path } }}
-    />;
+  function input(
+    label: string,
+    path: string,
+    props: {
+      value: string;
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+      onBlur?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+      select?: boolean;
+      required?: boolean;
+      numeric?: boolean;
+      disabled?: boolean;
+      placeholder?: string;
+      multiline?: boolean;
+      minRows?: number;
+      hint?: string;
+      children?: ReactNode;
+    },
+  ) {
+    const error = fieldErrors[path];
+    if (props.select) {
+      return (
+        <FormSelect<string>
+          key={path}
+          label={label}
+          required={props.required}
+          disabled={readOnly || props.disabled}
+          displayEmpty
+          value={props.value}
+          error={error}
+          hint={!error ? props.hint : undefined}
+          onChange={(next) => props.onChange({ target: { value: next } } as ChangeEvent<HTMLInputElement>)}
+          selectDisplayProps={{ 'data-sample-field': path }}
+        >
+          {props.children}
+        </FormSelect>
+      );
+    }
+    return (
+      <FormInput
+        key={path}
+        label={label}
+        required={props.required}
+        disabled={readOnly || props.disabled}
+        numeric={props.numeric}
+        multiline={props.multiline}
+        minRows={props.minRows}
+        placeholder={props.placeholder}
+        value={props.value}
+        error={error}
+        hint={!error ? props.hint : undefined}
+        onChange={props.onChange}
+        onBlur={props.onBlur}
+        htmlInputProps={{ 'data-sample-field': path }}
+      />
+    );
   }
 
   function editColumn(update: Partial<SampleColumn>) {
@@ -258,15 +285,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     onChange?.(reconcileSampleTableDisplay({
       ...template, columns: columns.map((item) => item.id === column.id ? { ...item, ...update } : item),
     }));
-  }
-
-  function addColumn() {
-    const id = crypto.randomUUID();
-    const defaultColumn: SampleColumn = { id, name: '', kind: 'DataEntry', fieldType: 'Text', unit: null, required: false, choices: [] };
-    onChange?.({ ...template, columns: [...columns, defaultColumn] });
-    setRowId(undefined);
-    setColumnId(id);
-    inspectorDock?.open();
   }
 
   function addRow() {
@@ -357,7 +375,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     }
     switch (field) {
       case 'type': editRole(current, value); return;
-      case 'sampleId': case 'description': case 'comments': patch = { [field]: value }; break;
+      case 'sampleId': case 'description': patch = { [field]: value }; break;
       case 'cell':
         if (!cellSlots?.includes(Number(value))) return;
         patch = { cell: Number(value) }; break;
@@ -367,6 +385,17 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
       case 'concentration':
         if (dissolved) return;
         patch = { concentration: value || null }; break;
+      case 'weightMg': case 'preparationVolumeMl':
+        if (!quantified || !dissolved) return;
+        patch = { dissolvedSolid: { weightMg: null, preparationVolumeMl: null, ...current.dissolvedSolid, [field]: value } };
+        break;
+      case 'aliquotVolumeMl': case 'finalVolumeMl':
+        if (!dilution) return;
+        patch = { dissolvedSolid: {
+          weightMg: null, preparationVolumeMl: null, ...current.dissolvedSolid,
+          dilution: { aliquotVolumeMl: null, finalVolumeMl: null, ...current.dissolvedSolid?.dilution, [field]: value },
+        } };
+        break;
       case 'factor': patch = { factor: value || null }; break;
       default:
         if (!columns.some((column) => column.id === field)) return;
@@ -379,7 +408,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     !cellSlots && targetTemperature === undefined && !autoSampler && !sipper;
 
   function applyPaste(text: string, anchor: SamplePasteAnchor, retry?: (() => boolean) | 'confirmed') {
-    if (!active || !onChange || dissolved) return { changed: false };
+    if (!active || !onChange || pasteBlocked) return { changed: false };
     const plan = planSamplePaste(template, text, sampleColumns, anchor, undefined,
       { interpretSampleIdentityAsData: retry === 'confirmed', methodType: replicateRoleMethod });
     if (plan.fatal) {
@@ -414,7 +443,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   async function pasteFromClipboard() {
-    if (!active || !onChange || dissolved) return;
+    if (!active || !onChange || pasteBlocked) return;
     const request = { template };
     clipboardRequest.current = request;
     const anchor = clipboardAnchor.current;
@@ -444,19 +473,6 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
     }
   }
 
-  function tableValue(item: SampleRow, definition: PasteColumn) {
-    const key = definition.id;
-    if (key === 'cell') return item.cell == null ? '' : String(item.cell);
-    if (key === SAMPLE_TEMPERATURE) return item.targetTemperatureCOverride ?? t('common.default');
-    const samplerField = samplerRowField(key);
-    if (samplerField) return sampleSamplerValue(item, samplerField) || (samplerField === 'returnPosition' ? autoSampler?.returns[0] ?? '' : '');
-    const sipperField = sipperRowField(key);
-    if (sipperField) return sampleSipperValue(item, sipperField) || t('common.default');
-    if (definition.custom) return item.values[key] ?? '';
-    const raw = item[key as keyof SampleRow];
-    return typeof raw === 'string' ? raw : '';
-  }
-
   function closePasteDialog() {
     setPasteDialog(undefined);
     setPasteDraft('');
@@ -465,16 +481,24 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
   }
 
   return (
-    <Box ref={ref} tabIndex={-1} aria-label={readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.editorLabel')} sx={{ outline: 0 }}>
+    <Box
+      ref={ref}
+      tabIndex={-1}
+      aria-label={readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.editorLabel')}
+      sx={{
+        outline: 0,
+        ...(inspectorDock && { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }),
+      }}
+    >
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
         <Stack direction="row" sx={{ alignItems: 'baseline', gap: 1 }}>
           <Typography variant="h2">{readOnly ? t('sampleInfo.frozenTitle') : t('sampleInfo.title')}</Typography>
           <Typography variant="caption" color="text.secondary" className="tabular-nums">
-            {t('sampleInfo.rowCountMeta', { count: rows.length })}
+            {t('sampleInfo.rowsCount', { count: rows.length })}
           </Typography>
         </Stack>
         <Stack direction="row" spacing={1}>
-          {!readOnly && inspectorDock && (
+          {inspectorDock && (
             <Button
               variant="outlined"
               color="inherit"
@@ -499,10 +523,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
         </Stack>
       </Stack>
       <Box sx={{
-        display: 'grid', alignItems: 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
-        ...(!inspectorDock && { '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' } }),
+        display: 'grid', alignItems: inspectorDock ? 'stretch' : 'start', gap: 1.5, gridTemplateColumns: 'minmax(0, 1fr)',
+        ...(inspectorDock
+          ? { flex: 1, minHeight: 0, gridTemplateRows: 'minmax(0, 1fr)' }
+          : { '@media (min-width: 1120px)': { gridTemplateColumns: 'minmax(0, 1fr) minmax(250px, 310px)' } }),
       }}>
-        <Stack spacing={1.25} sx={{ minWidth: 0 }}>
+        <Stack spacing={1.25} sx={{ minWidth: 0, ...(inspectorDock && { minHeight: 0, height: '100%' }) }}>
           {!readOnly && (
             <Stack spacing={0.5}>
               <Paper
@@ -558,29 +584,18 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   <Button variant="contained" startIcon={<Plus size={14} />} onClick={addRow}>
                     {t('sampleInfo.addSampleRow')}
                   </Button>
-                  {groupAppend && (
-                    <Button
-                      variant="outlined"
-                      color="inherit"
-                      title={groupAppend.blockedReason ?? t('sampleInfo.addGroupMemberTitle')}
-                      disabled={!active || selectedIndex < 0 || row?.type !== 'Sample' || !!groupAppend.blockedReason}
-                      onClick={() => {
-                        const selected = rows[selectedIndex];
-                        if (!active || !selected || selected.type !== 'Sample' || groupAppend.blockedReason) return;
-                        const added = groupAppend.apply(template, selected);
-                        if (added) selectRow(added.id);
-                        else setAppendError(true);
-                      }}
-                    >
-                      {t('sampleInfo.addGroupMember')}
-                    </Button>
-                  )}
+                </Stack>
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                   <Button variant="outlined" color="inherit" startIcon={<Copy size={13} />} disabled={!row} onClick={duplicate}>
-                    {t('common.copy')}
+                    {t('sampleInfo.duplicate')}
                   </Button>
-                  <Button variant="outlined" color="inherit" startIcon={<ClipboardPaste size={13} />} disabled={dissolved} onClick={() => void pasteFromClipboard()}>
-                    {t('sampleInfo.pasteButton')}
-                  </Button>
+                  <Tooltip title={t('sampleInfo.pasteTooltip')}>
+                    <span>
+                      <Button variant="outlined" color="inherit" startIcon={<ClipboardPaste size={13} />} disabled={pasteBlocked} onClick={() => void pasteFromClipboard()}>
+                        {t('sampleInfo.pasteButton')}
+                      </Button>
+                    </span>
+                  </Tooltip>
                 </Stack>
                 <Stack direction="row" role="group" aria-label={t('sampleInfo.orderRemoveGroup')} spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                   <Button
@@ -606,12 +621,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                     <ArrowDown size={14} />
                   </Button>
                   <Button variant="outlined" color="error" startIcon={<Trash2 size={13} />} disabled={!row} onClick={remove}>
-                    {groupMembers.length > 1 ? t('sampleInfo.removeGroup', { count: groupMembers.length }) : t('sampleInfo.removeRow')}
-                  </Button>
-                </Stack>
-                <Stack direction="row" role="group" aria-label={t('sampleInfo.tableSettingsGroup')} spacing={0.75} sx={{ alignItems: 'center', ml: 'auto' }}>
-                  <Button variant="outlined" color="inherit" startIcon={<Plus size={13} />} onClick={addColumn}>
-                    {t('sampleInfo.addCustomColumn')}
+                    {t('sampleInfo.removeRow')}
                   </Button>
                 </Stack>
               </Paper>
@@ -628,8 +638,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             </Stack>
           )}
           {roleChangeError && <Alert severity="warning">{t('sampleInfo.roleChangeError')}</Alert>}
-          {appendError && <Alert severity="warning">{t('sampleInfo.appendError')}</Alert>}
-          {dissolved && <Typography variant="caption" color="text.secondary">
+          {pasteBlocked && <Typography variant="caption" color="text.secondary">
             {t('sampleInfo.dissolvedHint')}
           </Typography>}
           {rows.length > 2_000 && (
@@ -667,9 +676,20 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               )}
             </Alert>
           )}
-          {!readOnly ? <MethodSampleGrid template={template} selectedId={row?.id} quantified={quantified}
-            effectiveConcentrations={effectiveConcentrations} factorVisible={factorVisible} cellSlots={cellSlots} targetTemperature={targetTemperature} autoSampler={autoSampler} sipper={!!sipper} fieldErrors={fieldErrors} registerPendingEdit={registerPendingEdit}
-            onEditingChange={active ? onEditingChange : undefined}
+          <MethodSampleGrid
+            template={template}
+            selectedId={row?.id}
+            quantified={quantified}
+            fillHeight={Boolean(inspectorDock)}
+            effectiveConcentrations={effectiveConcentrations}
+            factorVisible={factorVisible}
+            cellSlots={cellSlots}
+            targetTemperature={targetTemperature}
+            autoSampler={autoSampler}
+            sipper={!!sipper}
+            fieldErrors={fieldErrors}
+            registerPendingEdit={readOnly ? undefined : registerPendingEdit}
+            onEditingChange={!readOnly && active ? onEditingChange : undefined}
             onSelect={selectRow}
             onInspectColumn={(id) => {
               if (columns.some((item) => item.id === id)) {
@@ -678,67 +698,17 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                 inspectorDock?.open();
               }
             }}
-            focusEditableCellRef={focusEditableCellRef}
-            onCellEdit={editGridCell} onMove={(from, to) => move(from, sampleGroupId(to))}
-            onAnchorChange={(anchor) => { clipboardAnchor.current = anchor; }}
-            onPaste={dissolved ? undefined : (text, anchor, stillCurrent) => applyPaste(text, anchor, stillCurrent).changed} pasteFocus={pasteFocus} />
-            : <TableContainer sx={{ border: '1px solid var(--wb-rule)' }}>
-            <Table size="small" aria-label={t('sampleInfo.readOnlyTableLabel')} sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
-              <TableHead sx={{ bgcolor: 'var(--wb-subtle)' }}>
-                <TableRow>
-                  <TableCell>{t('sampleInfo.sequenceHeader')}</TableCell>
-                  {displayColumns.map((field) => (
-                    <TableCell key={field.id}>
-                      {field.custom
-                        ? <Button size="small" variant="text" aria-pressed={columnId === field.id}
-                          onClick={() => { setRowId(undefined); setColumnId(field.id); }}>
-                          {field.title}{field.unit ? ` (${field.unit})` : ''}
-                        </Button>
-                        : <>{field.title}{field.unit ? ` (${field.unit})` : ''}</>}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {rows.map((item, i) => {
-                  const siblings = groups.get(sampleGroupId(item))!;
-                  return (
-                    <TableRow key={item.id} selected={rowId === item.id} hover
-                      onClick={() => { setColumnId(undefined); setRowId(item.id); }} sx={{ cursor: 'pointer' }}>
-                      <TableCell>{i + 1}</TableCell>
-                      {displayColumns.map((field) => {
-                        const raw = tableValue(item, field);
-                        const shown = field.numeric ? displaySampleNumber(raw, displayById.get(field.id)) : raw;
-                        return <TableCell key={field.id}>
-                          {field.id === 'sampleId' ? <>
-                            <Button size="small" variant="text" aria-label={t('sampleInfo.inspectRowLabel', { index: i + 1, name: item.sampleId || t('common.unnamedSample') })}
-                              aria-pressed={rowId === item.id} color={badRows.has(i) ? 'error' : 'primary'}>
-                              {item.sampleId || t('common.unnamedSample')}
-                            </Button>
-                            {siblings.length > 1 && <Typography variant="caption" color="text.secondary">
-                              {siblings.indexOf(item.id) + 1}/{siblings.length}
-                            </Typography>}
-                          </> : field.id === 'concentration' && dissolved
-                            ? displaySampleNumber(effectiveConcentrations?.[item.id] ?? '—', displayById.get(field.id))
-                            : field.id === 'concentration' && sampleConcentrationMissing(item)
-                            ? <Typography component="span" color="error.main">{t('common.required')}</Typography>
-                            : columns.find((column) => column.id === field.id)?.kind === 'SampleTag' && raw
-                            ? <Chip size="small" variant="outlined" label={raw} /> : shown || '—'}
-                        </TableCell>;
-                      })}
-                    </TableRow>
-                  );
-                })}
-                {!rows.length && <TableRow><TableCell colSpan={1 + displayColumns.length} sx={{ py: 3, color: 'text.secondary' }}>
-                  {t('sampleInfo.emptyRows')}
-                </TableCell></TableRow>}
-              </TableBody>
-            </Table>
-          </TableContainer>}
+            focusEditableCellRef={readOnly ? undefined : focusEditableCellRef}
+            onCellEdit={readOnly ? undefined : editGridCell}
+            onMove={readOnly ? undefined : (from, to) => move(from, sampleGroupId(to))}
+            onAnchorChange={readOnly ? undefined : (anchor) => { clipboardAnchor.current = anchor; }}
+            onPaste={readOnly || pasteBlocked ? undefined : (text, anchor, stillCurrent) => applyPaste(text, anchor, stillCurrent).changed}
+            pasteFocus={readOnly ? undefined : pasteFocus}
+          />
         </Stack>
         <SampleInspectorSurface ref={inspectorRef} dock={inspectorDock}>
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <Typography variant="subtitle2">{row ? t('sampleInfo.selectedSample') : column ? t('sampleInfo.customColumn') : t('sampleInfo.sampleInspector')}</Typography>
+            <Typography variant="h3">{row ? t('sampleInfo.selectedSample') : column ? t('sampleInfo.customColumn') : t('sampleInfo.sampleInspector')}</Typography>
             {row && issueGridColumn && <Button size="small"
               onClick={() => focusEditableCellRef.current?.({ rowId: row.id, columnId: issueGridColumn.id })}>
               {t('sampleInfo.locateInTable')}
@@ -765,17 +735,23 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   .map(([id, item]) => <MenuItem key={id} value={id}>{item.sampleId}</MenuItem>),
               ],
             })}
-            {displayed.has('description') && input(t('sampleInfo.description'), `${activeRowPath}.description`, { value: row.description ?? '',
-              onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })) })}
+            {displayed.has('description') && input(t('sampleInfo.description'), `${activeRowPath}.description`, {
+              multiline: true, minRows: 4, value: row.description ?? '',
+              onChange: (e) => onChange?.(editSampleRow(template, row, { description: e.target.value })),
+            })}
             {quantified && (!dissolved || fieldErrors[`${activeRowPath}.concentration`]) && input(t(dissolved ? 'sampleInfo.manualConcentrationPreserved' : 'sampleInfo.concentration'), `${activeRowPath}.concentration`, {
-              required: sampleRoleRequiresConcentration(row.type), value: row.concentration ?? '',
+              required: sampleRoleRequiresConcentration(row.type), numeric: true, value: row.concentration ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { concentration: e.target.value || null })),
             })}
+            {!quantified && sampleColumns.filter(item => item.preparation).map(({ id, title, unit }) =>
+              input(unit ? `${title} (${unit})` : title, `${activeRowPath}.${id}`, {
+                value: '', disabled: true, onChange: () => {},
+              }))}
             {quantified && (['weightMg', 'preparationVolumeMl'] as const).map(field => {
               const path = activeRowPath + '.dissolvedSolid.' + field;
               if (!dissolved && !fieldErrors[path]) return null;
               return input(t(field === 'weightMg' ? 'sampleInfo.weightMg' : 'sampleInfo.preparationVolumeMl'), path, {
-                required: dissolved && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.[field] ?? '',
+                required: dissolved && sampleRoleRequiresConcentration(row.type), numeric: true, value: row.dissolvedSolid?.[field] ?? '',
                 onChange: event => onChange?.(editSampleRow(template, row, {
                   dissolvedSolid: { weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid, [field]: event.target.value },
                 })),
@@ -785,7 +761,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               const path = activeRowPath + '.dissolvedSolid.dilution.' + field;
               if (!dilution && !fieldErrors[path]) return null;
               return input(t(field === 'aliquotVolumeMl' ? 'sampleInfo.aliquotVolumeMl' : 'sampleInfo.finalVolumeMl'), path, {
-                required: dilution && sampleRoleRequiresConcentration(row.type), value: row.dissolvedSolid?.dilution?.[field] ?? '',
+                required: dilution && sampleRoleRequiresConcentration(row.type), numeric: true, value: row.dissolvedSolid?.dilution?.[field] ?? '',
                 onChange: event => onChange?.(editSampleRow(template, row, {
                   dissolvedSolid: {
                     weightMg: null, preparationVolumeMl: null, ...row.dissolvedSolid,
@@ -797,7 +773,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {dissolved && <Typography variant="body2" color="text.secondary">
               {t('sampleInfo.effectiveConcentration', { value: effectiveConcentrations?.[row.id] ?? '—' })}
             </Typography>}
-            {displayed.has('factor') && input(t('sampleInfo.factor'), `${activeRowPath}.factor`, { value: row.factor ?? '',
+            {displayed.has('factor') && input(t('sampleInfo.factor'), `${activeRowPath}.factor`, { numeric: true, value: row.factor ?? '',
               onChange: (e) => onChange?.(editSampleRow(template, row, { factor: e.target.value || null })) })}
             {cellSlots && input(t('sampleInfo.cellSlot'), `${activeRowPath}.cell`, {
               select: true, required: true, value: String(row.cell ?? ''),
@@ -809,7 +785,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
               ],
             })}
             {targetTemperature !== undefined && input(t('sampleInfo.targetTemperature'), `${activeRowPath}.${SAMPLE_TEMPERATURE}`, {
-              value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: targetTemperature, unit: '°C' }),
+              numeric: true, value: row.targetTemperatureCOverride ?? '', placeholder: targetTemperature === null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: targetTemperature, unit: '°C' }),
               onChange: (event) => editGridCell(row, SAMPLE_TEMPERATURE, event.target.value),
             })}
             {autoSampler && samplerRowColumns.map((column) => {
@@ -823,18 +799,16 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                     ...(saved && !choices.includes(saved) ? [<MenuItem key={saved} value={saved} disabled>{saved}{t('sampleInfo.invalidSuffix')}</MenuItem>] : []),
                     ...choices.map((choice) => <MenuItem key={choice} value={choice}>{choice}</MenuItem>),
                   ],
-                } : { placeholder: t('common.default') }),
+                } : { numeric: true, placeholder: t('common.default') }),
                 value: saved, onChange: (event) => editGridCell(row, samplerColumnId(field), event.target.value),
               });
             })}
             {sipper && sipperRowColumns.map(({ field, title, methodField }) => input(title + ' (s)', `${activeRowPath}.${sipperColumnId(field)}`, {
-              value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: sipper[methodField], unit: 's' }),
+              numeric: true, value: sampleSipperValue(row, field), placeholder: sipper[methodField] == null ? t('common.default') : t('sampleInfo.defaultWithValue', { value: sipper[methodField], unit: 's' }),
               onChange: (event) => editGridCell(row, sipperColumnId(field), event.target.value),
             }))}
-            {displayed.has('comments') && input(t('sampleInfo.comments'), `${activeRowPath}.comments`, { value: row.comments ?? '',
-              onChange: (e) => onChange?.(editSampleRow(template, row, { comments: e.target.value })) })}
             {columns.map((field, i) => displayed.has(field.id) && input(field.name || t('common.unnamedColumn', { index: i + 1 }), `${activeRowPath}.values.${field.id}`, {
-              required: field.required, value: row.values[field.id] ?? '', select: field.fieldType === 'Enum',
+              required: field.required, numeric: field.fieldType === 'Number', value: row.values[field.id] ?? '', select: field.fieldType === 'Enum',
               onChange: (e) => onChange?.(editSampleRow(template, row, { values: { ...row.values, [field.id]: e.target.value || null } })),
               children: field.fieldType === 'Enum' ? [
                 <MenuItem key="none" value="">{t('sampleInfo.emptyChoice')}</MenuItem>,
@@ -847,7 +821,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {input(t('sampleInfo.columnName'), `${activeColumnPath}.name`, {
               required: true, value: column.name, onChange: (e) => editColumn({ name: e.target.value }),
               ...(column.kind === 'SampleTag' && tagNameCollision && !fieldErrors[`${activeColumnPath}.name`]
-                ? { helperText: t('sampleInfo.sampleTagCollision') } : {}),
+                ? { hint: t('sampleInfo.sampleTagCollision') } : {}),
             })}
             {input(t('sampleInfo.columnKind'), `${activeColumnPath}.kind`, {
               select: true, value: column.kind,
@@ -933,9 +907,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
             {pasteReview && <Alert severity="info" sx={{ mb: 1 }}>
               {t('sampleInfo.pasteReviewNotice')}
             </Alert>}
-            <TextField label={t('sampleInfo.pasteInputLabel')} multiline minRows={6} fullWidth autoFocus
-              value={pasteDraft} onChange={(event) => { setPasteDraft(event.target.value); setManualError(undefined); }}
-              slotProps={{ input: { readOnly: pasteReview }, htmlInput: { maxLength: SAMPLE_PASTE_MAX_CHARS + 1 } }} />
+            <FormInput label={t('sampleInfo.pasteInputLabel')} multiline rows={6} autoFocus
+              placeholder={pasteReview ? undefined : t('sampleInfo.pastePlaceholder')}
+              readOnly={pasteReview} maxLength={SAMPLE_PASTE_MAX_CHARS + 1}
+              value={pasteDraft} onChange={(event) => { setPasteDraft(event.target.value); setManualError(undefined); }} />
           </DialogContent>
           <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>
             <Button variant="outlined" color="inherit" onClick={closePasteDialog}>{t(pasteReview ? 'common.close' : 'common.cancel')}</Button>
@@ -952,7 +927,7 @@ function SampleInspectorSurface({ dock, ref, children }: {
   dock?: SampleInfoProps['inspectorDock']; ref: Ref<HTMLDivElement>; children: ReactNode;
 }) {
   const { t } = useTranslation('methods');
-  if (dock) return dock.target ? createPortal(<Stack ref={ref} spacing={1.5}>{children}</Stack>, dock.target) : null;
-  return <Stack ref={ref} component="aside" aria-label={t('sampleInfo.sampleInspector')} spacing={1.5}
-    sx={{ p: 1.25, border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>{children}</Stack>;
+  if (dock) return dock.target ? createPortal(<Stack ref={ref} sx={{ gap: 'var(--wb-field-gap)' }}>{children}</Stack>, dock.target) : null;
+  return <Stack ref={ref} component="aside" aria-label={t('sampleInfo.sampleInspector')}
+    sx={{ p: 1.25, gap: 'var(--wb-field-gap)', border: '1px solid var(--wb-rule)', bgcolor: 'var(--wb-subtle)' }}>{children}</Stack>;
 }

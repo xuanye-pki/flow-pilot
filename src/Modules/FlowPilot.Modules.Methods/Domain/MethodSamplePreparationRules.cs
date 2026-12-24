@@ -31,18 +31,21 @@ internal static class MethodSamplePreparationRules
     internal static Dictionary<Guid, decimal>? EffectiveConcentrations(
         MethodConfiguration configuration, List<MethodValidationIssue> issues)
     {
-        if (configuration.SampleTemplate is not { RequiresPreparationClient: true } template) return null;
+        if (configuration.SampleTemplate is not { } template) return null;
+        var hasRowPreparation = template.Rows?.Any(row => row?.DissolvedSolid is not null) == true;
+        if (configuration is not (ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration))
+        {
+            if (hasRowPreparation)
+                issues.Add(new(Path + ".preparationMode", "MethodPreparationUnavailable", "样品制备仅支持扫描定量和波长定量。"));
+            return null;
+        }
+        if (template.PreparationMode is null && !hasRowPreparation) return null;
         var unit = configuration switch
         {
             ScanningQuantMethodConfiguration scan => scan.Quant?.ConcentrationUnit,
             WavelengthQuantMethodConfiguration discrete => discrete.Quant?.ConcentrationUnit,
             _ => null,
         };
-        if (configuration is not (ScanningQuantMethodConfiguration or WavelengthQuantMethodConfiguration))
-        {
-            issues.Add(new(Path + ".preparationMode", "MethodPreparationUnavailable", "样品制备仅支持扫描定量和波长定量。"));
-            return null;
-        }
         if (template.PreparationMode is not ("Concentration" or DissolvedSolid or DissolvedAndDilution))
         {
             issues.Add(new(Path + ".preparationMode", "InvalidSamplePreparationMode", "请选择手工浓度、溶解固体或溶解固体加稀释；不支持其他制备方式。"));

@@ -166,4 +166,48 @@ public sealed class MethodDraftMetadataRulesTests
         Assert.Contains(result.Issues, i => i.Code == "InvalidSigFigs");
         Assert.Contains(result.Issues, i => i.Code == "InvalidSopTitle");
     }
+
+    [Theory]
+    [InlineData("AlwaysTaskStart", "hours")]
+    [InlineData("AsRequiredTaskStart", "days")]
+    [InlineData("Import", "hours")]
+    public void AcceptsBoundaryValuesForBaselineOutputAndSopMetadata(string collectionType, string expireUnit)
+    {
+        var scan = ValidScan() with
+        {
+            BaselineCorrection = new(collectionType, NeverExpire: true, ExpireUnit: expireUnit, ExpireTime: null),
+            OutputOptions = new(
+                new string('r', MethodDraftMetadataRules.MaxReportTemplateLength),
+                "AfterEachSample",
+                SaveToDb: false,
+                "SigFigs",
+                DecimalPlaces: 0,
+                SigFigs: 1,
+                LinearInterpolation: true),
+            Sop = new(
+                new string('t', MethodDraftMetadataRules.MaxSopTitleLength),
+                new string('c', MethodDraftMetadataRules.MaxSopContentLength)),
+        };
+
+        var maxOk = MethodConfigurationRules.Validate("Boundary scan", null, scan, draftOnly: true);
+        Assert.True(maxOk.IsValid);
+        Assert.Empty(maxOk.Issues);
+
+        var emptyAndUpper = ValidScan() with
+        {
+            BaselineCorrection = new("Import", NeverExpire: false, ExpireUnit: "days", ExpireTime: 1),
+            OutputOptions = new("", "WhenTaskCompleted", SaveToDb: true, "Decimal", DecimalPlaces: 9, SigFigs: 9, LinearInterpolation: false),
+            Sop = new("", ""),
+        };
+
+        var emptyOk = MethodConfigurationRules.Validate("Empty metadata", null, emptyAndUpper, draftOnly: true);
+        Assert.True(emptyOk.IsValid);
+        Assert.Empty(emptyOk.Issues);
+
+        var json = JsonSerializer.Serialize<MethodConfiguration>(emptyAndUpper, WebJson);
+        var roundTrip = Assert.IsType<ScanMethodConfiguration>(JsonSerializer.Deserialize<MethodConfiguration>(json, WebJson));
+        Assert.Equal(emptyAndUpper.BaselineCorrection, roundTrip.BaselineCorrection);
+        Assert.Equal(emptyAndUpper.OutputOptions, roundTrip.OutputOptions);
+        Assert.Equal(emptyAndUpper.Sop, roundTrip.Sop);
+    }
 }

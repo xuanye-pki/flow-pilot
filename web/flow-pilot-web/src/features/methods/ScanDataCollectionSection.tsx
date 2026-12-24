@@ -20,6 +20,7 @@ import {
   FormSelect,
   FormUnitInput,
 } from '../../shared/ui/form';
+import { parseNumberDraft } from '../../shared/ui/inputs/numberDraft';
 import type {
   Lambda35PeakCapabilities,
   MethodScanPreview,
@@ -113,9 +114,12 @@ export function ScanDataCollectionSection({
         ? t('dataCollection.lampVisOnly')
         : t('dataCollection.lampOff');
 
+  const intervalIsPlainDecimal =
+    parseNumberDraft(fields.intervalInput, { allowScientificNotation: false }).status === 'valid';
   const selectedIntervalOption = discreteIntervals
-    ? discreteIntervals.find((iv) => String(iv) === fields.intervalInput || iv === Number(fields.intervalInput))
-      ?? discreteIntervals[0]
+    ? discreteIntervals.find(
+        (iv) => String(iv) === fields.intervalInput || (intervalIsPlainDecimal && iv === Number(fields.intervalInput)),
+      ) ?? ''
     : undefined;
 
   return (
@@ -240,20 +244,22 @@ export function ScanDataCollectionSection({
             />
 
             {discreteIntervals ? (
-              <FormSelect<number>
+              <FormSelect<number | ''>
                 id={`${idPrefix}-interval`}
                 label={t('dataCollection.dataInterval')}
                 inputRef={inputRef('intervalNm')}
                 numeric
                 required
                 disabled={readOnly}
-                value={selectedIntervalOption ?? discreteIntervals[0]}
+                value={selectedIntervalOption ?? ''}
                 error={fieldErrors.intervalNm}
                 options={discreteIntervals.map((iv) => ({
                   value: iv,
                   label: `${iv.toFixed(2)} nm`,
                 }))}
-                onChange={(iv) => setField('intervalInput', String(iv))}
+                onChange={(iv) => {
+                  if (iv !== '') setField('intervalInput', String(iv));
+                }}
               />
             ) : (
               <FormNumberInput
@@ -415,6 +421,7 @@ export function ScanDataCollectionSection({
               label={t('dataCollection.cycleInterval')}
               tooltip={t('dataCollection.cycleIntervalTooltip')}
               error={fieldErrors[cyclePaths.interval]}
+              required
               disabled={readOnly}
               min={1}
               value={fields.cycleIntervalInput}

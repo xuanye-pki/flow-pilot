@@ -1686,7 +1686,30 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     _options.CommandTimeout,
                     CancellationToken.None).ConfigureAwait(false);
 
-                if (exchange.TimedOut || exchange.Disconnected)
+                if (exchange.Succeeded && exchange.FinalResponse?.ResponseType == PhoenixResponseType.Success)
+                {
+                    detail = $"AutoZero mode '{command.Mode}' applied.";
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.Completed,
+                        observedPoints: 0,
+                        evidenceGap: false,
+                        detail: detail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                }
+                else if (exchange.IsExplicitRejection)
+                {
+                    var responseCode = exchange.FinalResponse?.ResponseType.ToString() ?? "NACK";
+                    detail = $"SetAutoZeroMode rejected: {exchange.ErrorDetail ?? responseCode}";
+                    await Journal.TransitionOperationStateAsync(
+                        command.OperationId,
+                        JournalExecutionState.Failed,
+                        observedPoints: 0,
+                        evidenceGap: false,
+                        detail: detail,
+                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                }
+                else
                 {
                     if (exchange.TimedOut && IsConnected)
                     {
@@ -1701,8 +1724,19 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         shouldStartReconnect = true;
                         HostEventEmitted?.Invoke("InstrumentDisconnected", command.OperationId, 0, exchange.ErrorDetail);
                     }
+                    else
+                    {
+                        _canAcceptNewOrdinaryWork = false;
+                    }
 
-                    detail = $"AutoZero outcome uncertain ({(exchange.TimedOut ? "timeout" : "disconnect")}): {exchange.ErrorDetail ?? "no response"}. Do not retry before reconciling instrument state.";
+                    var cause = exchange.TimedOut
+                        ? "timeout"
+                        : exchange.Disconnected
+                            ? "disconnect"
+                            : exchange.CorruptedFrame
+                                ? "corrupted frame"
+                                : "ambiguous response";
+                    detail = $"AutoZero outcome uncertain ({cause}): {exchange.ErrorDetail ?? "no valid response"}. Do not retry before reconciling instrument state.";
                     await Journal.TransitionOperationStateAsync(
                         command.OperationId,
                         JournalExecutionState.Unknown,
@@ -1711,29 +1745,6 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                         cancellationToken: CancellationToken.None,
                         requiresRecoveryConfirmation: true).ConfigureAwait(false);
                     await BestEffortMarkRecoveryConfirmationAsync(detail, CancellationToken.None).ConfigureAwait(false);
-                }
-                else if (exchange.Succeeded && exchange.FinalResponse?.ResponseType == PhoenixResponseType.Success)
-                {
-                    detail = $"AutoZero mode '{command.Mode}' applied.";
-                    await Journal.TransitionOperationStateAsync(
-                        command.OperationId,
-                        JournalExecutionState.Completed,
-                        observedPoints: 0,
-                        evidenceGap: false,
-                        detail: detail,
-                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
-                }
-                else
-                {
-                    var responseCode = exchange.FinalResponse?.ResponseType.ToString() ?? "NoResponse";
-                    detail = $"SetAutoZeroMode rejected: {exchange.ErrorDetail ?? responseCode}";
-                    await Journal.TransitionOperationStateAsync(
-                        command.OperationId,
-                        JournalExecutionState.Failed,
-                        observedPoints: 0,
-                        evidenceGap: false,
-                        detail: detail,
-                        cancellationToken: CancellationToken.None).ConfigureAwait(false);
                 }
             }
         }

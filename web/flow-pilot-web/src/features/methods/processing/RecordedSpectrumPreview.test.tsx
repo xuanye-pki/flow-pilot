@@ -424,6 +424,61 @@ describe('Recorded spectrum preview', () => {
     });
   });
 
+  it('ignores a stale recorded preview response after switching steps', async () => {
+    const secondStep: ProcessingStep = {
+      ...steps[0],
+      id: '00000000-0000-4000-8000-000000000041',
+      name: 'Second step',
+    };
+    const bothSteps = [steps[0], secondStep];
+    let resolveFirst: (value: object) => void = () => {};
+    http.POST
+      .mockReturnValueOnce(new Promise((settle) => { resolveFirst = settle; }))
+      .mockResolvedValueOnce({
+        data: {
+          raw: vector.input,
+          output: [{ x: 500, y: 0.42 }],
+          xUnit: vector.xUnit,
+          yUnit: vector.yUnit,
+          rawOverlayCompatible: true,
+          issue: null,
+        },
+      });
+
+    const user = userEvent.setup();
+    const view = render(<RecordedSpectrumPreview ports={ports} steps={bothSteps} selectedId={steps[0].id} />);
+    await user.click(screen.getByRole('button', { name: 'Choose recorded spectrum' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Recorded spectrum' }));
+    await user.click(await screen.findByRole('option', { name: /Recorded F4 test/ }));
+
+    await user.click(screen.getByRole('button', { name: 'Calculate preview' }));
+    expect(screen.getByRole('button', { name: 'Calculating…' })).toBeDisabled();
+
+    // Switch selected step while the first request is still pending
+    view.rerender(<RecordedSpectrumPreview ports={ports} steps={bothSteps} selectedId={secondStep.id} />);
+    const calcButton = screen.getByRole('button', { name: 'Calculate preview' });
+    expect(calcButton).toBeEnabled();
+
+    await user.click(calcButton);
+    const curve = () => JSON.parse(within(screen.getByRole('region', { name: 'Processed preview' })).getByRole('status').textContent!);
+    await screen.findByRole('region', { name: 'Processed preview' });
+    expect(curve().points).toEqual([{ x: 500, y: 0.42 }]);
+
+    // Late response from the first step arrives and must be ignored
+    resolveFirst({
+      data: {
+        raw: vector.input,
+        output: [{ x: 999, y: 9.99 }],
+        xUnit: vector.xUnit,
+        yUnit: vector.yUnit,
+        rawOverlayCompatible: true,
+        issue: null,
+      },
+    });
+    await Promise.resolve();
+    expect(curve().points).toEqual([{ x: 500, y: 0.42 }]);
+  });
+
   it('has an explicit empty state without making a synthetic preview', async () => {
     vi.mocked(ports.listSources).mockResolvedValue([]);
     const user = userEvent.setup();

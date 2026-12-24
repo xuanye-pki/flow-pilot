@@ -4,7 +4,11 @@ using System.Text.Json;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace FlowPilot.Server.Endpoints;
 
@@ -147,6 +151,8 @@ public static class InstrumentEndpoints
         };
     }
 
+    private static readonly JsonSerializerOptions DefaultAutoZeroJsonOptions = new(JsonSerializerDefaults.Web);
+
     private static async Task<IResult> AutoZeroAsync(
         HttpContext httpContext,
         [FromServices] IDeviceHostGateway deviceHostGateway,
@@ -154,11 +160,24 @@ public static class InstrumentEndpoints
         CancellationToken ct)
     {
         AutoZeroInstrumentHttpRequest? body = null;
-        if (httpContext.Request.ContentLength is > 0 || httpContext.Request.Headers.TransferEncoding.Count > 0)
+        var canHaveBody = httpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody
+            ?? (httpContext.Request.ContentLength is > 0 || httpContext.Request.Headers.TransferEncoding.Count > 0);
+        if (canHaveBody)
         {
             try
             {
-                body = await httpContext.Request.ReadFromJsonAsync<AutoZeroInstrumentHttpRequest>(ct).ConfigureAwait(false);
+                using var reader = new StreamReader(
+                    httpContext.Request.Body,
+                    Encoding.UTF8,
+                    detectEncodingFromByteOrderMarks: true,
+                    leaveOpen: true);
+                var rawBody = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(rawBody))
+                {
+                    var jsonOptions = httpContext.RequestServices.GetService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()?.Value.SerializerOptions
+                        ?? DefaultAutoZeroJsonOptions;
+                    body = JsonSerializer.Deserialize<AutoZeroInstrumentHttpRequest>(rawBody, jsonOptions);
+                }
             }
             catch (JsonException)
             {
@@ -213,6 +232,31 @@ public static class InstrumentEndpoints
             targetInstrumentId = activeId;
         }
 
+        var idempotencyKey = !string.IsNullOrWhiteSpace(body?.IdempotencyKey)
+            ? body.IdempotencyKey.Trim()
+            : !string.IsNullOrWhiteSpace(body?.RequestId)
+                ? body.RequestId.Trim()
+                : null;
+        var (operationGuid, deviceCommandGuid, operationId, deviceCommandId) = DeriveAutoZeroIdentifiers(idempotencyKey);
+        var digest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", targetInstrumentId, modeName);
+
+        var runtimeService = sp.GetService<IInstrumentRuntimeService>();
+        if (runtimeService is not null && idempotencyKey is not null)
+        {
+            var existingOp = await runtimeService.GetOperationAsync(operationGuid, ct).ConfigureAwait(false);
+            if (existingOp is not null)
+            {
+                return await ReconcileOrReplayExistingAutoZeroAsync(
+                    existingOp,
+                    targetInstrumentId,
+                    modeName,
+                    digest,
+                    deviceHostGateway,
+                    runtimeService,
+                    ct).ConfigureAwait(false);
+            }
+        }
+
         var hostSession = deviceHostGateway.GetSessionSnapshot();
         if (workstation is not null && !string.Equals(hostSession.SelectedInstrumentId, targetInstrumentId, StringComparison.Ordinal))
         {
@@ -240,7 +284,6 @@ public static class InstrumentEndpoints
             return AutoZeroConflict(null, null, modeName, "ActiveOperationInProgress", $"Instrument is busy with active operation '{hostSession.ActiveOperationId}'.");
         }
 
-        var runtimeService = sp.GetService<IInstrumentRuntimeService>();
         if (runtimeService is not null)
         {
             var runtime = await runtimeService.GetRuntimeAsync(targetInstrumentId, ct).ConfigureAwait(false);
@@ -298,13 +341,67 @@ public static class InstrumentEndpoints
                 $"AutoZero requires InstrumentLinkState=CONNECTED and InstrumentState=Idle (actual: {HostStatusCodeFormatter.ToWireCode(liveHostState.InstrumentLinkState)} / {liveHostState.InstrumentState}).");
         }
 
-        var idempotencyKey = !string.IsNullOrWhiteSpace(body?.IdempotencyKey)
-            ? body.IdempotencyKey.Trim()
-            : !string.IsNullOrWhiteSpace(body?.RequestId)
-                ? body.RequestId.Trim()
-                : null;
-        var (operationId, deviceCommandId) = DeriveAutoZeroIdentifiers(idempotencyKey);
-        var digest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", modeName);
+        InstrumentOperationRecord? armedOp = null;
+        if (runtimeService is not null)
+        {
+            ArmOperationResult armResult;
+            try
+            {
+                armResult = await runtimeService.TryArmOperationAsync(
+                    new ArmOperationRequest(
+                        OperationId: operationGuid,
+                        InstrumentId: targetInstrumentId,
+                        DeviceCommandId: deviceCommandGuid,
+                        ActionType: "AutoZero",
+                        ActionVersion: 1,
+                        SemanticDigest: digest,
+                        ConnectionSessionId: verifiedSession.ConnectionSessionId,
+                        AccessSessionId: verifiedSession.AccessSessionId),
+                    ct).ConfigureAwait(false);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                var racedOp = await runtimeService.GetOperationAsync(operationGuid, ct).ConfigureAwait(false);
+                if (racedOp is not null)
+                {
+                    return await ReconcileOrReplayExistingAutoZeroAsync(
+                        racedOp,
+                        targetInstrumentId,
+                        modeName,
+                        digest,
+                        deviceHostGateway,
+                        runtimeService,
+                        ct).ConfigureAwait(false);
+                }
+
+                return AutoZeroConflict(
+                    operationId,
+                    deviceCommandId,
+                    modeName,
+                    "SemanticConflict",
+                    "AutoZero idempotency key conflicted with an existing operation.",
+                    executionState: DeviceOperationState.SemanticConflict.ToString());
+            }
+
+            if (armResult.Status != ArmOperationStatus.Armed || armResult.Operation is null)
+            {
+                var armStatus = armResult.Status switch
+                {
+                    ArmOperationStatus.InstrumentBusy => "ActiveOperationInProgress",
+                    ArmOperationStatus.UnknownOperationBlocking => "ReconciliationRequired",
+                    ArmOperationStatus.InstrumentNotFound => "InstrumentNotFound",
+                    _ => "GateClosed",
+                };
+                return AutoZeroConflict(
+                    null,
+                    null,
+                    modeName,
+                    armStatus,
+                    armResult.DiagnosticMessage ?? "Instrument cannot accept AutoZero right now.");
+            }
+
+            armedOp = armResult.Operation;
+        }
 
         DeviceCommandDispatchResult result;
         try
@@ -317,19 +414,33 @@ public static class InstrumentEndpoints
                     ActionVersion: "v1",
                     SemanticDigest: digest,
                     Mode: mode,
-                    ExpectedConnectionSessionId: verifiedSession.ConnectionSessionId,
-                    ExpectedAccessSessionId: verifiedSession.AccessSessionId,
-                    AuthorityEpoch: verifiedSession.AuthorityEpoch),
+                    ExpectedConnectionSessionId: armedOp?.ConnectionSessionId ?? verifiedSession.ConnectionSessionId,
+                    ExpectedAccessSessionId: armedOp?.AccessSessionId ?? verifiedSession.AccessSessionId,
+                    AuthorityEpoch: armedOp?.AuthorityEpoch ?? verifiedSession.AuthorityEpoch),
                 ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is TimeoutException or IOException or InvalidOperationException or OperationCanceledException)
         {
+            var detail = $"AutoZero dispatch interrupted ({ex.Message}). Do not retry before reconciling instrument state.";
+            if (armedOp is not null && runtimeService is not null)
+            {
+                // Keep active_operation_id held because DeviceHost may still be executing the command.
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Unknown,
+                    detail,
+                    requiresRecoveryConfirmation: true,
+                    releaseActiveSlotAfterUnknown: false,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
             return AutoZeroConflict(
                 operationId,
                 deviceCommandId,
                 modeName,
                 "Unknown",
-                $"AutoZero dispatch interrupted ({ex.Message}). Do not retry before reconciling instrument state.",
+                detail,
                 executionState: DeviceOperationState.Unknown.ToString());
         }
 
@@ -337,6 +448,18 @@ public static class InstrumentEndpoints
         if (result.ExecutionState == DeviceOperationState.Completed &&
             result.Status is DeviceCommandStatus.Accepted or DeviceCommandStatus.IdempotentReplay)
         {
+            if (armedOp is not null && runtimeService is not null)
+            {
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Completed,
+                    result.Detail,
+                    requiresRecoveryConfirmation: false,
+                    releaseActiveSlotAfterUnknown: false,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
             var status = result.Status == DeviceCommandStatus.IdempotentReplay ? "IdempotentReplay" : "Completed";
             return Results.Ok(new AutoZeroInstrumentHttpResponse(
                 result.OperationId,
@@ -350,6 +473,18 @@ public static class InstrumentEndpoints
         if (result.Status is DeviceCommandStatus.Accepted or DeviceCommandStatus.IdempotentReplay &&
             result.ExecutionState is DeviceOperationState.InFlight or DeviceOperationState.PreInvokeJournaled)
         {
+            if (armedOp is not null && runtimeService is not null)
+            {
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Running,
+                    result.Detail,
+                    requiresRecoveryConfirmation: false,
+                    releaseActiveSlotAfterUnknown: false,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
             return Results.Accepted(
                 value: new AutoZeroInstrumentHttpResponse(
                     result.OperationId,
@@ -358,6 +493,44 @@ public static class InstrumentEndpoints
                     result.Status.ToString(),
                     execState,
                     result.Detail));
+        }
+
+        if (armedOp is not null && runtimeService is not null)
+        {
+            if (result.ExecutionState == DeviceOperationState.Unknown)
+            {
+                // DeviceHost finished the exchange with Unknown; release active slot so operator confirmation is not stuck on BlockedByReconciling.
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Unknown,
+                    result.Detail,
+                    requiresRecoveryConfirmation: true,
+                    releaseActiveSlotAfterUnknown: true,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            else if (result.ExecutionState == DeviceOperationState.Failed)
+            {
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Failed,
+                    result.Detail,
+                    requiresRecoveryConfirmation: false,
+                    releaseActiveSlotAfterUnknown: false,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await TryAdvanceAutoZeroOperationAsync(
+                    runtimeService,
+                    armedOp,
+                    InstrumentOperationState.Failed,
+                    $"NotExecuted: {result.Detail ?? result.Status.ToString()}",
+                    requiresRecoveryConfirmation: false,
+                    releaseActiveSlotAfterUnknown: false,
+                    CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
         var conflictStatus = result.ExecutionState == DeviceOperationState.Unknown
@@ -399,17 +572,182 @@ public static class InstrumentEndpoints
         }
     }
 
-    private static (string OperationId, string DeviceCommandId) DeriveAutoZeroIdentifiers(string? idempotencyKey)
+    private static async Task<IResult> ReconcileOrReplayExistingAutoZeroAsync(
+        InstrumentOperationRecord existingOp,
+        string targetInstrumentId,
+        string modeName,
+        string expectedDigest,
+        IDeviceHostGateway deviceHostGateway,
+        IInstrumentRuntimeService runtimeService,
+        CancellationToken ct)
+    {
+        var opId = existingOp.OperationId.ToString("D");
+        var cmdId = existingOp.DeviceCommandId.ToString("D");
+
+        if (!string.Equals(existingOp.ActionType, "AutoZero", StringComparison.Ordinal) ||
+            !string.Equals(existingOp.InstrumentId, targetInstrumentId, StringComparison.Ordinal) ||
+            !string.Equals(existingOp.SemanticDigest, expectedDigest, StringComparison.Ordinal))
+        {
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                "SemanticConflict",
+                "Idempotency key was already used with a different action, instrument target, or AutoZero mode.",
+                executionState: DeviceOperationState.SemanticConflict.ToString());
+        }
+
+        if (existingOp.State == InstrumentOperationState.Completed)
+        {
+            return Results.Ok(new AutoZeroInstrumentHttpResponse(
+                opId,
+                cmdId,
+                modeName,
+                "IdempotentReplay",
+                DeviceOperationState.Completed.ToString(),
+                existingOp.StatusDetail));
+        }
+
+        if (existingOp.State == InstrumentOperationState.Failed)
+        {
+            var isNotExecuted = existingOp.StatusDetail?.StartsWith("NotExecuted:", StringComparison.Ordinal) == true;
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                isNotExecuted ? "NotExecuted" : "Failed",
+                existingOp.StatusDetail ?? "Original AutoZero operation failed.",
+                executionState: isNotExecuted ? DeviceOperationState.NotExecuted.ToString() : DeviceOperationState.Failed.ToString());
+        }
+
+        if (existingOp.State == InstrumentOperationState.Unknown)
+        {
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                "Unknown",
+                existingOp.StatusDetail ?? "Original AutoZero operation outcome is Unknown; reconcile and confirm before retrying.",
+                executionState: DeviceOperationState.Unknown.ToString());
+        }
+
+        if (existingOp.State == InstrumentOperationState.Interrupted)
+        {
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                "Interrupted",
+                existingOp.StatusDetail ?? "Original AutoZero operation was interrupted.",
+                executionState: DeviceOperationState.Interrupted.ToString());
+        }
+
+        DeviceOperationQueryResult query;
+        try
+        {
+            query = await deviceHostGateway.QueryOperationAsync(opId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or InvalidOperationException or OperationCanceledException)
+        {
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                "Unknown",
+                $"Original AutoZero operation '{opId}' is unresolved and DeviceHost could not be queried ({ex.Message}). Do not retry before reconciling.",
+                executionState: DeviceOperationState.Unknown.ToString());
+        }
+
+        if (!query.Found)
+        {
+            return AutoZeroConflict(
+                opId,
+                cmdId,
+                modeName,
+                "Unknown",
+                $"Original AutoZero operation '{opId}' was admitted by Server but not found in DeviceHost journal. Absence does not prove non-execution; reconcile before retrying.",
+                executionState: DeviceOperationState.Unknown.ToString());
+        }
+
+        return query.ExecutionState switch
+        {
+            DeviceOperationState.Completed => await FinishReconciledAutoZeroAsync(
+                runtimeService, existingOp, InstrumentOperationState.Completed, query.Detail, false, false,
+                Results.Ok(new AutoZeroInstrumentHttpResponse(opId, cmdId, modeName, "IdempotentReplay", DeviceOperationState.Completed.ToString(), query.Detail))),
+            DeviceOperationState.Failed => await FinishReconciledAutoZeroAsync(
+                runtimeService, existingOp, InstrumentOperationState.Failed, query.Detail, false, false,
+                AutoZeroConflict(opId, cmdId, modeName, "Failed", query.Detail ?? "AutoZero failed on DeviceHost.", DeviceOperationState.Failed.ToString())),
+            DeviceOperationState.NotExecuted => await FinishReconciledAutoZeroAsync(
+                runtimeService, existingOp, InstrumentOperationState.Failed, $"NotExecuted: {query.Detail ?? "Command was not executed."}", false, false,
+                AutoZeroConflict(opId, cmdId, modeName, "NotExecuted", query.Detail ?? "AutoZero was not executed.", DeviceOperationState.NotExecuted.ToString())),
+            DeviceOperationState.Unknown => await FinishReconciledAutoZeroAsync(
+                runtimeService, existingOp, InstrumentOperationState.Unknown, query.Detail, true, true,
+                AutoZeroConflict(opId, cmdId, modeName, "Unknown", query.Detail ?? "AutoZero outcome is Unknown on DeviceHost.", DeviceOperationState.Unknown.ToString())),
+            DeviceOperationState.InFlight or DeviceOperationState.PreInvokeJournaled =>
+                Results.Accepted(value: new AutoZeroInstrumentHttpResponse(opId, cmdId, modeName, "InFlight", query.ExecutionState.ToString(), query.Detail)),
+            _ => AutoZeroConflict(opId, cmdId, modeName, query.ExecutionState.ToString(), query.Detail ?? "AutoZero reconciliation returned an unexpected state.", query.ExecutionState.ToString()),
+        };
+    }
+
+    private static async Task<IResult> FinishReconciledAutoZeroAsync(
+        IInstrumentRuntimeService runtimeService,
+        InstrumentOperationRecord existingOp,
+        InstrumentOperationState targetState,
+        string? detail,
+        bool requiresRecoveryConfirmation,
+        bool releaseActiveSlotAfterUnknown,
+        IResult response)
+    {
+        await TryAdvanceAutoZeroOperationAsync(
+            runtimeService,
+            existingOp,
+            targetState,
+            detail,
+            requiresRecoveryConfirmation,
+            releaseActiveSlotAfterUnknown,
+            CancellationToken.None).ConfigureAwait(false);
+        return response;
+    }
+
+    private static async Task TryAdvanceAutoZeroOperationAsync(
+        IInstrumentRuntimeService runtimeService,
+        InstrumentOperationRecord operation,
+        InstrumentOperationState targetState,
+        string? detail,
+        bool requiresRecoveryConfirmation,
+        bool releaseActiveSlotAfterUnknown,
+        CancellationToken ct)
+    {
+        await runtimeService.TryAdvanceOperationAsync(
+            new AdvanceOperationStateRequest(
+                OperationId: operation.OperationId,
+                TargetState: targetState,
+                ExpectedVersion: operation.Version,
+                ExpectedAuthorityEpoch: operation.AuthorityEpoch,
+                StatusDetail: detail,
+                RequiresRecoveryConfirmation: requiresRecoveryConfirmation),
+            ct).ConfigureAwait(false);
+
+        if (releaseActiveSlotAfterUnknown && targetState == InstrumentOperationState.Unknown)
+        {
+            await runtimeService.ReleaseActiveOperationSlotAsync(operation.InstrumentId, operation.OperationId, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static (Guid OperationGuid, Guid DeviceCommandGuid, string OperationId, string DeviceCommandId) DeriveAutoZeroIdentifiers(string? idempotencyKey)
     {
         if (string.IsNullOrWhiteSpace(idempotencyKey))
         {
-            var opId = Guid.NewGuid().ToString("D");
-            return (opId, $"autozero-{opId}");
+            var opId = Guid.NewGuid();
+            var opText = opId.ToString("D");
+            return (opId, opId, opText, opText);
         }
 
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"flowpilot-autozero:{idempotencyKey}"));
-        var deterministicGuid = new Guid(hash.AsSpan(0, 16));
-        return (deterministicGuid.ToString("D"), $"autozero-{idempotencyKey}");
+        var opHash = SHA256.HashData(Encoding.UTF8.GetBytes($"flowpilot-autozero:{idempotencyKey}"));
+        var cmdHash = SHA256.HashData(Encoding.UTF8.GetBytes($"flowpilot-autozero-cmd:{idempotencyKey}"));
+        var deterministicOpId = new Guid(opHash.AsSpan(0, 16));
+        var deterministicCmdId = new Guid(cmdHash.AsSpan(0, 16));
+        return (deterministicOpId, deterministicCmdId, deterministicOpId.ToString("D"), deterministicCmdId.ToString("D"));
     }
 
     private static IResult AutoZeroConflict(

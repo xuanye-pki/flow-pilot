@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type Ref } from 'react';
+import { useId, useState, type FocusEventHandler, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Box,
@@ -98,11 +98,14 @@ export interface FormUnitInputProps<U extends string = string> {
   unitAriaLabel?: string;
   unitWidth?: number;
   disabled?: boolean;
+  required?: boolean;
   integer?: boolean;
   positive?: boolean;
   allowNegative?: boolean;
   min?: number;
   max?: number;
+  onFocus?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
+  onBlur?: FocusEventHandler<HTMLInputElement | HTMLTextAreaElement>;
   inputRef?: Ref<HTMLInputElement | HTMLTextAreaElement>;
   unitInputRef?: Ref<HTMLElement>;
   error?: boolean | string;
@@ -122,11 +125,14 @@ export function FormUnitInput<U extends string = string>({
   unitAriaLabel,
   unitWidth = 104,
   disabled,
+  required,
   integer,
   positive,
   allowNegative,
   min,
   max,
+  onFocus,
+  onBlur,
   inputRef,
   unitInputRef,
   error,
@@ -137,11 +143,15 @@ export function FormUnitInput<U extends string = string>({
   const autoId = useId();
   const inputId = id ?? autoId;
   const errorId = `${inputId}-error`;
+  const [editing, setEditing] = useState(false);
+  const [visited, setVisited] = useState(false);
+  const [composing, setComposing] = useState(false);
   const rawValue = typeof value === 'string' ? value : String(value);
+  // Keep validation state in sync with FormNumberInput so blur/IME errors render once on FormField.
   const localError = resolveNumberDraftError(
     rawValue,
-    { integer, positive, allowNegative, min, max },
-    { editing: true, disabled },
+    { integer, positive, allowNegative, min, max, required },
+    { editing, visited, composing, disabled },
   );
   const effectiveError = typeof error === 'string' && error.trim() ? error : error === true ? true : localError;
   const errorMessage = typeof effectiveError === 'string' && effectiveError.trim() ? effectiveError : undefined;
@@ -150,6 +160,7 @@ export function FormUnitInput<U extends string = string>({
     <FormField
       label={label}
       htmlFor={inputId}
+      required={required}
       disabled={disabled}
       tooltip={tooltip}
       error={effectiveError}
@@ -165,7 +176,20 @@ export function FormUnitInput<U extends string = string>({
             value={rawValue}
             onValueChange={onValueChange}
             onCommit={onCommit}
+            onFocus={(event) => {
+              setEditing(true);
+              onFocus?.(event);
+            }}
+            onBlur={(event) => {
+              setEditing(false);
+              setVisited(true);
+              setComposing(false);
+              onBlur?.(event);
+            }}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
             disabled={disabled}
+            required={required}
             integer={integer}
             positive={positive}
             allowNegative={allowNegative}

@@ -5,7 +5,7 @@ import type { SampleTemplate } from './methodSampleTemplate';
 export type SampleColumnDisplay = components['schemas']['MethodSampleColumnDisplay'];
 export type SampleTableDisplay = components['schemas']['MethodSampleTableDisplay'];
 
-const fixedDisplayIds = new Set(['sampleId', 'type', 'description', 'comments', 'concentration', 'factor']);
+const fixedDisplayIds = new Set(['sampleId', 'type', 'description', 'concentration', 'factor']);
 const decimalDisplayRules = { allowScientificNotation: true };
 type DisplayColumn = { id: string; custom?: boolean; numeric?: boolean; required?: boolean };
 
@@ -72,10 +72,17 @@ export function displaySampleNumber(raw: string, preference?: SampleColumnDispla
 
 // Deliberately removing/changing a column cannot leave a stale preference behind.
 // Its draft undo restores the original template and its display together.
-export function reconcileSampleTableDisplay(template: SampleTemplate): SampleTemplate {
+export function reconcileSampleTableDisplay(
+  template: SampleTemplate,
+  options?: { allowConcentration?: boolean; hasFactor?: boolean },
+): SampleTemplate {
   if (!template.display) return template;
+  const allowConcentration = options?.allowConcentration ?? true;
+  const hasFactor = options?.hasFactor ?? true;
   const columns = new Map(template.columns.map((column) => [column.id, column]));
   const preferences = template.display.columns.flatMap((item) => {
+    if (item.columnId === 'concentration' && !allowConcentration) return [];
+    if (item.columnId === 'factor' && !hasFactor) return [];
     if (fixedDisplayIds.has(item.columnId)) return [item];
     const column = columns.get(item.columnId);
     if (!column) return [];

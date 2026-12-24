@@ -40,6 +40,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
     private long _syncedAuthorityEpoch = 1;
     private long _epochUpdateSequence;
     private Contracts.DeviceHardwareIdentity? _hardwareIdentity;
+    private HashSet<string> _boundCapabilities = new(StringComparer.Ordinal);
     private bool _hasConnectedBefore;
     private bool _requiresReconciliation;
     private bool _requiresOperatorConfirmation;
@@ -717,6 +718,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                         hello.HardwareIdentity.FirmwareVersion,
                         hello.HardwareIdentity.HardwareVersion)
                     : null;
+                _boundCapabilities = new HashSet<string>(hello.Capabilities, StringComparer.Ordinal);
 
                 if (hello.StatusSnapshot is not null)
                 {
@@ -905,6 +907,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                 {
                     _activeControl = null;
                     _boundAccessSessionId = null;
+                    _boundCapabilities.Clear();
                     _canAcceptNewOrdinaryWork = false;
                     _hostCanExecuteNewScan = false;
                     _requiresReconciliation = true;
@@ -1244,6 +1247,20 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
 
         lock (_stateLock)
         {
+            if (!string.Equals(request.ActionType, "AutoZero", StringComparison.Ordinal) ||
+                !string.Equals(request.ActionVersion, "v1", StringComparison.Ordinal))
+            {
+                return new Contracts.DeviceCommandDispatchResult(
+                    request.OperationId,
+                    request.DeviceCommandId,
+                    Contracts.DeviceCommandStatus.Rejected,
+                    _boundHostGeneration,
+                    _boundConnectionGeneration,
+                    Contracts.DeviceOperationState.NotExecuted,
+                    0,
+                    $"Unsupported action '{request.ActionType}.{request.ActionVersion}'. Only 'AutoZero.v1' is supported.");
+            }
+
             if (_activeControl is null || _activeSpectrum is null || !_canAcceptNewOrdinaryWork)
             {
                 return new Contracts.DeviceCommandDispatchResult(
@@ -1255,6 +1272,19 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
                     Contracts.DeviceOperationState.NotExecuted,
                     0,
                     _lastGateReason ?? "New ordinary acceptance is currently closed.");
+            }
+
+            if (!_boundCapabilities.Contains("AutoZero.v1"))
+            {
+                return new Contracts.DeviceCommandDispatchResult(
+                    request.OperationId,
+                    request.DeviceCommandId,
+                    Contracts.DeviceCommandStatus.Rejected,
+                    _boundHostGeneration,
+                    _boundConnectionGeneration,
+                    Contracts.DeviceOperationState.NotExecuted,
+                    0,
+                    "Connected DeviceHost does not advertise required capability 'AutoZero.v1'.");
             }
 
             if (!string.IsNullOrWhiteSpace(_activeOperationId))

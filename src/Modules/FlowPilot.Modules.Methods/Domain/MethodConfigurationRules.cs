@@ -44,7 +44,7 @@ internal static class MethodConfigurationRules
         MethodPeltierRules.Validate(configuration, issues);
         MethodFluidicRules.Validate(configuration, issues);
         var preparedConcentrations = MethodSamplePreparationRules.EffectiveConcentrations(configuration, issues);
-        MethodSampleTemplateRules.Validate(configuration, issues);
+        MethodSampleTemplateRules.Validate(configuration, issues, draftOnly);
         MethodProcessingRules.Validate(configuration, issues);
         if (configuration is ScanMethodConfiguration scan)
         {

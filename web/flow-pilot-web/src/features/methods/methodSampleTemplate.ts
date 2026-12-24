@@ -4,12 +4,279 @@ import type { components } from '../../infrastructure/http/generated/schema';
 export type SampleTemplate = components['schemas']['MethodSampleTemplate'];
 export type SampleRow = components['schemas']['MethodSampleTemplateRow'];
 export type SampleColumn = components['schemas']['MethodSampleTemplateColumn'];
+export type SampleTableFormatSettings = components['schemas']['MethodSampleTableFormatSettings'];
+export type SampleDefaultVolumes = components['schemas']['MethodSampleDefaultVolumes'];
+export type SampleDefaultVolumeKey = keyof SampleDefaultVolumes;
+export type SampleDesignMode = 'Replicates' | 'Measurements';
+export type SampleSequenceOrder = 'BySample' | 'ByReplicate';
+export type NonQuantPreparationMode =
+  | 'None'
+  | 'Factor'
+  | 'Dilution'
+  | 'DissolvedSolid'
+  | 'DissolvedAndDilution'
+  | 'SubstrateConcentration';
 export type SamplePreparationMode = 'Concentration' | 'DissolvedSolid' | 'DissolvedAndDilution';
 export const samplePreparationLabels: Record<SamplePreparationMode, string> = {
   get Concentration() { return i18n.t('methods:sampleTemplate.preparation.Concentration'); },
   get DissolvedSolid() { return i18n.t('methods:sampleTemplate.preparation.DissolvedSolid'); },
   get DissolvedAndDilution() { return i18n.t('methods:sampleTemplate.preparation.DissolvedAndDilution'); },
 };
+export const nonQuantPreparationLabels: Record<NonQuantPreparationMode, string> = {
+  get None() { return i18n.t('methods:sampleTemplate.preparation.None'); },
+  get Factor() { return i18n.t('methods:sampleTemplate.preparation.Factor'); },
+  get Dilution() { return i18n.t('methods:sampleTemplate.preparation.Dilution'); },
+  get DissolvedSolid() { return i18n.t('methods:sampleTemplate.preparation.DissolvedSolid'); },
+  get DissolvedAndDilution() { return i18n.t('methods:sampleTemplate.preparation.DissolvedAndDilution'); },
+  get SubstrateConcentration() { return i18n.t('methods:sampleTemplate.preparation.SubstrateConcentration'); },
+};
+
+export function nonQuantPreparationOptions(methodType: string): NonQuantPreparationMode[] {
+  if (methodType === 'TimeDrive') return ['None', 'Dilution', 'SubstrateConcentration'];
+  return ['Factor', 'None', 'Dilution', 'DissolvedSolid', 'DissolvedAndDilution'];
+}
+
+export function defaultVolumeKeys(mode: string | null | undefined): SampleDefaultVolumeKey[] {
+  switch (mode) {
+    case 'Dilution': return ['aliquotVolumeMl', 'finalVolumeMl'];
+    case 'DissolvedSolid': return ['preparationVolumeMl'];
+    case 'DissolvedAndDilution': return ['preparationVolumeMl', 'aliquotVolumeMl', 'finalVolumeMl'];
+    case 'SubstrateConcentration': return ['startingVolumeMl', 'addedVolumeMl'];
+    default: return [];
+  }
+}
+
+export type SamplePreparationColumnId =
+  | 'weightMg'
+  | 'preparationVolumeMl'
+  | 'aliquotVolumeMl'
+  | 'finalVolumeMl'
+  | 'substrateConcentration'
+  | 'startingVolumeMl'
+  | 'addedVolumeMl';
+
+export function defaultPreparationForMethod(methodType: string): string {
+  if (isQuant(methodType)) return 'Concentration';
+  if (methodType === 'TimeDrive') return 'None';
+  return 'Factor';
+}
+
+export function effectiveSamplePreparationMode(methodType: string, mode?: string | null): string {
+  return mode ?? defaultPreparationForMethod(methodType);
+}
+
+export function samplePreparationInputIds(mode?: string | null): SamplePreparationColumnId[] {
+  switch (mode) {
+    case 'Dilution': return ['aliquotVolumeMl', 'finalVolumeMl'];
+    case 'DissolvedSolid': return ['weightMg', 'preparationVolumeMl'];
+    case 'DissolvedAndDilution': return ['weightMg', 'preparationVolumeMl', 'aliquotVolumeMl', 'finalVolumeMl'];
+    case 'SubstrateConcentration': return ['substrateConcentration', 'startingVolumeMl', 'addedVolumeMl'];
+    default: return [];
+  }
+}
+
+export function sampleFactorVisible(methodType: string, mode?: string | null): boolean {
+  // Backend ValidateDisplay rejects factor display preferences for Quant and TimeDrive.
+  if (isQuant(methodType) || methodType === 'TimeDrive') return false;
+  const effective = effectiveSamplePreparationMode(methodType, mode);
+  return effective === 'Factor' || effective === 'Dilution' || isDerivedPreparation(effective);
+}
+
+export function sampleConcentrationVisible(methodType: string, mode?: string | null): boolean {
+  return isQuant(methodType) || isDerivedPreparation(mode);
+}
+
+export function isMultiSampleTemplate(template: SampleTemplate | null | undefined): boolean {
+  if (!template) return false;
+  if (template.rows.length > 1) return true;
+  if (template.replicatesPerSample != null && template.replicatesPerSample > 1) return true;
+  const fmt = template.formatSettings;
+  if (fmt && (fmt.controlAtStart === true || fmt.controlAtEnd === true || fmt.controlEveryRows != null)) return true;
+  return template.rows.some((row) => row.type === 'Control');
+}
+
+export function nextSampleId(rows: readonly SampleRow[], prefix: string): string {
+  const used = new Set(rows.map((row) => row.sampleId.trim()));
+  let counter = 1;
+  while (used.has(`${prefix}${counter}`)) counter++;
+  return `${prefix}${counter}`;
+}
+
+export function arrangeSampleRows(
+  baseRows: readonly SampleRow[],
+  options: {
+    replicates: number;
+    sequenceOrder: SampleSequenceOrder;
+    controlAtStart: boolean;
+    controlEveryRows: number | null;
+    controlAtEnd: boolean;
+    defaultVolumes?: SampleDefaultVolumes | null;
+    previousVolumes?: SampleDefaultVolumes | null;
+    preparationMode?: string | null;
+    applyRowVolumes?: boolean;
+  },
+  makeId: (slotKey: string) => string = () => crypto.randomUUID(),
+): {
+  rows: SampleRow[];
+  added: number;
+  removed: number;
+  removedRowIds: string[];
+  overwrittenVolumeRows: string[];
+} {
+  const groups = new Map<string, SampleRow[]>();
+  const groupOrder: string[] = [];
+  for (const row of baseRows) {
+    const key = sampleGroupId(row);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else {
+      groups.set(key, [row]);
+      groupOrder.push(key);
+    }
+  }
+
+  const keptIds = new Set<string>();
+  const blocks: SampleRow[][] = groupOrder.map((key) => {
+    const group = groups.get(key)!;
+    const anchor = group[0]!;
+    const count = isRepeatable(anchor.type) ? options.replicates : 1;
+    const block: SampleRow[] = [];
+    for (let i = 0; i < count; i++) {
+      const existing = group[i];
+      if (existing) {
+        keptIds.add(existing.id);
+        block.push(existing);
+      } else {
+        block.push({
+          ...anchor,
+          id: makeId(`rep:${key}:${i}`),
+          groupId: key,
+          cell: undefined,
+          values: { ...anchor.values },
+        });
+      }
+    }
+    return block;
+  });
+
+  const ordered = blocks.flat();
+  if (options.sequenceOrder === 'ByReplicate') {
+    const repeatableEntries: Array<{ row: SampleRow; repeat: number; order: number }> = [];
+    const seen = new Map<string, number>();
+    let order = 0;
+    for (const row of ordered) {
+      if (!isRepeatable(row.type)) continue;
+      const key = sampleGroupId(row);
+      const repeat = (seen.get(key) ?? 0) + 1;
+      seen.set(key, repeat);
+      repeatableEntries.push({ row, repeat, order: order++ });
+    }
+    repeatableEntries.sort((a, b) => a.repeat - b.repeat || a.order - b.order);
+    let idx = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      if (isRepeatable(ordered[i]!.type)) ordered[i] = repeatableEntries[idx++]!.row;
+    }
+  }
+
+  const usedNames = new Set(ordered.map((r) => r.sampleId.trim()));
+  let controlCounter = 1;
+  const makeControlRow = (slotKey: string): SampleRow => {
+    while (usedNames.has(`Control ${controlCounter}`)) controlCounter++;
+    const sampleId = `Control ${controlCounter++}`;
+    usedNames.add(sampleId);
+    const id = makeId(slotKey);
+    return {
+      id,
+      groupId: null,
+      sampleId,
+      type: 'Control',
+      description: '',
+      comments: '',
+      concentration: null,
+      factor: '1',
+      values: {},
+    };
+  };
+
+  const result: SampleRow[] = [];
+  if (options.controlAtStart && ordered.length && ordered[0]!.type !== 'Control') {
+    result.push(makeControlRow('ctrl:start'));
+  }
+  const every = options.controlEveryRows;
+  ordered.forEach((row, i) => {
+    if (
+      i > 0 &&
+      every !== null &&
+      Number.isInteger(every) &&
+      every >= 1 &&
+      every <= 999 &&
+      i % every === 0 &&
+      row.type !== 'Control' &&
+      ordered[i - 1]!.type !== 'Control'
+    ) {
+      result.push(makeControlRow(`ctrl:every:${i}`));
+    }
+    result.push(row);
+  });
+  if (options.controlAtEnd && ordered.length && result.at(-1)?.type !== 'Control') {
+    result.push(makeControlRow('ctrl:end'));
+  }
+
+  const volKeys = defaultVolumeKeys(options.preparationMode);
+  const overwrittenVolumeRows: string[] = [];
+  const nextVolumes = options.defaultVolumes ?? {};
+  const prevVolumes = options.previousVolumes ?? {};
+
+  const finalRows = options.applyRowVolumes && volKeys.length > 0
+    ? result.map((row) => {
+      let prep = row.dissolvedSolid;
+      let changed = false;
+      let overwritten = false;
+      for (const key of volKeys) {
+        const val = nextVolumes[key];
+        if (val == null || !Number.isFinite(val) || val <= 0) continue;
+        const text = String(val);
+        const prevDefault = prevVolumes[key];
+        if (key === 'preparationVolumeMl') {
+          const current = prep?.preparationVolumeMl;
+          if (!current || (prevDefault !== val && current !== text)) {
+            if (current && current !== text) overwritten = true;
+            prep = { weightMg: prep?.weightMg ?? null, preparationVolumeMl: text, ...(prep?.dilution ? { dilution: prep.dilution } : {}) };
+            changed = true;
+          }
+        } else if (key === 'aliquotVolumeMl' || key === 'finalVolumeMl') {
+          const current = prep?.dilution?.[key];
+          if (!current || (prevDefault !== val && current !== text)) {
+            if (current && current !== text) overwritten = true;
+            prep = {
+              weightMg: prep?.weightMg ?? null,
+              preparationVolumeMl: prep?.preparationVolumeMl ?? null,
+              dilution: {
+                aliquotVolumeMl: key === 'aliquotVolumeMl' ? text : (prep?.dilution?.aliquotVolumeMl ?? null),
+                finalVolumeMl: key === 'finalVolumeMl' ? text : (prep?.dilution?.finalVolumeMl ?? null),
+              },
+            };
+            changed = true;
+          }
+        }
+      }
+      if (overwritten) overwrittenVolumeRows.push(row.id);
+      return changed ? { ...row, dissolvedSolid: prep } : row;
+    })
+    : result;
+
+  const removedRowIds = baseRows.filter((row) => !keptIds.has(row.id)).map((row) => row.id);
+  const baseIds = new Set(baseRows.map((row) => row.id));
+  const added = finalRows.filter((row) => !baseIds.has(row.id)).length;
+
+  return {
+    rows: finalRows,
+    added,
+    removed: removedRowIds.length,
+    removedRowIds,
+    overwrittenVolumeRows,
+  };
+}
 export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
 export const dissolvedSolidUnit = 'mg/mL';
 export const samplePreparationCopyUnavailable = i18n.t('methods:sampleTemplate.copyUnavailable');
@@ -203,11 +470,25 @@ const knownRowFields: ReadonlySet<string> = new Set([
   'cell', 'targetTemperatureCOverride', 'autoSampler', 'sipper',
 ] satisfies (keyof SampleRow)[]);
 
-function hasKnownResizeShape(template: SampleTemplate, manual: boolean) {
+function hasKnownResizeShape(template: SampleTemplate, prepared: boolean) {
   return Object.keys(template).every(key => key === 'rows' || key === 'columns' || key === 'display' || key === 'replicatesPerSample' ||
-    manual && key === 'preparationMode') &&
+    key === 'formatSettings' || prepared && key === 'preparationMode') &&
     template.rows.every(row => Object.keys(row).every(key => knownRowFields.has(key) ||
-      manual && key === 'dissolvedSolid' && row.dissolvedSolid == null));
+      prepared && key === 'dissolvedSolid'));
+}
+
+export function canGrowPreparedSampleGroups(template: SampleTemplate | null | undefined, methodType: string) {
+  const mode = template?.preparationMode;
+  if (!template || !mode || !hasKnownResizeShape(template, true)) return false;
+  if (isQuant(methodType)) {
+    if (isDerivedPreparation(mode)) return true;
+    if (!isCleanManualConcentration(template) || !Array.isArray(template.columns)) return false;
+    const columnIds = new Set(template.columns.map(column => column.id));
+    return template.rows.every(row => validManualResizeRow(row) &&
+      Object.keys(row.values).every(id => columnIds.has(id)));
+  }
+  return nonQuantPreparationOptions(methodType).some(option => option === mode) &&
+    template.rows.every(row => row.dissolvedSolid == null);
 }
 
 export const manualSampleResizeUnavailable = i18n.t('methods:sampleTemplate.manualResizeUnavailable');
@@ -215,13 +496,17 @@ export const manualSampleResizeUnavailable = i18n.t('methods:sampleTemplate.manu
 export function canResizeCleanManualSampleGroups(template: SampleTemplate | null | undefined, methodType: string) {
   if (!isQuant(methodType) || !isCleanManualConcentration(template) || !Array.isArray(template.columns) ||
       template.columns.length || template.display != null || !hasKnownResizeShape(template, true)) return false;
+  return template.rows.every(row => validManualResizeRow(row) && !Object.keys(row.values).length);
+}
+
+function validManualResizeRow(row: SampleRow) {
   // Saved ordinary rows use canonical UUIDs; do not treat a casing alias as a second group.
   const canonicalUuid = (id: unknown) => validTemplateUuid(id) && id === id.toLowerCase();
-  return template.rows.every(row => canonicalUuid(row.id) && (row.groupId == null || canonicalUuid(row.groupId)) &&
+  return canonicalUuid(row.id) && (row.groupId == null || canonicalUuid(row.groupId)) &&
     SAMPLE_TYPES.some(type => row.type === type) && typeof row.sampleId === 'string' &&
     row.sampleId.trim() !== '' && row.sampleId.length <= 160 && !row.sampleId.includes('\0') &&
-    row.values != null && typeof row.values === 'object' && !Array.isArray(row.values) && !Object.keys(row.values).length &&
-    row.cell == null && row.targetTemperatureCOverride == null && row.autoSampler == null && row.sipper == null);
+    row.values != null && typeof row.values === 'object' && !Array.isArray(row.values) &&
+    row.cell == null && row.targetTemperatureCOverride == null && row.autoSampler == null && row.sipper == null;
 }
 
 type SampleGroupResizePlan =
@@ -234,16 +519,17 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number,
   if (!Number.isInteger(desired) || desired < 1 || desired > MAX_SAMPLE_GROUP_COUNT)
     return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeInvalidRange') };
 
-  const manual = template.preparationMode === 'Concentration';
-  if (hasSamplePreparation(template) && !canResizeCleanManualSampleGroups(template, methodType))
-    return { kind: 'invalid', message: manual ? i18n.t('methods:sampleTemplate.manualResizeUnavailable') : i18n.t('methods:sampleTemplate.resizePreparationUnsupported') };
-
   const groupIds = ordinarySampleGroups(template.rows);
-  if (desired === groupIds.size) return { kind: 'noop' };
-
-  // Methods owns editable templates only. Do not guess how unfamiliar runtime or protected row data should be rewritten.
-  if (!manual && !hasKnownResizeShape(template, false))
+  const prepared = hasSamplePreparation(template);
+  if (prepared) {
+    if (!canGrowPreparedSampleGroups(template, methodType))
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizePreparationUnsupported') };
+    if (desired < groupIds.size && !canResizeCleanManualSampleGroups(template, methodType))
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizePreparationShrink') };
+  } else if (!hasKnownResizeShape(template, false)) {
     return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeUnsupportedShape') };
+  }
+  if (desired === groupIds.size) return { kind: 'noop' };
 
   const names = new Map<string, string>();
   const ids = new Set<string>();
@@ -262,18 +548,20 @@ export function planSampleGroupResize(template: SampleTemplate, desired: number,
   if (desired > groupIds.size) {
     const name = sampleNameSequence(template.rows);
     const added = Array.from({ length: desired - groupIds.size }, () => newSampleRow(name()));
-    if (manual) {
+    const count = prepared && validReplicateCount(template.replicatesPerSample)
+      ? template.replicatesPerSample : defaultReplicateSize(template, methodType);
+    if (count > 1 && template.rows.length + count * added.length > MAX_REPLICATE_TEMPLATE_ROWS)
+      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeReplicateCapacity') };
+    const newRows = added.flatMap(row => newReplicateRows(row, count));
+    if (prepared) {
       const used = new Set(template.rows.flatMap(row => [row.id, sampleGroupId(row)]));
-      for (const { id } of added) {
+      for (const { id } of newRows) {
         if (!validTemplateUuid(id) || id !== id.toLowerCase() || used.has(id))
           return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeUniqueIdFailed') };
         used.add(id);
       }
     }
-    const count = defaultReplicateSize(template, methodType);
-    if (count > 1 && template.rows.length + count * added.length > MAX_REPLICATE_TEMPLATE_ROWS)
-      return { kind: 'invalid', message: i18n.t('methods:sampleTemplate.resizeReplicateCapacity') };
-    return { kind: 'grow', template: { ...template, rows: [...template.rows, ...added.flatMap(row => newReplicateRows(row, count))] }, lastId: added.at(-1)!.id };
+    return { kind: 'grow', template: { ...template, rows: [...template.rows, ...newRows] }, lastId: added.at(-1)!.id };
   }
 
   const tail = new Set([...groupIds].slice(desired));

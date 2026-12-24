@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -198,5 +199,150 @@ describe('ScanDataCollectionSection', () => {
     expect(screen.getByText('Cycle interval must exceed the estimated scan time.')).toBeInTheDocument();
     expect(screen.getByText('Data interval adjusted from 0.2 to 0.4 nm')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Scan estimate' })).toHaveTextContent('3 cycles · Est. total: ≥ 50.0 s');
+  });
+
+  it('preserves empty, 0, negative, decimal, out-of-range, and scientific drafts across typing and blur without silent rewriting', async () => {
+    const user = userEvent.setup();
+    function StatefulSection() {
+      const [fields, setFields] = useState<MethodFormFields>(() =>
+        makeFields({ cycleCountInput: '2', cycleMode: 'Timed', cycleIntervalInput: '30' }),
+      );
+      return (
+        <ScanDataCollectionSection
+          fields={fields}
+          capabilities={capabilities}
+          preview={null}
+          fieldErrors={{}}
+          readOnly={false}
+          setField={(key, value) => setFields((prev) => ({ ...prev, [key]: value }))}
+          inputRef={() => () => undefined}
+        />
+      );
+    }
+
+    render(<StatefulSection />);
+    const start = screen.getByRole<HTMLInputElement>('textbox', { name: 'Start Wavelength' });
+    const interval = screen.getByRole<HTMLInputElement>('textbox', { name: 'Data Interval' });
+    const cycleCount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Cycle Count' });
+    const cycleInterval = screen.getByRole<HTMLInputElement>('textbox', { name: 'Cycle Interval' });
+
+    // Start wavelength: empty requires on blur; 0 / negative / out-of-range / decimal / scientific.
+    await user.clear(start);
+    expect(start).toHaveValue('');
+    expect(start).not.toHaveAttribute('aria-invalid');
+    await user.tab();
+    expect(start).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a number.');
+
+    await user.clear(start);
+    await user.type(start, '0');
+    expect(start).toHaveValue('0');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value greater than or equal to 190.');
+
+    await user.clear(start);
+    await user.type(start, '-10');
+    expect(start).toHaveValue('-10');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value greater than or equal to 190.');
+
+    await user.clear(start);
+    await user.type(start, '1200');
+    expect(start).toHaveValue('1200');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value less than or equal to 1100.');
+
+    await user.clear(start);
+    await user.type(start, '250.50');
+    expect(start).toHaveValue('250.50');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Speed-linked data interval enforces minIntervalNm=0.2 and maxIntervalNm=10 for speed 480.
+    await user.clear(interval);
+    await user.type(interval, '0.1');
+    expect(interval).toHaveValue('0.1');
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a value greater than or equal to 0.2.');
+    await user.clear(interval);
+    await user.type(interval, '0.50');
+    expect(interval).toHaveValue('0.50');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Cycle interval is required when timed, preserves incomplete draft until blur, and shows a single alert.
+    await user.clear(cycleInterval);
+    await user.type(cycleInterval, '0.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.tab();
+    expect(cycleInterval).toHaveValue('0.');
+    const ciAlerts = screen.getAllByRole('alert');
+    expect(ciAlerts).toHaveLength(1);
+    expect(ciAlerts[0]).toHaveTextContent('Enter a complete number.');
+    expect(cycleInterval).toHaveAttribute('aria-describedby', ciAlerts[0].id);
+
+    // Cycle count preserves 0/negative/decimal instead of clamping silently to 1.
+    await user.clear(cycleCount);
+    await user.type(cycleCount, '0');
+    expect(cycleCount).toHaveValue('0');
+    expect(screen.getByText('Enter a value greater than or equal to 1.')).toBeInTheDocument();
+    await user.clear(cycleCount);
+    await user.type(cycleCount, '2.5');
+    expect(cycleCount).toHaveValue('2.5');
+    expect(screen.getByText('Enter an integer.')).toBeInTheDocument();
+  });
+
+  it('does not treat scientific notation as matching a discrete offline interval option', () => {
+    renderSection({
+      fields: {
+        scanSpeedCode: 480,
+        intervalInput: '1e0',
+      },
+      referenceProfile: {
+        targetModel: 'Lambda 365+',
+        defaults: {
+          startWavelengthNm: 600,
+          endWavelengthNm: 400,
+          intervalNm: 1,
+          speedNmPerMin: 480,
+          measurementMode: 'Absorbance',
+          slitBandwidthNm: 1,
+          uvLampEnabled: true,
+          visibleLampEnabled: true,
+          lampSwitchWavelengthNm: 319.2,
+        },
+        linearCellChangerSlotCounts: [8],
+        minLampSwitchWavelengthNm: 290,
+        maxLampSwitchWavelengthNm: 370,
+        slits: [1, 2],
+        speeds: [{ speedNmPerMin: 480, minIntervalNm: 0.1, maxIntervalNm: 10, intervalsNm: [0.5, 1] }],
+      },
+    });
+
+    const intervalSelect = screen.getByRole('combobox', { name: 'Data Interval' });
+    expect(intervalSelect).not.toHaveTextContent('1.00 nm');
+    expect(screen.getByRole('combobox', { name: 'Slit Width' })).toHaveTextContent('2.0 nm');
+  });
+
+  it('disables all interactive fields in readOnly mode and displays lamps off status when both lamps are off', () => {
+    renderSection({
+      readOnly: true,
+      fields: {
+        uvLampEnabled: false,
+        visibleLampEnabled: false,
+        cycleCountInput: '3',
+        cycleMode: 'Timed',
+        cycleIntervalInput: '1e2',
+      },
+    });
+
+    expect(screen.getByText('Off')).toBeInTheDocument();
+    expect(screen.getByText('No lamps enabled; switch wavelength is inactive')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Start Wavelength' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'End Wavelength' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Scan Speed' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('textbox', { name: 'Data Interval' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Slit Width' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('switch', { name: 'UV Lamp (Deuterium)' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Visible Lamp (Tungsten)' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Lamp Changeover Wavelength' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Cycle Count' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Cycle Interval' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Cycle Interval unit' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

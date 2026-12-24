@@ -22,7 +22,7 @@ describe('method conflict field comparison', () => {
       },
     };
     const template = base.configuration.sampleTemplate!;
-    const ids = ['sampleId', 'type', 'description', 'factor', 'comments'];
+    const ids = ['sampleId', 'type', 'description', 'factor'];
     const defaults = ids.map(columnId => ({ columnId }));
     const capabilities = { speeds: [], measurementModes: [] } as unknown as Lambda35PeakCapabilities;
     const compare = (remote: typeof template, local: typeof template, original = template) => {
@@ -32,19 +32,20 @@ describe('method conflict field comparison', () => {
       return buildConflictComparisonRows(initial, server, working, capabilities).filter(row => row.hasDiff);
     };
     expect(compare(
-      { ...template, display: { columns: [...defaults.slice(0, 4), { columnId: 'comments', hidden: true }] } },
+      { ...template, display: { columns: defaults.map(item => item.columnId === 'description'
+        ? { ...item, hidden: true } : item) } },
       { ...template, display: { columns: defaults.map(item => item.columnId === 'factor'
         ? { ...item, precisionMode: 'DecimalPlaces', digits: 2 } : item) } },
     )).toMatchObject([
+      { key: 'sampleDisplay.description.Format', baseValue: 'Visible', serverValue: 'Hidden', workingValue: 'Visible',
+        serverChanged: true, workingChanged: false },
       { key: 'sampleDisplay.factor.Format', baseValue: 'Visible · Automatic (raw)', serverValue: 'Visible · Automatic (raw)',
         workingValue: 'Visible · 2 decimal places', serverChanged: false, workingChanged: true },
-      { key: 'sampleDisplay.comments.Format', baseValue: 'Visible', serverValue: 'Hidden', workingValue: 'Visible',
-        serverChanged: true, workingChanged: false },
     ]);
     expect(compare({ ...template, display: { columns: defaults.map(item => ({
       ...item, hidden: false, precisionMode: null, digits: null,
     })) } }, template)).toEqual([]);
-    expect(compare({ ...template, display: { columns: [defaults[0]!, defaults[1]!, defaults[4]!, defaults[2]!, defaults[3]!] } },
+    expect(compare({ ...template, display: { columns: [defaults[0]!, defaults[1]!, defaults[3]!, defaults[2]!] } },
       template).map(row => row.key)).toEqual(['sampleDisplay.order']);
     const custom = { id: '39e63ffe-3b1a-4aee-b131-3e56d0062152', name: '浓度 2', kind: 'DataEntry',
       fieldType: 'Number', required: false, unit: 'mg/mL', choices: [] };

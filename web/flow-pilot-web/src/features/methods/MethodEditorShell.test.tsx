@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { TransportError } from '../../infrastructure/http/apiError';
+import { ApiError, TransportError } from '../../infrastructure/http/apiError';
 import type { AutoZeroInstrumentResponse } from '../instruments/instrumentApi';
 import type { AcquisitionRecord } from '../measurement/acquisitionTypes';
 import type {
@@ -350,5 +350,103 @@ describe('MethodEditorWorkspace Step 4 shell', () => {
     await user.click(screen.getByRole('button', { name: 'Start acquisition (F5)' }));
     await waitFor(() => expect(onStartAcquisition).toHaveBeenCalledTimes(2));
     expect(api.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks standalone Start acquisition for multi-sample, replicate, or control templates without degrading', async () => {
+    const rowA = {
+      id: '11111111-1111-4111-8111-111111111111', groupId: null, sampleId: 'A', type: 'Sample',
+      description: '', comments: '', concentration: null, factor: '1', values: {},
+    };
+    const rowB = {
+      id: '22222222-2222-4222-8222-222222222222', groupId: null, sampleId: 'B', type: 'Sample',
+      description: '', comments: '', concentration: null, factor: '1', values: {},
+    };
+    const base = makeDetail();
+    const { onStartAcquisition } = setupWorkspace({
+      initial: {
+        ...base,
+        configuration: { ...base.configuration, sampleTemplate: { rows: [rowA, rowB], columns: [] } },
+      },
+    });
+    await screen.findByRole('heading', { name: 'UV Scan A' });
+    const startBtn = screen.getByRole('button', { name: 'Start acquisition (F5)' });
+    expect(startBtn).toBeDisabled();
+    expect(onStartAcquisition).not.toHaveBeenCalled();
+  });
+
+  it('surfaces server MultiSampleAcquisitionNotSupported error clearly', async () => {
+    const user = userEvent.setup();
+    setupWorkspace({
+      onStartAcquisition: async () => {
+        throw new ApiError(400, 'MultiSampleAcquisitionNotSupported', 'Multi-sample scan is not supported');
+      },
+    });
+    await screen.findByRole('heading', { name: 'UV Scan A' });
+    await user.click(screen.getByRole('button', { name: 'Start acquisition (F5)' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('MultiSampleAcquisitionNotSupported');
+    expect(alert).toHaveTextContent('Multi-sample scan is not supported');
+  });
+
+  it('displays operationId for AutoZero 202 pending and guards stale responses after instrument switch', async () => {
+    const user = userEvent.setup();
+    let resolveAutoZero!: (value: AutoZeroInstrumentResponse) => void;
+    const onAutoZero = vi.fn(() => new Promise<AutoZeroInstrumentResponse>((resolve) => {
+      resolveAutoZero = resolve;
+    }));
+    const detail = makeDetail();
+    const api: MethodApiClient = {
+      getCapabilities: vi.fn(async () => capabilities),
+      list: vi.fn(async () => []),
+      create: vi.fn(),
+      getMethod: vi.fn(async () => structuredClone(detail)),
+      saveDraft: vi.fn(),
+      validate: vi.fn(),
+      publish: vi.fn(),
+      listRevisions: vi.fn(async () => []),
+      getRevision: vi.fn(),
+    };
+    const controller = createMethodEditorController(detail.methodId, api);
+    const queryClient = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MethodEditorWorkspace
+          controller={controller}
+          instrumentId="inst-A"
+          instrumentReadiness={makeReadyReadiness()}
+          onAutoZero={onAutoZero}
+          onOpenRevision={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'UV Scan A' });
+    await user.click(screen.getByRole('button', { name: 'AutoZero' }));
+    expect(onAutoZero).toHaveBeenCalledWith(expect.objectContaining({ instrumentId: 'inst-A' }));
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MethodEditorWorkspace
+          controller={controller}
+          instrumentId="inst-B"
+          instrumentReadiness={makeReadyReadiness()}
+          onAutoZero={onAutoZero}
+          onOpenRevision={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    resolveAutoZero({
+      operationId: 'op-stale-42',
+      deviceCommandId: 'cmd-42',
+      mode: 'Percent100',
+      status: 'Accepted',
+      executionState: 'InFlight',
+      detail: null,
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('op-stale-42');
+    expect(alert).toHaveTextContent(/previous instrument or session/i);
+    expect(alert).not.toHaveTextContent(/completed/i);
   });
 });

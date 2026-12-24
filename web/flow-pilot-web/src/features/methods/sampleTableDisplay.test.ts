@@ -22,12 +22,25 @@ function makeTable(): SampleTemplate {
 }
 
 describe('sample table presentation', () => {
+  it('removes obsolete preparation preferences without altering sample data', () => {
+    const template = makeTable();
+    template.display!.columns.push({ columnId: 'concentration' }, { columnId: 'factor' });
+    const next = reconcileSampleTableDisplay(template, { allowConcentration: false, hasFactor: false });
+    expect(next.display).toEqual(makeTable().display);
+    expect(next.rows).toBe(template.rows);
+    const diluted = { ...next, preparationMode: 'Dilution' };
+    const columns = samplePasteColumns(diluted, false, true);
+    expect(columns.filter(c => c.preparation).map(c => c.id)).toEqual(['aliquotVolumeMl', 'finalVolumeMl']);
+    const plan = planSamplePaste(diluted, '4', columns, { rowId: next.rows[0]!.id, columnId: 'aliquotVolumeMl' });
+    expect(plan.issues).toHaveLength(1);
+  });
+
   it('projects exact column identities and does not hide required columns or gather undefined data', () => {
     const template = makeTable();
     const definitions = samplePasteColumns(template, false, true, [1, 2]);
     const before = JSON.stringify(template);
     expect(projectSampleColumns(definitions, template.display).map(({ id }) => id)).toEqual([
-      'sampleId', 'cell', numericId, 'type', 'factor', 'comments', textId,
+      'sampleId', 'cell', numericId, 'type', 'factor', textId,
     ]);
     expect(displaySampleNumber(template.rows[0]!.values[numericId]!, template.display!.columns[1])).toBe('0.03');
     expect(displaySampleNumber('', template.display!.columns[1])).toBe('');
