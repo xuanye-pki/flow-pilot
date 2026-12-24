@@ -1,9 +1,9 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useLayoutEffect, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { RecordedSourcePage, RecordedSpectrumPreviewPorts, ReferencePin } from './RecordedSpectrumPreview';
@@ -111,7 +111,7 @@ export function ProcessingReferenceField({ params, ports, onPin, error }: {
       data-processing-field="parameters.referenceAcquisitionId" onClick={() => { setBrowsing(true); loadPage(0); }}>Browse saved references</Button>}
     {browsing && <>
       {page?.sources.length ? <>
-        <TextField select size="small" label="Saved reference spectrum" value={chosen} disabled={loading} sx={formControlSx}
+        <FormTextField select size="small" label="Saved reference spectrum" value={chosen} disabled={loading} sx={formControlSx}
           slotProps={{ select: { SelectDisplayProps: { tabIndex: 0, 'data-processing-field': 'parameters.referenceAcquisitionId' } as React.HTMLAttributes<HTMLDivElement> } }}
           onChange={event => inspect(event.target.value)}>
           <MenuItem value="" disabled>Select…</MenuItem>
@@ -123,7 +123,7 @@ export function ProcessingReferenceField({ params, ports, onPin, error }: {
               </Typography>
             </span> : caption}
           </MenuItem>)}
-        </TextField>
+        </FormTextField>
         <Button size="small" variant="outlined" disabled={loading || !candidate || candidate.referenceAcquisitionId !== chosen}
           onClick={() => {
             if (pending.current || !candidate || candidate.referenceAcquisitionId !== chosen) return;

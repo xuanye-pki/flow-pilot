@@ -212,6 +212,7 @@ export function ScanDataCollectionSection({
           </Box>
 
           <FormSegmented
+            compactSymbols
             label={t('dataCollection.ordinateMode')}
             inputRef={inputRef('measurementMode')}
             disabled={readOnly}

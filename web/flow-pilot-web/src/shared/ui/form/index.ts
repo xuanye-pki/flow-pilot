@@ -1,3 +1,5 @@
+export { FormTextField } from './FormTextField';
+export { FormGrid, FormRow, FormSection } from '../forms/FormLayout';
 export { FormField, FormSectionCard, FormCardGrid } from './FormField';
 export type { FormFieldProps, FormSectionCardProps, FormCardGridProps } from './FormField';
 export { FormInput } from './FormInput';

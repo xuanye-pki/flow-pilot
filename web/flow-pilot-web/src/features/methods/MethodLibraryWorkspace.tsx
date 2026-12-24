@@ -1,3 +1,4 @@
+import { FormTextField } from '../../shared/ui/form';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { setCustomNativeDragPreview } from '@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview';
 import { pointerOutsideOfPreview } from '@atlaskit/pragmatic-drag-and-drop/element/pointer-outside-of-preview';
@@ -6,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { getActiveLocale, i18n } from '../../shared/i18n';
 import {
   Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Menu, MenuItem, Stack,
-  Divider, InputAdornment, ListSubheader, Snackbar, TextField, Typography,
+  Divider, InputAdornment, ListSubheader, Snackbar, Typography,
 } from '@mui/material';
 import {
   ArrowDownToLine, Check, CheckCircle2, ChevronDown, ChevronRight, FolderCheck, ChevronsDownUp, ChevronsUpDown, Copy, Ellipsis, Folder, FolderInput, FolderOpen,
@@ -944,17 +945,17 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><PanelLeft size={16} /></IconButton>}
               <Stack component="search" direction="row" sx={{ gap: 0.75, alignItems: 'center', flex: '1 1 400px', minWidth: 0,
                 '@container (max-width: 640px)': { flexBasis: 364 }, '@container (max-width: 430px)': { flexBasis: 300 } }}>
-                <TextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel'), spellCheck: false },
+                <FormTextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel'), spellCheck: false },
                   input: { startAdornment: <InputAdornment position="start"><Search size={14} /></InputAdornment> } }}
                   placeholder={t('library.searchExample')} size="small" value={search}
                   onChange={(event) => { setSearch(event.target.value); setPage(0); }}
                   sx={{ ...compactControl, flex: '1 1 130px', minWidth: 0, maxWidth: 230 }} />
-                <TextField select size="small" value={type} sx={{ ...compactControl, width: 146, flexShrink: 0, '@container (max-width: 640px)': { width: 124 } }}
+                <FormTextField select size="small" value={type} sx={{ ...compactControl, width: 146, flexShrink: 0, '@container (max-width: 640px)': { width: 124 } }}
                   slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.methodTypeFilter') } }} onChange={(event) => { setType(event.target.value); setPage(0); }}>
                   <MenuItem value="">{t('library.allTypes')}</MenuItem>
                   {Object.entries(methodTypeLabels).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-                </TextField>
-                <TextField select size="small" value={status} sx={{ ...compactControl, width: 122, flexShrink: 0, '@container (max-width: 640px)': { width: 108 } }}
+                </FormTextField>
+                <FormTextField select size="small" value={status} sx={{ ...compactControl, width: 122, flexShrink: 0, '@container (max-width: 640px)': { width: 108 } }}
                   slotProps={{ select: { displayEmpty: true, 'aria-label': t('library.statusFilter') } }} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
                   <MenuItem value="">{t('library.allStatuses')}</MenuItem>
                   <ListSubheader>{t('library.methodStatus')}</ListSubheader>
@@ -964,7 +965,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                   <MenuItem value="unpublished">{t('library.unpublished')}</MenuItem>
                   <MenuItem value="published">{t('library.publishedFilter')}</MenuItem>
                   <MenuItem value="modified">{t('library.modifiedSincePublication')}</MenuItem>
-                </TextField>
+                </FormTextField>
               </Stack>
               <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 0.75 }}>
                 <Button variant="contained" startIcon={<Plus size={14} />} sx={toolbarButton} disabled={!ready} onClick={() => begin()}>{t('library.newMethod')}</Button>
@@ -1194,7 +1195,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             <Typography variant="caption" color="text.secondary">{t('library.moveMethodHint')}</Typography>
           </>}
           {operation.kind === 'moveFolder' && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{operation.folder.name}</Typography>}
-          {wantsName && <TextField required label={t('library.folderNameLabel')} value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
+          {wantsName && <FormTextField required label={t('library.folderNameLabel')} value={folderName} autoFocus onChange={(event) => setFolderName(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />}
           {actionError && <Alert severity="error">{actionError}</Alert>}
           {wantsDestination && picker()}

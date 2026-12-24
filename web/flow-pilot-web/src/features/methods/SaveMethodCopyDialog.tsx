@@ -1,7 +1,8 @@
+import { FormTextField } from '../../shared/ui/form';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
-import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import type { MethodApiClient, WavelengthScanMethodDetail } from './methodApi';
 import type { FolderId } from './methodFolderPreferences';
@@ -131,9 +132,9 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
             ? <Typography role="status" variant="caption">{t('dialogs.saveCopy.checkingSource')}</Typography>
             : sourceFolder.isError && <Alert severity="error"
               action={<Button onClick={() => void sourceFolder.refetch()}>{t('dialogs.saveCopy.retryCheck')}</Button>}>{t('dialogs.saveCopy.checkSourceFailed')}</Alert>}
-        <TextField label={t('dialogs.saveCopy.nameLabel')} autoFocus fullWidth size="small" required value={name}
+        <FormTextField label={t('dialogs.saveCopy.nameLabel')} autoFocus fullWidth size="small" required value={name}
           disabled={busy} onChange={event => setName(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
-        <TextField label={t('dialogs.saveCopy.descriptionLabel')} fullWidth size="small" multiline rows={3} value={description}
+        <FormTextField label={t('dialogs.saveCopy.descriptionLabel')} fullWidth size="small" multiline rows={3} value={description}
           disabled={busy} onChange={event => setDescription(event.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
         <Typography variant="body2" color="text.secondary">
           {t('dialogs.saveCopy.sourceSummary', { code: detail.methodCode, version: detail.draftVersion })}

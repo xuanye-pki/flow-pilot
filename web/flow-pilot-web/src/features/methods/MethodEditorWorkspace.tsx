@@ -39,8 +39,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { spacing, typography } from '../../shared/tokens/designTokens';
-import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
-import { FormCardGrid, FormInput, FormSectionCard } from '../../shared/ui/form';
+import { FormCardGrid, FormGrid, FormInput, FormSection, FormSectionCard } from '../../shared/ui/form';
 import { PanelToggle, ResizeGroup, ResizeHandle, useWorkspacePanels } from '../../shared/ui/layout/ResizePanels';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';

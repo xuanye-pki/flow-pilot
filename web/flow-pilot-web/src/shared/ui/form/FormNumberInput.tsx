@@ -1,8 +1,8 @@
 import { useId, useState, type CompositionEventHandler, type FocusEventHandler, type InputHTMLAttributes, type KeyboardEventHandler, type ReactNode, type Ref } from 'react';
-import { Box, Stack, Typography, type SxProps, type Theme } from '@mui/material';
-import { AlertCircle } from 'lucide-react';
+import { type SxProps, type Theme } from '@mui/material';
 import { i18n } from '../../i18n';
 import { numberIssueText, parseNumberDraft, type NumberRules } from '../inputs/numberDraft';
+import { FormField } from './FormField';
 import { FormInput } from './FormInput';
 
 export interface NumberDraftValidationOptions {
@@ -218,22 +218,8 @@ export function FormNumberInput({
   }
 
   return (
-    <Box sx={[{ display: 'flex', flexDirection: 'column', minWidth: 0 }, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}>
+    <FormField error={effectiveErrorMessage} errorId={errorId} sx={sx}>
       {input}
-      {effectiveErrorMessage && (
-        <Stack
-          id={errorId}
-          role="alert"
-          direction="row"
-          spacing={0.5}
-          sx={{ alignItems: 'center', color: 'var(--wb-danger)', mt: 0.25 }}
-        >
-          <AlertCircle size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
-          <Typography variant="caption" sx={{ color: 'inherit', fontWeight: 500 }}>
-            {effectiveErrorMessage}
-          </Typography>
-        </Stack>
-      )}
-    </Box>
+    </FormField>
   );
 }

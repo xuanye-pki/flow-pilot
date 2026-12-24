@@ -11,7 +11,7 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
-import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
+import { FormField, FormGrid, FormSection } from '../../shared/ui/form';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import { formControlSx } from '../../shared/ui/forms/formStyles';
 import { activeRateFields, changeTimeUnit, durationInUnit, editDuration, rateTime, readRateWindow, readTimeSchedule, scheduledBoundary, scheduledTime,

@@ -1,8 +1,9 @@
+import { FormField, FormSegmented, FormTextField } from '../../shared/ui/form';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel,
-  FormLabel, IconButton, List, ListItemButton, Radio, RadioGroup, Stack, TextField, ToggleButton,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
+  IconButton, List, ListItemButton, Radio, RadioGroup, Stack, ToggleButton,
   ToggleButtonGroup, Typography,
 } from '@mui/material';
 import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
@@ -165,31 +166,25 @@ export function NewMethodDialog({
       </DialogContent> : <DialogContent dividers sx={{ display: 'flex', gap: 2, overflow: 'hidden' }}>
         <Stack spacing={1.5} sx={{ flex: '0 0 46%', minWidth: 0, minHeight: 0 }}>
           {mode === 'blank' ? <>
-            <Stack spacing={0.5}>
-              <Typography id="new-method-model-label" variant="subtitle2">{t('dialogs.newMethod.modelLabel')}</Typography>
-              <ToggleButtonGroup aria-labelledby="new-method-model-label" exclusive size="small" value={model}
-                onChange={(_, selection: typeof model | null) => {
-                  if (!selection) return;
-                  setModel(selection);
-                  if (methodType === 'ThermalDenaturation' && !supportsOfflineThermal(selection)) setMethodType('Scan');
-                }}
-                sx={{ '& .MuiToggleButton-root': { flex: 1, lineHeight: 1.3, px: 0.5 },
-                  '& .MuiToggleButton-root.Mui-selected': { color: 'primary.main', bgcolor: 'action.selected' } }}>
-                {scanModels.map(item => <ToggleButton key={item} value={item}>{item}</ToggleButton>)}
-              </ToggleButtonGroup>
-            </Stack>
-            <FormControl>
-              <FormLabel id="new-method-type-label">{t('dialogs.newMethod.typeLabel')}</FormLabel>
+            <FormSegmented<typeof model>
+              label={t('dialogs.newMethod.modelLabel')} value={model}
+              options={scanModels.map(item => ({ value: item, label: item }))}
+              onChange={selection => {
+                setModel(selection);
+                if (methodType === 'ThermalDenaturation' && !supportsOfflineThermal(selection)) setMethodType('Scan');
+              }}
+            />
+            <FormField label={t('dialogs.newMethod.typeLabel')} labelId="new-method-type-label">
               <RadioGroup aria-labelledby="new-method-type-label" value={methodType}
                 onChange={(_, value) => { if (value === 'Scan' || value === 'WavelengthProgram' || value === 'TimeDrive' || value === 'ScanningQuant' || value === 'WavelengthQuant' || (value === 'ThermalDenaturation' && supportsOfflineThermal(model))) setMethodType(value); }}
-                sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5, mt: 0.5 }}>
+                sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 0.5 }}>
                 {Object.entries(methodTypeLabels).map(([type, label]) => (
                   <FormControlLabel key={type} value={type} control={<Radio size="small" />} disabled={type !== 'Scan' && type !== 'WavelengthProgram' && type !== 'TimeDrive' && type !== 'ScanningQuant' && type !== 'WavelengthQuant' && (type !== 'ThermalDenaturation' || !supportsOfflineThermal(model))} label={label}
                     sx={{ m: 0, pr: 1, border: 1, borderColor: 'divider', borderRadius: 1,
                       ...(type === methodType && { bgcolor: 'action.selected', borderColor: 'primary.main', color: 'primary.main' }) }} />
                 ))}
               </RadioGroup>
-            </FormControl>
+            </FormField>
             {(methodType !== 'Scan' || model !== nativeScanModel) && <Typography variant="caption" color="text.secondary">
               {t('dialogs.newMethod.offlineCombinationNote', { type: methodTypeLabels[methodType] })}
             </Typography>}
@@ -197,7 +192,7 @@ export function NewMethodDialog({
               {t('dialogs.newMethod.noThermalNote', { model })}
             </Typography>}
           </> : <>
-            <TextField label={t('dialogs.newMethod.searchSource')} size="small" value={sourceSearch}
+            <FormTextField label={t('dialogs.newMethod.searchSource')} size="small" value={sourceSearch}
               onChange={event => {
                 if (event.target.value.trim() !== queryText) {
                   clonePageFocus.current = null;
@@ -266,12 +261,12 @@ export function NewMethodDialog({
           </>}
         </Stack>
         <Stack spacing={1} sx={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-          <TextField label={t('dialogs.newMethod.nameLabel')} name="name" autoFocus required={cloning} fullWidth size="small"
+          <FormTextField label={t('dialogs.newMethod.nameLabel')} name="name" autoFocus required={cloning} fullWidth size="small"
             value={name} placeholder={cloning ? undefined : suggestedName}
             onFocus={event => { if (!cloning && blankName === undefined) event.target.select(); }}
             onChange={event => (cloning ? setCloneName : setBlankName)(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 200 } }} />
-          <TextField label={t('dialogs.newMethod.descriptionLabel')} fullWidth size="small" multiline rows={2}
+          <FormTextField label={t('dialogs.newMethod.descriptionLabel')} fullWidth size="small" multiline rows={2}
             value={description} onChange={event => (cloning ? setCloneDescription : setBlankDescription)(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 1000 } }} />
           {hasFolders && <StagedMethodFolder enabled={stageFolder} name={newFolderName}

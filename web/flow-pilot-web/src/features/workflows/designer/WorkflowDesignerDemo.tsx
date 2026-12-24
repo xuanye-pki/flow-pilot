@@ -1,6 +1,7 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, TextField, Typography, useMediaQuery,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, FormGroup, FormLabel, MenuItem, Stack, Tab, Tabs, Typography, useMediaQuery,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, CircleDashed, CheckSquare2, ClipboardList, Download, FlaskConical, Plus, RefreshCw, ScanLine } from 'lucide-react';
@@ -83,10 +84,10 @@ function PublishedFormulas({ document, onClose }: { document: WorkflowDocument; 
         <DialogContent dividers>
           <Stack spacing={2}>
             {error && <Alert severity="error">{error}</Alert>}
-            {revisions?.length ? <TextField select size="small" label={t('designer.published.selectLabel')} value={revisionId}
+            {revisions?.length ? <FormTextField select size="small" label={t('designer.published.selectLabel')} value={revisionId}
               onChange={event => { setError(''); setRevisionId(event.target.value); }}>
               {revisions.map(item => <MenuItem key={item.revisionId} value={item.revisionId}>V{item.revisionNumber}</MenuItem>)}
-            </TextField> : revisions && <Typography>{t('designer.published.empty')}</Typography>}
+            </FormTextField> : revisions && <Typography>{t('designer.published.empty')}</Typography>}
             {!error && (!revisions || (revisionId && revisionId !== revision?.revisionId)) && <Typography role="status">{t('designer.published.loading')}</Typography>}
             {revision?.revisionId === revisionId && revision.plan.steps.flatMap(step => {
               const snapshot = step.processing?.processingConfigSnapshot;
@@ -306,11 +307,11 @@ function NodeInspector({
           <Button variant="contained" onClick={onEditFormula}>{t('designer.inspector.editSteps')}</Button>
         </Stack>
       )}
-      <TextField data-field="title" label={t('designer.inspector.nodeTitle')} value={step.title} onChange={(event) => onUpdate({ ...step, title: event.target.value })} />
+      <FormTextField data-field="title" label={t('designer.inspector.nodeTitle')} value={step.title} onChange={(event) => onUpdate({ ...step, title: event.target.value })} />
 
       {step.typeId === 'manual.confirm' && (
         <>
-          <TextField
+          <FormTextField
             select
             data-field="role" label={t('designer.inspector.confirmationRole')}
             value={step.config.role ?? 'preparation'}
@@ -321,8 +322,8 @@ function NodeInspector({
           >
             <MenuItem value="preparation">{t('designer.inspector.rolePreparation')}</MenuItem>
             <MenuItem value="review">{t('designer.inspector.roleReview')}</MenuItem>
-          </TextField>
-          <TextField
+          </FormTextField>
+          <FormTextField
             data-field="instruction" label={t('designer.inspector.instruction')}
             multiline
             minRows={2}
@@ -334,7 +335,7 @@ function NodeInspector({
 
       {step.typeId === 'measurement.scan' && (
         <>
-          <TextField
+          <FormTextField
             select
             data-field="methodRevisionId" label={t('designer.inspector.methodLabel')}
             value={step.config.methodRevisionId ?? ''}
@@ -360,7 +361,7 @@ function NodeInspector({
                 {rev.methodName} · V{rev.revisionNumber} ({rev.parameters.startWavelengthNm}→{rev.parameters.endWavelengthNm} nm · {rev.resultUnit})
               </MenuItem>
             ))}
-          </TextField>
+          </FormTextField>
           {selectedMethod && (
             <Box sx={{ p: 1, bgcolor: 'action.hover', borderRadius: '2px' }}>
               <Typography variant="caption" component="div" color="text.secondary">
@@ -381,7 +382,7 @@ function NodeInspector({
 
       {step.typeId === 'processing.scientific' && legacy && (
         <>
-          <TextField
+          <FormTextField
             select
             data-field="configId" label={t('designer.inspector.configLabel')}
             value={legacy.configId ?? ''}
@@ -400,8 +401,8 @@ function NodeInspector({
                 {cfg.displayName} ({cfg.outputUnit})
               </MenuItem>
             ))}
-          </TextField>
-          <TextField
+          </FormTextField>
+          <FormTextField
             type="text"
             data-field="pathlengthMm" label={t('designer.inspector.pathlengthLabel')}
             value={pathlengthDraft}
@@ -434,14 +435,14 @@ function NodeInspector({
               </Stack>
             </Stack>
           ) : (
-            <TextField fullWidth select label={t('designer.inspector.inputLabel', { label: inputPort.label })} value={boundSourceIds[0] ?? ''}
+            <FormTextField fullWidth select label={t('designer.inspector.inputLabel', { label: inputPort.label })} value={boundSourceIds[0] ?? ''}
               slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true, open: !!changingSource,
                 onOpen: () => setChangingSource(true), onClose: () => setChangingSource(false) } }}
               onChange={(event) => onBindSingle(event.target.value)}>
               <MenuItem value="">{t('designer.inspector.unbound')}</MenuItem>
               {boundSourceIds[0] && !boundSource && <MenuItem disabled value={boundSourceIds[0]}>{t('designer.inspector.sourceUnavailable', { id: boundSourceIds[0] })}</MenuItem>}
               {sources.map(node => <MenuItem key={node.id} value={node.id}>{sourceName(node)}</MenuItem>)}
-            </TextField>
+            </FormTextField>
           )}
         </Box>
       )}
@@ -479,7 +480,7 @@ function NodeInspector({
 
       <Typography variant="h3" sx={{ borderTop: 1, borderColor: 'divider', pt: 1 }}>{t('designer.inspector.controlFlow')}</Typography>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-        <TextField
+        <FormTextField
           fullWidth
           label={t('designer.inspector.predecessor')}
           value={incomingSource ? (incomingSource.title || incomingSource.id) : t('designer.inspector.noPredecessor')}
@@ -493,7 +494,7 @@ function NodeInspector({
       </Stack>
 
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-        <TextField
+        <FormTextField
           select
           fullWidth
           data-field="control" label={t('designer.inspector.successor')}
@@ -504,7 +505,7 @@ function NodeInspector({
           {connectableTargets.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
-        </TextField>
+        </FormTextField>
         {currentNextId && (
           <Button size="small" variant="outlined" onClick={() => onSetControlNext('')} sx={{ flexShrink: 0 }}>
             {t('designer.inspector.disconnectSuccessor')}
@@ -513,7 +514,7 @@ function NodeInspector({
       </Stack>
 
       {insertableAfterNodes.length > 0 && (
-        <TextField
+        <FormTextField
           select
           label={t('designer.inspector.insertAfter')}
           value=""
@@ -526,7 +527,7 @@ function NodeInspector({
           {insertableAfterNodes.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
-        </TextField>
+        </FormTextField>
       )}
 
       {linearPosition !== null && (
@@ -580,10 +581,10 @@ function EdgeInspector({
         <Typography variant="h3">{t('designer.edgeInspector.title')}</Typography>
         <Typography variant="caption" color="text.secondary">{sourceTitle} → {targetTitle}</Typography>
       </Box>
-      <TextField label={t('designer.edgeInspector.sourceNode')} value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
-      <TextField label={t('designer.edgeInspector.targetNode')} value={targetTitle} slotProps={{ input: { readOnly: true } }} />
+      <FormTextField label={t('designer.edgeInspector.sourceNode')} value={sourceTitle} slotProps={{ input: { readOnly: true } }} />
+      <FormTextField label={t('designer.edgeInspector.targetNode')} value={targetTitle} slotProps={{ input: { readOnly: true } }} />
       {unattachedNodes.length > 0 && (
-        <TextField
+        <FormTextField
           select
           label={t('designer.edgeInspector.insertBetween')}
           value=""
@@ -596,7 +597,7 @@ function EdgeInspector({
           {unattachedNodes.map((node) => (
             <MenuItem key={node.id} value={node.id}>{node.title || node.id}</MenuItem>
           ))}
-        </TextField>
+        </FormTextField>
       )}
       <Button color="error" variant="outlined" sx={{ alignSelf: 'start' }} onClick={onRemoveEdge}>
         {t('designer.edgeInspector.deleteEdge')}
@@ -988,7 +989,7 @@ export function WorkflowDesigner({ document, visible = true }: { document: Workf
                     onInsertBetween={(nodeId) => document.insertNodeAfter(nodeId, selectedEdge.source)}
                     onRemoveEdge={() => document.removeEdge(selectedEdge.id)}
                   />
-                : <TextField data-field="title" fullWidth label={t('designer.panel.workflowTitle')} value={title}
+                : <FormTextField data-field="title" fullWidth label={t('designer.panel.workflowTitle')} value={title}
                     onChange={(event) => store.setState({ title: event.target.value })} />)}
             {tab === 1 && <Box component="pre" sx={{ m: 0, ...typography.code, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {definitionJson}

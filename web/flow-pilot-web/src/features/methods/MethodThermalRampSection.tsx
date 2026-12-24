@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
-import { FormSection } from '../../shared/ui/forms/FormLayout';
+import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { FormTextField, FormSection } from '../../shared/ui/form';
 import {
   appendThermalStage, maxThermalStages, readThermalDraft, thermalColumns, thermalCurve, thermalStagePath,
   type ThermalDraftRow, type ThermalField, type ThermalStage,
@@ -53,7 +53,7 @@ export function MethodThermalRampSection({ rows, storedStages, onChange, fieldEr
                     const path = thermalStagePath(index, field);
                     return (
                       <TableCell key={field}>
-                        <TextField fullWidth size="small" value={row[field]}
+                        <FormTextField fullWidth size="small" value={row[field]}
                           inputRef={inputRef(row.id, field)} error={Boolean(fieldErrors[path]) || localErrorPaths.has(path)}
                           slotProps={{ htmlInput: {
                             'aria-label': t('thermalRamp.stageFieldAria', { index: index + 1, label, unit: units ? ` (${units})` : '' }),

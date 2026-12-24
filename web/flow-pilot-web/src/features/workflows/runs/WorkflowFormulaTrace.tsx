@@ -1,3 +1,4 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useId, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -12,7 +13,6 @@ import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -224,7 +224,7 @@ export function WorkflowFormulaTraceDialog({ client, run, initialResult, onClose
       {revision.isError && <TraceError error={revision.error} title={t('trace.loadNodesError')}
         retry={() => void revision.refetch()} />}
       {revision.isSuccess && nodes.length === 0 && results.length === 0 && <Typography>{t('trace.noNodes')}</Typography>}
-      {(nodes.length > 0 || results.length > 0) && <TextField id={selectorId} select label={t('trace.targetLabel')}
+      {(nodes.length > 0 || results.length > 0) && <FormTextField id={selectorId} select label={t('trace.targetLabel')}
         value={node || result ? selection : ''}
         slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
         onChange={(event) => setSelected(event.target.value)}>
@@ -242,7 +242,7 @@ export function WorkflowFormulaTraceDialog({ client, run, initialResult, onClose
             })}
           </option>)}
         </optgroup>}
-      </TextField>}
+      </FormTextField>}
       {(result || (node && !revision.isError)) && (trace.isError ?
         <TraceError error={trace.error} title={t('trace.traceUnavailable')} retry={() => void trace.refetch()} /> :
         trace.isPending ? <Typography role="status">{t('trace.loadingTrace')}</Typography> :

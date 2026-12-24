@@ -5,7 +5,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import { FormGrid } from '../../../shared/ui/forms/FormLayout';
+import { FormGrid } from '../../../shared/ui/form';
 import { SearchSelect, type SelectOption } from '../../../shared/ui/inputs/SearchSelect';
 
 const instrumentTypes: readonly SelectOption<'mid-range' | 'high-end'>[] = [

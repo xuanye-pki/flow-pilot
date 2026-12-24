@@ -5,10 +5,8 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { FormGrid } from '../../shared/ui/forms/FormLayout';
+import { FormGrid, FormSegmented } from '../../shared/ui/form';
 import { IntegerInput, NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import type { MethodScanPreview } from './methodApi';
@@ -71,14 +69,14 @@ export function ScanCycleSection({ fields, preview, setField, inputRef, feedback
             inputRef={inputRef(cyclePaths.count)} onChange={(value) => setField('cycleCountInput', value)}
             {...feedback(cyclePaths.count)} />
         </Box>
-        {multiple && <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-          <Typography variant="body2">{t('scanCycle.cycleMode')}</Typography>
-          <ToggleButtonGroup size="small" color="primary" exclusive aria-label={t('scanCycle.cycleMode')} value={fields.cycleMode}
-            onChange={(_, mode) => { if (mode === 'Immediate' || mode === 'Timed') setField('cycleMode', mode); }}>
-            <ToggleButton ref={inputRef(cyclePaths.mode)} value="Immediate">{t('scanCycle.immediate')}</ToggleButton>
-            <ToggleButton value="Timed">{t('scanCycle.timed')}</ToggleButton>
-          </ToggleButtonGroup>
-        </Stack>}
+        {multiple && <FormSegmented<'Immediate' | 'Timed'>
+          label={t('scanCycle.cycleMode')} value={fields.cycleMode} inputRef={inputRef(cyclePaths.mode)}
+          onChange={mode => setField('cycleMode', mode)}
+          options={[
+            { value: 'Immediate', label: t('scanCycle.immediate') },
+            { value: 'Timed', label: t('scanCycle.timed') },
+          ]}
+        />}
         {timed && <>
           <NumberInput label={t('scanCycle.cycleInterval')} required min={1} value={fields.cycleIntervalInput}
             inputRef={inputRef(cyclePaths.interval)} onChange={(value) => setField('cycleIntervalInput', value)}

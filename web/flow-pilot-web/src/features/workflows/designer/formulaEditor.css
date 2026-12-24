@@ -130,8 +130,8 @@
 .equation-registration .MuiCheckbox-root { padding: 2px; }
 .equation-helper { display: grid; gap: 4px; padding: 8px; margin-bottom: 8px; border: 1px dashed var(--eq-line); border-radius: 2px; background: var(--eq-hover); }
 .equation-helper-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.equation-helper-fields > .MuiTextField-root:first-child { flex: 1 1 130px; }
-.equation-helper-fields > .MuiTextField-root:nth-child(2) { width: 80px; }
+.equation-helper-fields > .wb-field:first-child { flex: 1 1 130px; }
+.equation-helper-fields > .wb-field:nth-child(2) { width: 80px; }
 .equation-helper-fields .MuiInputBase-input { padding: 5px 7px; }
 .equation-paper .equation-signature { padding: 5px 8px; border-inline-start: 2px solid var(--eq-info); background: var(--eq-hover); }
 .equation-paper .equation-completions { flex-shrink: 0; max-height: 10rem; overflow: auto; border: 1px solid var(--eq-line); }

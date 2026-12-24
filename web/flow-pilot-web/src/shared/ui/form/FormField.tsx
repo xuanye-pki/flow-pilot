@@ -1,10 +1,24 @@
-import type { ReactNode } from 'react';
-import { Box, IconButton, Paper, Stack, Tooltip, Typography, type SxProps, type Theme } from '@mui/material';
-import { AlertCircle, HelpCircle } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
+import { Box, IconButton, Paper, FormLabel, FormHelperText, Tooltip, Typography, type SxProps, type Theme } from '@mui/material';
+import { HelpCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { FormRow } from '../forms/FormLayout';
+import { formSizes } from '../forms/formStyles';
+
+interface ControlAttributes {
+  id: string;
+  'aria-describedby'?: string;
+  'aria-invalid'?: true;
+  'aria-busy'?: true;
+}
 
 export interface FormFieldProps {
-  label: string;
+  id?: string;
+  label?: ReactNode;
+  helperText?: ReactNode;
+  warning?: ReactNode;
+  pending?: ReactNode;
+  layout?: 'vertical' | 'horizontal';
   htmlFor?: string;
   labelId?: string;
   required?: boolean;
@@ -15,13 +29,18 @@ export interface FormFieldProps {
   errorId?: string;
   hint?: string;
   hintId?: string;
-  children: ReactNode;
+  children: ReactNode | ((attributes: ControlAttributes) => ReactNode);
   sx?: SxProps<Theme>;
 }
 
 export function FormField({
+  id,
   label,
   htmlFor,
+  helperText,
+  warning,
+  pending,
+  layout,
   labelId,
   required,
   disabled,
@@ -35,97 +54,84 @@ export function FormField({
   sx,
 }: FormFieldProps) {
   const { t } = useTranslation('common');
+  const generatedId = useId();
+  const controlId = id ?? htmlFor ?? generatedId;
+  const target = htmlFor ?? (typeof children === 'function' && !labelId ? controlId : undefined);
   const hasError = Boolean(error);
   const errorMessage = typeof error === 'string' && error.trim() ? error : undefined;
-  const labelClassName = [
-    'wb-field-label',
-    hasError ? 'is-error' : '',
-    disabled ? 'is-disabled' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  return (
-    <Box className="wb-field" sx={sx}>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 1,
-          minHeight: 18,
-        }}
-      >
-        <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
-          {htmlFor ? (
-            <Box component="label" id={labelId} htmlFor={htmlFor} className={labelClassName}>
-              <span>{label}</span>
-              {required && (
-                <Box component="span" aria-hidden="true" sx={{ color: 'var(--wb-danger)', fontWeight: 600 }}>
-                  *
-                </Box>
-              )}
-            </Box>
-          ) : (
-            <Box component="span" id={labelId} className={labelClassName} sx={{ cursor: 'default' }}>
-              <span>{label}</span>
-              {required && (
-                <Box component="span" aria-hidden="true" sx={{ color: 'var(--wb-danger)', fontWeight: 600 }}>
-                  *
-                </Box>
-              )}
-            </Box>
-          )}
-          {tooltip && (
-            <Tooltip title={tooltip} placement="top">
-              <IconButton
-                size="small"
-                type="button"
-                aria-label={t('form.aboutLabel', { label })}
-                sx={{ p: 0.125, width: 18, height: 18, color: 'var(--wb-muted)' }}
-              >
-                <HelpCircle size={13} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Box>
-        {meta !== undefined && (
-          <Box
-            className="tabular-nums"
-            sx={{
-              fontSize: 12,
-              lineHeight: '16px',
-              color: 'var(--wb-muted)',
-              flexShrink: 0,
-            }}
-          >
-            {meta}
-          </Box>
+  const message = errorMessage ?? helperText ?? hint;
+  const hasFeedback = Boolean(message || warning || pending);
+  const feedbackId = (errorMessage ? errorId : hintId) ?? `${controlId}-help`;
+  const header = label == null ? null : (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 1,
+        minHeight: 18,
+      }}
+    >
+      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+        <FormLabel component={target ? 'label' : 'span'} id={labelId} htmlFor={target}
+          error={hasError} disabled={disabled} required={required}
+          sx={{ cursor: target && !disabled ? 'pointer' : 'default' }}>
+          {label}
+        </FormLabel>
+        {tooltip && (
+          <Tooltip title={tooltip} placement="top">
+            <IconButton
+              size="small"
+              type="button"
+              aria-label={t('form.aboutLabel', { label })}
+              sx={{ p: 0.125, width: 18, height: 18, color: 'var(--wb-muted)' }}
+            >
+              <HelpCircle size={13} />
+            </IconButton>
+          </Tooltip>
         )}
       </Box>
-
-      {children}
-
-      {errorMessage && (
-        <Stack
-          id={errorId}
-          role="alert"
-          direction="row"
-          spacing={0.5}
-          sx={{ alignItems: 'center', color: 'var(--wb-danger)', mt: 0.25 }}
+      {meta !== undefined && (
+        <Box
+          className="tabular-nums"
+          sx={{
+            fontSize: 12,
+            lineHeight: '16px',
+            color: 'var(--wb-muted)',
+            flexShrink: 0,
+          }}
         >
-          <AlertCircle size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
-          <Typography variant="caption" sx={{ color: 'inherit', fontWeight: 500 }}>
-            {errorMessage}
-          </Typography>
-        </Stack>
+          {meta}
+        </Box>
       )}
-
-      {!errorMessage && hint && (
-        <Typography id={hintId} variant="caption" color="text.secondary" sx={{ mt: 0.25 }}>
-          {hint}
-        </Typography>
+    </Box>
+  );
+  const content = (
+    <>
+      {typeof children === 'function' ? children({
+        id: controlId,
+        'aria-describedby': hasFeedback ? feedbackId : undefined,
+        'aria-invalid': hasError || undefined,
+        'aria-busy': pending ? true : undefined,
+      }) : children}
+      {hasFeedback && (
+        <FormHelperText component="div" id={feedbackId} error={hasError} disabled={disabled}
+          role={hasError ? 'alert' : undefined} sx={{ mt: 0 }}>
+          {message}
+          {warning && <Box sx={{ color: 'warning.main' }}>{warning}</Box>}
+          {pending && <div role="status">{pending}</div>}
+        </FormHelperText>
       )}
+    </>
+  );
+  const fieldStyle = (theme: Theme) => ({
+    display: 'flex', flexDirection: 'column', minWidth: 0, gap: `${formSizes(theme).labelGap}px`,
+  });
+  return (
+    <Box className="wb-field" sx={[fieldStyle, ...(Array.isArray(sx) ? sx : sx ? [sx] : [])]}>
+      {layout === 'horizontal' && header
+        ? <FormRow label={header}><Box sx={fieldStyle}>{content}</Box></FormRow>
+        : <>{header}{content}</>}
     </Box>
   );
 }

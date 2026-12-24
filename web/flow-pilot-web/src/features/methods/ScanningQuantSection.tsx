@@ -1,9 +1,9 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getActiveLocale } from '../../shared/i18n';
-import { Box, Stack, TextField, Typography } from '@mui/material';
+import { Box, Stack, Typography } from '@mui/material';
 import ArrowRightAltIcon from '@mui/icons-material/ArrowRightAlt';
-import { FormField, FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
+import { FormTextField, FormField, FormGrid, FormSection } from '../../shared/ui/form';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import { ScanCollectionCard, ScanEstimateFrame } from './ScanCycleAndPreview';
@@ -108,7 +108,7 @@ export function ScanningQuantSection({ value, range, onChange, inputRef, feedbac
     <FormSection title={t('scanningQuant.analyteSection')}>
       <FormGrid>
         <FormField label={t('scanningQuant.componentName')} {...feedback(quantPaths.componentName)}>
-          {({ id, ...attributes }) => <TextField id={id} size="small" fullWidth value={value.componentName}
+          {({ id, ...attributes }) => <FormTextField id={id} size="small" fullWidth value={value.componentName}
             inputRef={inputRef(quantPaths.componentName)} onChange={event => onChange('componentName', event.target.value)}
             error={feedback(quantPaths.componentName).error} slotProps={{ htmlInput: { ...attributes, maxLength: 200 } }} />}
         </FormField>

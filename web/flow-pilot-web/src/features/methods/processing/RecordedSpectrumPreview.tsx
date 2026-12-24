@@ -1,10 +1,10 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
@@ -143,19 +143,19 @@ export function RecordedSpectrumPreview({ steps, selectedId, ports }: {
     </Button> : sources.length === 0 ? <Typography variant="caption" color="text.secondary">
       No complete saved scans among the 50 newest acquisitions.
     </Typography> : <>
-      <TextField select size="small" label="Recorded spectrum" value={acquisitionId}
+      <FormTextField select size="small" label="Recorded spectrum" value={acquisitionId}
         onChange={(event) => setAcquisitionId(event.target.value)} sx={formControlSx}>
         <MenuItem value="" disabled>Select…</MenuItem>
         {sources.map((source) => <MenuItem key={source.acquisitionId} value={source.acquisitionId}
           sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
           {source.label} · {new Date(source.createdAtUtc).toLocaleString()}
         </MenuItem>)}
-      </TextField>
-      <TextField select size="small" label="Preview scope" value={view}
+      </FormTextField>
+      <FormTextField select size="small" label="Preview scope" value={view}
         onChange={(event) => setView(event.target.value === 'final' ? 'final' : 'step')} sx={formControlSx}>
         <MenuItem value="step">Up to selected step</MenuItem>
         <MenuItem value="final">Final chain</MenuItem>
-      </TextField>
+      </FormTextField>
       <Button size="small" variant="outlined" disabled={!acquisitionId || running} onClick={() => void calculate()}>
         {running ? 'Calculating…' : 'Calculate preview'}
       </Button>

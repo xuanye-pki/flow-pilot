@@ -208,7 +208,6 @@
 .wb-instrument-dialog-title span { flex: 1; }
 .wb-instrument-dialog-body.MuiDialogContent-root, .wb-instrument-dialog-group { display: grid; gap: 12px; }
 .wb-instrument-dialog-group + .wb-instrument-dialog-group { border-top: 1px solid var(--wb-dialog-rule); padding-top: 12px; }
-.wb-instrument-dialog-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wb-instrument-dialog-columns, .wb-instrument-dialog-connection { display: grid; gap: 8px; align-items: end; }
 .wb-instrument-dialog-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .wb-instrument-dialog-connection { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
@@ -277,38 +276,6 @@
 }
 
 /* Precision Form System primitives (aligned with spectrum-uv) */
-.wb-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wb-label-gap, 4px);
-  min-width: 0;
-}
-
-.wb-field-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  color: var(--wb-muted);
-  transition: color 100ms ease-out;
-  user-select: none;
-  cursor: pointer;
-}
-
-.wb-field:focus-within .wb-field-label:not(.is-error) {
-  color: var(--wb-text);
-}
-
-.wb-field-label.is-error {
-  color: var(--wb-danger);
-}
-
-.wb-field-label.is-disabled {
-  cursor: default;
-}
-
 /* Integrated flush unit suffix & prefix slots */
 .wb-unit-slot,
 .wb-prefix-slot {
@@ -451,7 +418,6 @@ input[type='number'] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wb-field-label,
   .wb-unit-slot,
   .wb-prefix-slot {
     transition: none;

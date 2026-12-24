@@ -16,6 +16,40 @@ import {
 } from './index';
 
 describe('precision form primitives', () => {
+  it('links field feedback to the same control as validation changes', () => {
+    const field = (invalid: boolean) => (
+      <FormField label="Name" error={invalid} helperText={invalid ? 'Required' : undefined}
+        warning={!invalid && 'Duplicate'} pending={!invalid && 'Checking'}>
+        {attributes => <input {...attributes} />}
+      </FormField>
+    );
+    const { rerender } = render(field(true));
+    const input = screen.getByRole('textbox', { name: 'Name' });
+    expect(input).toBeInvalid();
+    expect(input).toHaveAccessibleDescription('Required');
+    expect(screen.getByRole('alert')).toHaveTextContent('Required');
+    rerender(field(false));
+    expect(input).toBeValid();
+    expect(input).toHaveAttribute('aria-busy', 'true');
+    expect(input).toHaveAccessibleDescription('Duplicate Checking');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('uses a dropdown beyond four choices and preserves numeric values and disabled options', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const options = [1, 2, 3, 4, 5].map(value => ({ value, label: String(value), disabled: value === 3 }));
+    const { rerender } = render(
+      <FormSegmented label="Speed" value={1} options={options.slice(0, 4)} onChange={onChange} />,
+    );
+    expect(screen.getByRole('button', { name: '3' })).toBeDisabled();
+    rerender(<FormSegmented label="Speed" value={1} options={options} onChange={onChange} />);
+    await user.click(screen.getByRole('combobox', { name: /Speed/ }));
+    expect(screen.getByRole('option', { name: '3' })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('option', { name: '5' }));
+    expect(onChange).toHaveBeenCalledWith(5);
+  });
+
   it('renders FormSectionCard with step badge, meta, tooltip button, and FormCardGrid', () => {
     render(
       <FormCardGrid>

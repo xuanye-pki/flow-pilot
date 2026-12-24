@@ -1,6 +1,5 @@
 import { buttonClasses } from '@mui/material/Button';
 import { buttonBaseClasses } from '@mui/material/ButtonBase';
-import { inputLabelClasses } from '@mui/material/InputLabel';
 import { outlinedInputClasses } from '@mui/material/OutlinedInput';
 import { enUS, type Localization } from '@mui/material/locale';
 import { createTheme } from '@mui/material/styles';
@@ -137,14 +136,54 @@ export function createWorkbenchTheme(
         styleOverrides: { root: { borderRadius: radii.sm } },
       },
       MuiTextField: { defaultProps: { size: 'small', variant: 'outlined' } },
-      MuiInputLabel: {
-        defaultProps: { shrink: true },
+      MuiFormLabel: {
         styleOverrides: {
           root: {
             ...typography.labelSm,
+            minHeight: typography.bodySm.lineHeight,
+            overflowWrap: 'anywhere',
             color: color.textSecondary,
-            [`&.${inputLabelClasses.focused}`]: { color: color.accent },
-            [`&.${inputLabelClasses.error}`]: { color: color.status.negative },
+            '&.Mui-focused, .wb-field:focus-within &:not(.Mui-disabled)': { color: color.onSurface },
+            '&&.Mui-error': { color: color.status.negative },
+          },
+          asterisk: { color: color.status.negative },
+        },
+      },
+      MuiInputLabel: {
+        defaultProps: { shrink: true },
+        styleOverrides: {
+          outlined: {
+            position: 'static',
+            transform: 'none',
+            maxWidth: '100%',
+            whiteSpace: 'normal',
+            marginBottom: sizes.labelGap,
+          },
+        },
+      },
+      MuiFormHelperText: {
+        styleOverrides: {
+          root: {
+            ...typography.bodySm,
+            margin: `${sizes.labelGap}px 0 0`,
+            overflowWrap: 'anywhere',
+            '&.Mui-error': {
+              color: color.status.negative,
+              fontWeight: typography.labelSm.fontWeight,
+              paddingInlineStart: spacing.lg,
+              position: 'relative',
+              '&::before': {
+                content: '"!"',
+                position: 'absolute',
+                insetInlineStart: 0,
+                top: spacing.xxs,
+                width: spacing.md,
+                lineHeight: `${spacing.md}px`,
+                border: '1px solid currentColor',
+                borderRadius: '50%',
+                textAlign: 'center',
+              },
+            },
           },
         },
       },
@@ -160,6 +199,9 @@ export function createWorkbenchTheme(
             }),
             '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
             [`& .${outlinedInputClasses.notchedOutline}`]: {
+              // Labels sit above the control even when a select forces a notch.
+              top: 0,
+              '& legend': { display: 'none' },
               borderWidth: '1px',
               borderColor: `color-mix(in srgb, ${color.borderStrong} 55%, ${color.status.neutral})`,
               transition: theme.transitions.create(['border-color'], {
@@ -178,7 +220,7 @@ export function createWorkbenchTheme(
                 borderColor: mode === 'light' ? color.accentBorder : color.accent,
               },
             },
-            [`&.${outlinedInputClasses.error}`]: {
+            [`&.${outlinedInputClasses.error}, &:has(:user-invalid), &:has([aria-invalid="true"])`]: {
               [`& .${outlinedInputClasses.notchedOutline}`]: {
                 borderWidth: '1px',
                 borderColor: color.status.negative,
@@ -228,6 +270,12 @@ export function createWorkbenchTheme(
           },
           sizeSmall: {
             ...inputTypography,
+            '& > select.MuiNativeSelect-select': {
+              boxSizing: 'border-box',
+              height: sizes.control,
+              paddingBlock: 0,
+              paddingInlineStart: spacing.sm,
+            },
             [`& > input.${outlinedInputClasses.input}`]: {
               boxSizing: 'border-box',
               height: sizes.control,

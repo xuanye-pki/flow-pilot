@@ -1,7 +1,8 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
-  List, ListItemButton, TextField, Typography,
+  List, ListItemButton, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { typography } from '../../../shared/tokens/designTokens';
@@ -330,12 +331,12 @@ export function FormulaEditor({ title, initial, spectrum, issues = [], location,
     <form className="equation-helper" aria-label={helper === 'batch' ? t('formula.helper.batchLabel') : t('formula.helper.pointLabel')}
       onSubmit={event => { event.preventDefault(); applyHelper(); }}>
       <div className="equation-helper-fields">
-        <TextField autoFocus size="small" label={helper === 'batch' ? t('formula.helper.batchPositions') : t('formula.helper.singlePosition')}
+        <FormTextField autoFocus size="small" label={helper === 'batch' ? t('formula.helper.batchPositions') : t('formula.helper.singlePosition')}
           placeholder={helper === 'batch' ? t('formula.helper.batchPlaceholder') : undefined}
           inputRef={coordinateInput} value={coordinate} error={helperError?.field === 'coordinate'}
           helperText={helperError?.field === 'coordinate' ? helperError.message : undefined}
           onChange={event => { setCoordinate(event.target.value); setHelperError(undefined); }} />
-        {helper === 'batch' ? <TextField size="small" label={t('formula.helper.prefixLabel')} value={prefix}
+        {helper === 'batch' ? <FormTextField size="small" label={t('formula.helper.prefixLabel')} value={prefix}
           inputRef={prefixInput} error={helperError?.field === 'prefix'}
           helperText={helperError?.field === 'prefix' ? helperError.message : undefined}
           onChange={event => { setPrefix(event.target.value); setHelperError(undefined); }} />

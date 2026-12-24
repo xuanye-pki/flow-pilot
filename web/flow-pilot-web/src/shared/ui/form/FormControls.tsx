@@ -35,7 +35,8 @@ export interface FormSegmentedProps<T extends string | number = string> {
   options: Array<SegmentedOption<T>>;
   disabled?: boolean;
   numeric?: boolean;
-  inputRef?: Ref<HTMLButtonElement>;
+  inputRef?: Ref<HTMLElement>;
+  compactSymbols?: boolean;
   tooltip?: string;
   meta?: ReactNode;
   fullWidth?: boolean;
@@ -53,9 +54,18 @@ export function FormSegmented<T extends string | number = string>({
   tooltip,
   meta,
   fullWidth = true,
+  compactSymbols = false,
   sx,
 }: FormSegmentedProps<T>) {
   const labelId = useId();
+
+  if (options.length > (compactSymbols ? 5 : 4)) {
+    return (
+      <FormSelect label={label} value={value} onChange={onChange} options={options}
+        disabled={disabled} numeric={numeric} inputRef={inputRef} tooltip={tooltip}
+        meta={meta} fullWidth={fullWidth} sx={sx} />
+    );
+  }
 
   return (
     <FormField label={label} labelId={labelId} disabled={disabled} tooltip={tooltip} meta={meta} sx={sx}>
@@ -73,7 +83,10 @@ export function FormSegmented<T extends string | number = string>({
         {options.map((opt, index) => (
           <ToggleButton
             key={String(opt.value)}
-            ref={index === 0 ? inputRef : undefined}
+            ref={index === 0 ? (node: HTMLButtonElement | null) => {
+              if (typeof inputRef === 'function') return inputRef(node);
+              if (inputRef) inputRef.current = node;
+            } : undefined}
             value={opt.value}
             disabled={opt.disabled}
             className={numeric ? 'tabular-nums' : undefined}

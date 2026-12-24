@@ -1,10 +1,10 @@
+import { FormTextField } from '../../../shared/ui/form';
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import AddIcon from '@mui/icons-material/Add';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
@@ -266,7 +266,7 @@ export function EquationFormulaFields({
           updateValues((current) => ({ ...current, [previewKey(operand)]: undefined }));
           edit({ ...definition, operands: definition.operands.filter((_, i) => i !== index) });
         }}>
-        <TextField size="small" label={`Preview value: ${caption}`} multiline={series}
+        <FormTextField size="small" label={`Preview value: ${caption}`} multiline={series}
           minRows={series ? 2 : undefined} maxRows={series ? 5 : undefined}
           placeholder={series ? 'S01,12.5\nS02,' : '12.5'} value={values[previewKey(operand)] ?? ''} sx={formControlSx}
           onChange={(event) => {

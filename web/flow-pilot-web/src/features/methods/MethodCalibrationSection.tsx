@@ -16,7 +16,7 @@ import { GridComponent, TooltipComponent } from 'echarts/components';
 import { init, use, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { colors, typography } from '../../shared/tokens/designTokens';
-import { FormGrid, FormSection } from '../../shared/ui/forms/FormLayout';
+import { FormGrid, FormSection } from '../../shared/ui/form';
 import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
 import {

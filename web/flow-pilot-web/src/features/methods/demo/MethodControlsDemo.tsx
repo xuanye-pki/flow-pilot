@@ -10,7 +10,7 @@ import { Controller, FormProvider, useForm, useWatch } from 'react-hook-form';
 import { QuantityRangeInput } from '../../../shared/scientific-ui/quantities/QuantityRangeInput';
 import { WavelengthListEditor } from '../../../shared/scientific-ui/wavelength/WavelengthListEditor';
 import { RHFQuantityInput } from '../../../shared/ui/form-adapters/rhf/fields';
-import { FormGrid, FormSection } from '../../../shared/ui/forms/FormLayout';
+import { FormGrid, FormSection } from '../../../shared/ui/form';
 import { ValidationSummary, type FormIssue } from '../../../shared/ui/forms/ValidationSummary';
 import { ReadOnlyField } from '../../../shared/ui/inputs/ReadOnlyField';
 import { defaultDemoFields, demoSection, formSchema, intervalRules, timeUnits, validateDemoProgram, wavelengthRules, wavelengthUnits,

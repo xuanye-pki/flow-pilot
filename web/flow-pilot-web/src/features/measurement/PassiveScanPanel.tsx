@@ -1,10 +1,10 @@
+import { FormTextField } from '../../shared/ui/form';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
@@ -258,7 +258,7 @@ export function PassiveScanPanel({
 
           {isMethodMode ? (
             <Stack spacing={1.25}>
-              <TextField
+              <FormTextField
                 label={t('scan.revisionLabel')}
                 select
                 slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
@@ -288,7 +288,7 @@ export function PassiveScanPanel({
                     {rev.methodCode} · {rev.methodName} · V{rev.revisionNumber}
                   </option>
                 ))}
-              </TextField>
+              </FormTextField>
 
               <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                 <Button
@@ -441,22 +441,22 @@ export function PassiveScanPanel({
             </Stack>
           ) : (
             <>
-              <TextField
+              <FormTextField
                 label={t('scan.startWavelengthInput')} type="number" slotProps={{ htmlInput: { step: 0.1 } }}
                 value={startWavelength} onChange={(e) => setStartWavelength(e.target.value)}
                 disabled={locked} required
               />
-              <TextField
+              <FormTextField
                 label={t('scan.endWavelengthInput')} type="number" slotProps={{ htmlInput: { step: 0.1 } }}
                 value={endWavelength} onChange={(e) => setEndWavelength(e.target.value)}
                 disabled={locked} required
               />
-              <TextField
+              <FormTextField
                 label={t('scan.stepInput')} type="number" slotProps={{ htmlInput: { step: 0.1, min: 0.1 } }}
                 value={intervalNm} onChange={(e) => setIntervalNm(e.target.value)}
                 disabled={locked} required
               />
-              <TextField
+              <FormTextField
                 label={t('scan.scanSpeedInput')} select slotProps={{ select: { native: true } }}
                 value={scanSpeedCode}
                 onChange={(e) => setScanSpeedCode(e.target.value)}
@@ -467,11 +467,11 @@ export function PassiveScanPanel({
                     {opt.label}
                   </option>
                 ))}
-              </TextField>
+              </FormTextField>
             </>
           )}
 
-          <TextField
+          <FormTextField
             label={t('scan.sampleLabel')} value={sampleLabel} onChange={(e) => setSampleLabel(e.target.value)}
             placeholder={t('scan.samplePlaceholder')} disabled={locked}
           />
