@@ -1,10 +1,15 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodEquationConditionActionSchema,
+  MethodEquationConditionSchema,
+  MethodEquationDecimalSettingSchema,
+  MethodEquationResultColumnSchema,
+} from '../api/methodContractTypes';
 import { colors } from '../../../shared/tokens/designTokens';
 
-export type EquationResultColumn = components['schemas']['MethodEquationResultColumn'];
-export type EquationDecimalSetting = components['schemas']['MethodEquationDecimalSetting'];
-export type EquationCondition = components['schemas']['MethodEquationCondition'];
-export type EquationConditionAction = components['schemas']['MethodEquationConditionAction'];
+export type EquationResultColumn = MethodEquationResultColumnSchema;
+export type EquationDecimalSetting = MethodEquationDecimalSettingSchema;
+export type EquationCondition = MethodEquationConditionSchema;
+export type EquationConditionAction = MethodEquationConditionActionSchema;
 export type EquationColorKey = 'default' | 'teal' | 'blue' | 'amber' | 'rose' | 'violet';
 export type ConditionFillTone = '' | 'positive' | 'information' | 'caution' | 'negative' | 'neutral';
 export type ConditionOperator = '<>' | '<=' | '>=' | '<' | '>' | '=' | 'Between' | 'NotBetween';

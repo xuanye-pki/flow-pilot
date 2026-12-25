@@ -21,6 +21,7 @@ import { TreeItem } from '@mui/x-tree-view/TreeItem';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../../infrastructure/http/apiError';
+import { readStorageJson, writeStorageJson } from '../../../infrastructure/storage/browserStorage';
 import type { MethodApiClient, MethodFolder, MethodLibraryQuery, WavelengthScanMethodDetail, WavelengthScanMethodSummary } from '../api/methodApi';
 import { methodTypeLabel, methodTypeLabels } from '../domain/methodTypes';
 import { isControlledMethod } from '../domain/methodLifecycle';
@@ -46,12 +47,8 @@ const pageSize = 25;
 const tabFavoritesKey = 'flow-pilot.method-library.tab-favorites';
 
 function readTabFavorites(): string[] {
-  try {
-    const ids: unknown = JSON.parse(sessionStorage.getItem(tabFavoritesKey) ?? '[]');
-    return Array.isArray(ids) ? [...new Set(ids.filter((id): id is string => typeof id === 'string'))] : [];
-  } catch {
-    return [];
-  }
+  const ids = readStorageJson<unknown>('session', tabFavoritesKey);
+  return Array.isArray(ids) ? [...new Set(ids.filter((id): id is string => typeof id === 'string'))] : [];
 }
 const toastButton = {
   minHeight: 24, height: 24, px: 1, fontSize: 12, fontWeight: 600,
@@ -406,12 +403,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     }
     const next = isFavorite(id) ? tabFavorites.filter(item => item !== id) : [...tabFavorites, id];
     setTabFavorites(next);
-    try {
-      sessionStorage.setItem(tabFavoritesKey, JSON.stringify(next));
-      setStorageFailed(false);
-    } catch {
-      setStorageFailed(true);
-    }
+    setStorageFailed(!writeStorageJson('session', tabFavoritesKey, next));
   }
 
   function disabledReason(id: FolderId) {

@@ -1,8 +1,8 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { LinearCellChangerSettingsSchema, MethodAccessoriesSchema } from '../api/methodContractTypes';
 import type { SampleTemplate } from './methodSampleTemplate';
 
-export type MethodAccessories = components['schemas']['MethodAccessories'];
-export type LinearCellChanger = components['schemas']['LinearCellChangerSettings'];
+export type MethodAccessories = MethodAccessoriesSchema;
+export type LinearCellChanger = LinearCellChangerSettingsSchema;
 export const CELL_CHANGER_PATH = 'configuration.accessories.linearCellChanger';
 
 export function physicalSlots(count: number) {

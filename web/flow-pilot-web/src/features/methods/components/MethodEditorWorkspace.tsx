@@ -43,7 +43,7 @@ import { FormCardGrid, FormInput, FormSectionCard } from '../../../shared/ui/for
 import { PanelToggle, ResizeGroup, ResizeHandle, useWorkspacePanels } from '../../../shared/ui/layout/ResizePanels';
 import { saveDocumentSession } from '../../../workbench/sessions/useDocumentSessions';
 import { ApiError, TransportError } from '../../../infrastructure/http/apiError';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { AcquisitionRecordSchema, StartAcquisitionHttpRequest } from '../api/methodContractTypes';
 import type { AutoZeroInstrumentRequest, AutoZeroInstrumentResponse } from '../../instruments';
 import type { MethodApiClient, WavelengthScanMethodRevisionSummary } from '../api/methodApi';
 import { MethodESignDialog, type MethodESignRequest } from './MethodESignDialog';
@@ -166,8 +166,8 @@ export interface MethodEditorWorkspaceProps {
   onBackToLibrary?: () => void;
   onAutoZero?: (request: AutoZeroInstrumentRequest) => Promise<AutoZeroInstrumentResponse>;
   onStartAcquisition?: (
-    payload: components['schemas']['StartAcquisitionHttpRequest'],
-  ) => Promise<Pick<components['schemas']['AcquisitionRecord'], 'acquisitionId'>>;
+    payload: StartAcquisitionHttpRequest,
+  ) => Promise<Pick<AcquisitionRecordSchema, 'acquisitionId'>>;
   methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod' | 'listLifecycleEvents' | 'editRevision' | 'discardDraft'>;
   onRestartClone?: () => void;
 }

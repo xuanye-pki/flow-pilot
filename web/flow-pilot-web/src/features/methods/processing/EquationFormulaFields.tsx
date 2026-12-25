@@ -15,7 +15,14 @@ import { useTheme } from '@mui/material/styles';
 import { AlertTriangle, CheckCircle2, ChevronDown, Crosshair, FolderSearch, HelpCircle, Info, XCircle } from 'lucide-react';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  EquationFunctionCapabilitySchema,
+  EquationPreviewDiagnosticSchema,
+  EquationPreviewOperandValuesSchema,
+  EquationPreviewRequestSchema,
+  EquationPreviewResultSchema,
+  MethodEquationDefinitionSchema,
+} from '../api/methodContractTypes';
 import { typography } from '../../../shared/tokens/designTokens';
 import { FormInput, FormSelect, FormTextField } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
@@ -45,13 +52,13 @@ import { readPreviewNumber } from './equationSpectrumCsv';
 import type { RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ReferenceSpectrumDialog } from './ReferenceSpectrumDialog';
 
-export type EquationFormula = components['schemas']['MethodEquationDefinition'];
-export type EquationPreviewResult = components['schemas']['EquationPreviewResult'];
-export type EquationPreviewDiagnostic = components['schemas']['EquationPreviewDiagnostic'];
+export type EquationFormula = MethodEquationDefinitionSchema;
+export type EquationPreviewResult = EquationPreviewResultSchema;
+export type EquationPreviewDiagnostic = EquationPreviewDiagnosticSchema;
 type Formula = EquationFormula;
 type Preview = EquationPreviewResult;
 type Diagnostic = EquationPreviewDiagnostic;
-type CatalogFunction = components['schemas']['EquationFunctionCapability'];
+type CatalogFunction = EquationFunctionCapabilitySchema;
 
 export type EquationPreviewSnapshot = { key: string; result?: Preview; error?: string };
 export type EquationPreviewEntry = {
@@ -66,8 +73,8 @@ export const isMissingEquationDiagnostic = (diagnostic: Diagnostic) =>
   diagnostic.code === 'MissingSampleValue' ||
   diagnostic.code === 'MissingReferenceValue';
 const isMissing = isMissingEquationDiagnostic;
-type PreviewValues = components['schemas']['EquationPreviewOperandValues'];
-type PreviewRequest = components['schemas']['EquationPreviewRequest'];
+type PreviewValues = EquationPreviewOperandValuesSchema;
+type PreviewRequest = EquationPreviewRequestSchema;
 const api = createApiClient();
 export const emptyEquationFormula: Formula = { kind: 'Formula', text: '', operands: [] };
 const initialFormula = emptyEquationFormula;

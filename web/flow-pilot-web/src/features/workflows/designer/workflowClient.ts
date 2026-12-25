@@ -1,18 +1,28 @@
 import { z } from 'zod';
 import { ApiError, ProtocolError, requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../../infrastructure/http/client';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  PublishedProcessingConfigSummary,
+  WorkflowDraftSchema,
+  WorkflowIssue,
+  WorkflowMethodRevisionSummary,
+  WorkflowNodeSchema,
+  WorkflowPortReference,
+  WorkflowRevision,
+  WorkflowRevisionSummary,
+} from '../workflowTypes';
 import { i18n } from '../../../shared/i18n';
 import { chiantiDefinition, type WorkflowDefinition, type WorkflowNode } from './workflowSchema';
 
-type Schemas = components['schemas'];
-export type WorkflowIssue = Schemas['WorkflowIssue'];
-export type WorkflowRevisionSummary = Schemas['WorkflowRevisionSummary'];
-export type WorkflowRevision = Schemas['WorkflowRevision'];
-export type MethodRevisionSummary = Schemas['WavelengthScanMethodRevisionSummary'];
-export type PublishedProcessingConfigSummary = Schemas['PublishedProcessingConfigSummary'];
-export type WorkflowContent = Pick<Schemas['WorkflowDraft'], 'positions'> & { definition: WorkflowDefinition };
-export type WorkflowDraftResponse = Omit<Schemas['WorkflowDraft'], 'definition'> & WorkflowContent;
+export type {
+  WorkflowIssue,
+  WorkflowRevisionSummary,
+  WorkflowRevision,
+  PublishedProcessingConfigSummary,
+};
+export type MethodRevisionSummary = WorkflowMethodRevisionSummary;
+export type WorkflowContent = Pick<WorkflowDraftSchema, 'positions'> & { definition: WorkflowDefinition };
+export type WorkflowDraftResponse = Omit<WorkflowDraftSchema, 'definition'> & WorkflowContent;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -30,7 +40,7 @@ const formulaSchema = z.strictObject({
   })),
 });
 
-function readNode(nodeData: Schemas['WorkflowNode']): WorkflowNode {
+function readNode(nodeData: WorkflowNodeSchema): WorkflowNode {
   const { typeId, config: raw, ...node } = nodeData;
   const config: unknown = raw;
   if (isRecord(config)) {
@@ -65,7 +75,7 @@ function readNode(nodeData: Schemas['WorkflowNode']): WorkflowNode {
   throw new ProtocolError('Unsupported workflow node configuration');
 }
 
-function readDraft(draft: Schemas['WorkflowDraft']): WorkflowDraftResponse {
+function readDraft(draft: WorkflowDraftSchema): WorkflowDraftResponse {
   const { definition } = draft;
   if (definition.schemaVersion !== 1 || definition.definitionId !== chiantiDefinition.definitionId) {
     throw new ProtocolError('Unsupported workflow definition');
@@ -76,7 +86,7 @@ function readDraft(draft: Schemas['WorkflowDraft']): WorkflowDraftResponse {
   };
 }
 
-function readPort(value: unknown): Schemas['WorkflowPortReference'] | undefined {
+function readPort(value: unknown): WorkflowPortReference | undefined {
   if (isRecord(value) && typeof value.nodeId === 'string' && typeof value.portId === 'string') {
     return { nodeId: value.nodeId, portId: value.portId };
   }

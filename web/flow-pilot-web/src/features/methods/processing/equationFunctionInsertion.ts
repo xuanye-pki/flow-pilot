@@ -1,8 +1,8 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { EquationFunctionCapabilitySchema } from '../api/methodContractTypes';
 import { EQUATION_FUNCTION_META } from './equationCatalogMeta';
 import { maxMethodFormulaLength, type FormulaRange, type OperandCompletion } from './equationOperandCompletion';
 
-type CatalogFunction = components['schemas']['EquationFunctionCapability'];
+type CatalogFunction = EquationFunctionCapabilitySchema;
 export type FunctionTemplate = { text: string; offsetFromEnd: number; arguments: number };
 
 const functionPrefixPattern = /(?:^|[^A-Za-z0-9_.\]])([A-Za-z][A-Za-z0-9]*)$/;

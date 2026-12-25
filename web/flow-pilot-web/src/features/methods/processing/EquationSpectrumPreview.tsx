@@ -9,16 +9,16 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { EquationPreviewResultSchema, MethodEquationDefinitionSchema } from '../api/methodContractTypes';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { maxSpectrumPreviewBytes, readSpectrumPreviewCsv, type SpectrumPreviewTrace } from './equationSpectrumCsv';
 
-type Result = components['schemas']['EquationPreviewResult'];
+type Result = EquationPreviewResultSchema;
 type CsvSelection = { state: 'reading' } | { state: 'error'; message: string }
   | { state: 'ready'; name: string; trace: SpectrumPreviewTrace };
 type Outcome = { state: 'calculating' } | { state: 'error'; message: string } | { state: 'result'; result: Result };
 type Props =
-  | { mode: 'inline'; id: string; source: components['schemas']['MethodEquationDefinition'] }
+  | { mode: 'inline'; id: string; source: MethodEquationDefinitionSchema }
   | { mode: 'studio'; formulaText: string; active: boolean; available: boolean; onFocusFormulaRange?: (start: number, length: number) => void };
 
 const api = createApiClient();

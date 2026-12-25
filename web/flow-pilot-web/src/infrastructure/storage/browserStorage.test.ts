@@ -16,14 +16,14 @@ describe('browserStorage', () => {
 
   it.each(['session', 'local'] as const)('reads, writes, and removes %s storage items', (scope) => {
     expect(readStorageItem(scope, 'k')).toBeNull();
-    writeStorageItem(scope, 'k', 'value-1');
+    expect(writeStorageItem(scope, 'k', 'value-1')).toBe(true);
     expect(readStorageItem(scope, 'k')).toBe('value-1');
     removeStorageItem(scope, 'k');
     expect(readStorageItem(scope, 'k')).toBeNull();
   });
 
   it('round-trips JSON values and returns null on corrupt JSON', () => {
-    writeStorageJson('session', 'json-key', { id: 'abc', count: 3 });
+    expect(writeStorageJson('session', 'json-key', { id: 'abc', count: 3 })).toBe(true);
     expect(readStorageJson<{ id: string; count: number }>('session', 'json-key')).toEqual({
       id: 'abc',
       count: 3,
@@ -45,8 +45,8 @@ describe('browserStorage', () => {
     });
 
     expect(readStorageItem('session', 'k')).toBeNull();
-    expect(() => writeStorageItem('session', 'k', 'v')).not.toThrow();
-    expect(() => writeStorageJson('local', 'k', { ok: true })).not.toThrow();
+    expect(writeStorageItem('session', 'k', 'v')).toBe(false);
+    expect(writeStorageJson('local', 'k', { ok: true })).toBe(false);
     expect(() => removeStorageItem('local', 'k')).not.toThrow();
   });
 });

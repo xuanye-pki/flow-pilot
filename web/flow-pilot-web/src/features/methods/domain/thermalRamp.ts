@@ -1,12 +1,17 @@
 import { i18n } from '../../../shared/i18n';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodConfigurationThermalDenaturationSchema,
+  MethodThermalRampDecimalTextSchema,
+  MethodThermalRampStageSchema,
+  ThermalDecimalTextSchema,
+} from '../api/methodContractTypes';
 import { parseNumberDraft, shiftDecimal, type NumberRules } from '../../../shared/ui/inputs/numberDraft';
 import type { MethodValidationIssue } from '../api/methodApi';
 
-export type ThermalConfiguration = components['schemas']['MethodConfigurationThermalDenaturationMethodConfiguration'] & { methodType: 'ThermalDenaturation' };
-export type ThermalStage = components['schemas']['MethodThermalRampStage'];
-export type ThermalDecimalText = components['schemas']['ThermalDecimalText'];
-type ThermalRampDecimalText = components['schemas']['MethodThermalRampDecimalText'];
+export type ThermalConfiguration = MethodConfigurationThermalDenaturationSchema & { methodType: 'ThermalDenaturation' };
+export type ThermalStage = MethodThermalRampStageSchema;
+export type ThermalDecimalText = ThermalDecimalTextSchema;
+type ThermalRampDecimalText = MethodThermalRampDecimalTextSchema;
 export const thermalModels = ['Lambda 365+', 'Lambda 365'] as const;
 export const supportsOfflineThermal = (model: string) => thermalModels.some(candidate => candidate === model);
 export const thermalPath = 'configuration.ramp';

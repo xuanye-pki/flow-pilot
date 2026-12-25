@@ -22,13 +22,15 @@ export function readStorageItem(scope: StorageScope, key: string): string | null
   }
 }
 
-export function writeStorageItem(scope: StorageScope, key: string, value: string): void {
+export function writeStorageItem(scope: StorageScope, key: string, value: string): boolean {
   const storage = resolveStorage(scope);
-  if (!storage) return;
+  if (!storage) return false;
   try {
     storage.setItem(key, value);
+    return true;
   } catch {
     // Ignore storage quota or sandbox restrictions; callers keep in-memory state active.
+    return false;
   }
 }
 
@@ -52,10 +54,11 @@ export function readStorageJson<T>(scope: StorageScope, key: string): T | null {
   }
 }
 
-export function writeStorageJson(scope: StorageScope, key: string, value: unknown): void {
+export function writeStorageJson(scope: StorageScope, key: string, value: unknown): boolean {
   try {
-    writeStorageItem(scope, key, JSON.stringify(value));
+    return writeStorageItem(scope, key, JSON.stringify(value));
   } catch {
     // Ignore unserializable values.
+    return false;
   }
 }

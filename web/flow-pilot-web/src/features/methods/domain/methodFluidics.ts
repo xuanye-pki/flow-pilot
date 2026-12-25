@@ -1,23 +1,28 @@
 import { i18n } from '../../../shared/i18n';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodSampleSipperSchema,
+  MethodSipperSettingsSchema,
+  MethodStirrerSettingsSchema,
+  ReferenceFluidicsCapabilitySchema,
+  SipperDecimalTextSchema,
+} from '../api/methodContractTypes';
 import { parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from '../api/methodApi';
 import type { SampleRow } from './methodSampleTemplate';
 import { inheritsTargetTemperature } from './methodTemperature';
 
-type Schemas = components['schemas'];
-export type SipperSettings = Schemas['MethodSipperSettings'];
-export type StirrerSettings = Schemas['MethodStirrerSettings'];
-export type FluidicsCapability = Schemas['ReferenceFluidicsCapability'];
-type RowSipper = Schemas['MethodSampleSipper'];
+export type SipperSettings = MethodSipperSettingsSchema;
+export type StirrerSettings = MethodStirrerSettingsSchema;
+export type FluidicsCapability = ReferenceFluidicsCapabilitySchema;
+type RowSipper = MethodSampleSipperSchema;
 export const SIPPER_PATH = 'configuration.accessories.sipper';
 export const STIRRER_PATH = 'configuration.accessories.stirrer';
 export const sipperTimingFields = ['fillSeconds', 'purgeSeconds', 'delaySeconds'] as const;
 const sipperDecimalFields = [...sipperTimingFields, 'pumpSpeedRpm'] as const;
 export type SipperValue = typeof sipperDecimalFields[number];
 export type SipperDrafts = Partial<Record<SipperValue, string>>;
-export type SipperDecimalText = Schemas['SipperDecimalText'];
+export type SipperDecimalText = SipperDecimalTextSchema;
 
 export function defaultSipper(capability?: FluidicsCapability | null): SipperSettings {
   return { enabled: false, flush: true, promptBeforeFlushing: false, fillSeconds: 2, purgeSeconds: 2, delaySeconds: 2,

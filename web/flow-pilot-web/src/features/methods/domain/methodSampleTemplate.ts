@@ -1,11 +1,19 @@
 import { i18n } from '../../../shared/i18n';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  Lambda35PeakCapabilities,
+  MethodSampleDefaultVolumesSchema,
+  MethodSampleTableFormatSettingsSchema,
+  MethodSampleTemplateColumnSchema,
+  MethodSampleTemplateRowSchema,
+  MethodSampleTemplateSchema,
+  MethodValidationResult,
+} from '../api/methodContractTypes';
 
-export type SampleTemplate = components['schemas']['MethodSampleTemplate'];
-export type SampleRow = components['schemas']['MethodSampleTemplateRow'];
-export type SampleColumn = components['schemas']['MethodSampleTemplateColumn'];
-export type SampleTableFormatSettings = components['schemas']['MethodSampleTableFormatSettings'];
-export type SampleDefaultVolumes = components['schemas']['MethodSampleDefaultVolumes'];
+export type SampleTemplate = MethodSampleTemplateSchema;
+export type SampleRow = MethodSampleTemplateRowSchema;
+export type SampleColumn = MethodSampleTemplateColumnSchema;
+export type SampleTableFormatSettings = MethodSampleTableFormatSettingsSchema;
+export type SampleDefaultVolumes = MethodSampleDefaultVolumesSchema;
 export type SampleDefaultVolumeKey = keyof SampleDefaultVolumes;
 export type SampleDesignMode = 'Replicates' | 'Measurements';
 export type SampleSequenceOrder = 'BySample' | 'ByReplicate';
@@ -251,7 +259,7 @@ export function arrangeSampleRows(
     removedRowIds,
   };
 }
-export type EffectiveSampleConcentrations = Readonly<NonNullable<components['schemas']['MethodValidationResult']['effectiveSampleConcentrations']>>;
+export type EffectiveSampleConcentrations = Readonly<NonNullable<MethodValidationResult['effectiveSampleConcentrations']>>;
 export const dissolvedSolidUnit = 'mg/mL';
 export const samplePreparationCopyUnavailable = i18n.t('methods:sampleTemplate.copyUnavailable');
 export function hasSamplePreparation(template: SampleTemplate | null | undefined) {
@@ -272,7 +280,7 @@ export const isDerivedPreparation = (mode: string | null | undefined) => mode ==
 export const usesPreparedConcentration = (template: SampleTemplate | null | undefined) => isDerivedPreparation(template?.preparationMode);
 export const requiresDilutionPreparation = (template: SampleTemplate | null | undefined) =>
   template?.preparationMode === 'DissolvedAndDilution' || template?.rows.some(row => row.dissolvedSolid?.dilution != null) === true;
-export const supportsDilutionPreparation = (capabilities: components['schemas']['Lambda35PeakCapabilities'] | null | undefined) =>
+export const supportsDilutionPreparation = (capabilities: Lambda35PeakCapabilities | null | undefined) =>
   capabilities?.quantDissolvedSolidPreparationVersion === 1 && capabilities.quantDissolvedAndDilutionPreparationVersion === 1;
 
 export const SAMPLE_TYPES = ['Blank', 'Standard', 'Sample', 'Control'] as const;

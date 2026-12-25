@@ -11,14 +11,14 @@ import { HelpCircle } from 'lucide-react';
 import { FormTextField } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { typography } from '../../../shared/tokens/designTokens';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { EquationFunctionCapabilitySchema } from '../api/methodContractTypes';
 import { getActiveFunctionHint } from './equationCatalogMeta';
 import { functionCompletions } from './equationFunctionInsertion';
 import {
   isInsideOperandToken, maxMethodFormulaLength, operandBracketEdit, operandCompletions, type FormulaRange, type FormulaReplacement,
 } from './equationOperandCompletion';
 
-type CatalogFunction = components['schemas']['EquationFunctionCapability'];
+type CatalogFunction = EquationFunctionCapabilitySchema;
 type CompletionSession = { source: string; range: FormulaRange; choice: number };
 
 function readRange(field: HTMLTextAreaElement): FormulaRange {

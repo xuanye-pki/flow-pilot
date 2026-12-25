@@ -1,18 +1,30 @@
 import { requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient } from '../../../infrastructure/http/client';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  WorkflowColourResult,
+  WorkflowExecutionFormulaTrace,
+  WorkflowFormulaTrace,
+  WorkflowRegisteredStep,
+  WorkflowRegistrationRecord,
+  WorkflowRun,
+  WorkflowRunSummary,
+  WorkflowRunWait,
+  WorkflowSampleInputSubmission,
+  WorkflowScanTarget,
+} from '../workflowTypes';
 
-type Schemas = components['schemas'];
-export type WorkflowRun = Schemas['WorkflowRun'];
-export type WorkflowRunSummary = Schemas['WorkflowRunSummary'];
-export type WorkflowScanTarget = Schemas['WorkflowScanTarget'];
-export type WorkflowColourResult = Schemas['ColourIntensityCalculation'];
-export type WorkflowRegistrationRecord = Schemas['WorkflowRegistrationRecord'];
-export type WorkflowRunWait = Schemas['WorkflowRunWait'];
-export type WorkflowSampleInputSubmission = Schemas['WorkflowSampleInputSubmission'];
-export type WorkflowFormulaTrace = Schemas['WorkflowFormulaTrace'];
-export type WorkflowExecutionFormulaTrace = Schemas['WorkflowExecutionFormulaTrace'];
-export type WorkflowRegisteredStep = Schemas['WorkflowRegisteredStep'];
+export type {
+  WorkflowRun,
+  WorkflowRunSummary,
+  WorkflowScanTarget,
+  WorkflowColourResult,
+  WorkflowRegistrationRecord,
+  WorkflowRunWait,
+  WorkflowSampleInputSubmission,
+  WorkflowFormulaTrace,
+  WorkflowExecutionFormulaTrace,
+  WorkflowRegisteredStep,
+};
 
 async function dataFrom<T>(response: Promise<{ data?: T }>): Promise<T> {
   return requireData((await response).data);
