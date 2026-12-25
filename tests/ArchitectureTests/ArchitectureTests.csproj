@@ -12,9 +12,29 @@
     <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.Server.DeviceHostAdapter/FlowPilot.Server.DeviceHostAdapter.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.Server.Integration/FlowPilot.Server.Integration.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server/FlowPilot.Server.csproj" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../src/Modules/**/*.csproj" LinkBase="ModuleProjects" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/Hosts/**/*.csproj" LinkBase="HostProjects" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/Integrations/**/*.csproj" LinkBase="IntegrationProjects" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../tools/**/*.csproj" LinkBase="ToolProjects" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../tests/**/*.csproj" LinkBase="TestProjects" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Directory.Build.props" Link="RepoConfig/Directory.Build.props" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Directory.Packages.props" Link="RepoConfig/Directory.Packages.props" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="CopyDeviceHostDepsJson" AfterTargets="Build">
+    <MSBuild Projects="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)">
+      <Output TaskParameter="TargetOutputs" ItemName="_DeviceHostTargetPath" />
+    </MSBuild>
+    <PropertyGroup>
+      <_DeviceHostDepsJsonPath>@(_DeviceHostTargetPath->'%(RootDir)%(Directory)%(Filename).deps.json')</_DeviceHostDepsJsonPath>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_DeviceHostDepsJsonPath)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>
