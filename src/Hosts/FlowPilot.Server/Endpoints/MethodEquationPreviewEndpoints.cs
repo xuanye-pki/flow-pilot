@@ -19,8 +19,8 @@ internal static class MethodEquationPreviewEndpoints
 
     public static void MapEquationPreview(this RouteGroupBuilder group)
     {
-        group.MapGet("/equation-functions", () => new EquationFunctionCatalogResponse(
-            MethodEquationPreview.Version, MethodEquationPreview.Functions))
+        group.MapGet("/equation-functions", ([FromServices] IMethodEquationPreview equationPreview) => new EquationFunctionCatalogResponse(
+            IMethodEquationPreview.Version, equationPreview.Functions))
             .WithName("ListMethodEquationFunctions");
 
         group.MapPost("/equation-preview", Calculate)
@@ -38,7 +38,8 @@ internal static class MethodEquationPreviewEndpoints
             .Produces(StatusCodes.Status415UnsupportedMediaType);
     }
 
-    private static async Task<IResult> CalculateSpectrumAsync(HttpContext context, IOptions<JsonOptions> options, CancellationToken ct)
+    private static async Task<IResult> CalculateSpectrumAsync(HttpContext context, IOptions<JsonOptions> options,
+        [FromServices] IMethodEquationPreview equationPreview, CancellationToken ct)
     {
         context.Response.Headers.CacheControl = "no-store";
         var request = context.Request;
@@ -63,7 +64,7 @@ internal static class MethodEquationPreviewEndpoints
 
             // Geometry uses the shared validated trace. It refuses non-positive or non-monotonic coordinates
             // without sorting, dropping bad points, or loading a different source.
-            return Results.Ok(MethodEquationPreview.EvaluateSpectrum(formula, name, body.YUnit,
+            return Results.Ok(equationPreview.EvaluateSpectrum(formula, name, body.YUnit,
                 points.Select(p => new SpectralPreviewPoint(p.X, p.Y)).ToArray(), body.PreferDiscreteWavelengths));
         }
         catch (JsonException)
@@ -87,7 +88,7 @@ internal static class MethodEquationPreviewEndpoints
         Results.Json(new ApiErrorResponse("SpectrumEquationPreviewTooLarge", "The test spectrum request exceeds 256 KiB."),
             statusCode: StatusCodes.Status413PayloadTooLarge);
 
-    private static IResult Calculate(EquationPreviewRequest request)
+    private static IResult Calculate(EquationPreviewRequest request, [FromServices] IMethodEquationPreview equationPreview)
     {
         if (request.Equation is not { } definition || !definition.IsWellFormed() ||
             request.Values is null || request.Values.Count > MethodEquationDefinition.MaxOperands)
@@ -106,7 +107,7 @@ internal static class MethodEquationPreviewEndpoints
                 if (values.Rows is not null || !IsFinite(values.Scalar))
                     return Invalid("A scalar preview input must be a single finite number or null.");
             }
-            else if (values.Scalar is not null || values.Rows is not { Count: <= MethodEquationPreview.MaxRowsPerOperand } rows ||
+            else if (values.Scalar is not null || values.Rows is not { Count: <= IMethodEquationPreview.MaxRowsPerOperand } rows ||
                 rows.Any(row => row?.SampleId is not { Length: > 0 and <= 64 } id ||
                     id != id.Trim() || id.Any(char.IsControl) || !IsFinite(row.Value)) ||
                 rows.Select(row => row.SampleId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
@@ -121,7 +122,7 @@ internal static class MethodEquationPreviewEndpoints
                 supplied?.Rows?.Select(row => new EquationPreviewRow(row.SampleId, row.Value)).ToArray());
         }).ToArray();
 
-        return Results.Ok(MethodEquationPreview.Evaluate(definition.Text, inputs));
+        return Results.Ok(equationPreview.Evaluate(definition.Text, inputs));
     }
 
     private static bool IsFinite(double? value) => value is null || double.IsFinite(value.Value);

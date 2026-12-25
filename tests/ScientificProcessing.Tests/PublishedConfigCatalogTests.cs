@@ -29,6 +29,25 @@ public sealed class PublishedConfigCatalogTests
         Assert.Null(calculations.FindPublishedConfig("missing/v1"));
     }
 
+    [Fact]
+    public void AddScientificProcessingModule_RegistersCapabilityInterfacesAsSingletons()
+    {
+        var services = new MinimalServiceContainer();
+        services.AddScientificProcessingModule();
+
+        foreach (var serviceType in new[]
+        {
+            typeof(IFormulaValidationService),
+            typeof(ICalculationEvidenceVerifier),
+            typeof(IMethodEquationPreview),
+            typeof(ISpectralFilterPreview),
+        })
+        {
+            var descriptor = Assert.Single(services, d => d.ServiceType == serviceType);
+            Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
+        }
+    }
+
     private sealed class MinimalServiceContainer : List<ServiceDescriptor>, IServiceCollection, IServiceProvider
     {
         public object? GetService(Type serviceType)
@@ -47,6 +66,11 @@ public sealed class PublishedConfigCatalogTests
             if (descriptor.ImplementationFactory is not null)
             {
                 return descriptor.ImplementationFactory(this);
+            }
+
+            if (descriptor.ImplementationType is not null)
+            {
+                return Activator.CreateInstance(descriptor.ImplementationType);
             }
 
             throw new NotSupportedException();

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.Endpoints;
@@ -1004,6 +1005,7 @@ public sealed class WorkflowDefinitionApiTests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup, StubWorkflowDependencyLookup>();
+            builder.Services.AddScientificProcessingModule();
             builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             _app = builder.Build();

@@ -1313,7 +1313,7 @@ public sealed class WorkflowRunApiTests
         Assert.Equal(HttpStatusCode.OK, downloaded.StatusCode);
         Assert.Equal($"{boundary.Acquisition.ArtifactId}.sp", downloaded.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
         Assert.Equal(expected["input"]!["contentSha256"]!.GetValue<string>(),
-            new SpSpectrumCodec().ComputeSha256Hex(await downloaded.Content.ReadAsByteArrayAsync()));
+            ScientificDataModule.CreateSpSpectrumCodec().ComputeSha256Hex(await downloaded.Content.ReadAsByteArrayAsync()));
         var request = new
         {
             requestId = Guid.NewGuid(),
@@ -1341,7 +1341,7 @@ public sealed class WorkflowRunApiTests
         var resultUrl = $"/api/scientific-calculations/{independent["calculationId"]!.GetValue<Guid>()}";
         var resultContent = await history.GetByteArrayAsync(resultUrl + "/artifact");
         Assert.Equal(independent["resultManifest"]!["contentSha256"]!.GetValue<string>(),
-            new SpSpectrumCodec().ComputeSha256Hex(resultContent));
+            ScientificDataModule.CreateSpSpectrumCodec().ComputeSha256Hex(resultContent));
         Assert.True(JsonNode.DeepEquals(independent["result"], JsonNode.Parse(resultContent)));
         using var replay = await history.PostAsJsonAsync("/api/scientific-calculations", request);
         Assert.True(JsonNode.DeepEquals(independent, await replay.Content.ReadFromJsonAsync<JsonObject>()));
@@ -1410,7 +1410,7 @@ public sealed class WorkflowRunApiTests
         Assert.Equal(acquisition.ArtifactId, queriedHue.Input.ArtifactId);
         Assert.Equal(acquisition.AcquisitionId, queriedHue.Input.AcquisitionId);
         Assert.Equal(acquisition.OperationId, queriedHue.Input.OperationId);
-        var codec = new SpSpectrumCodec();
+        var codec = ScientificDataModule.CreateSpSpectrumCodec();
         Assert.Equal(codec.ComputeSha256Hex(raw), queriedHue.Input.ContentSha256);
 
         var intensityStep = Assert.Single(intensity.Config.Steps);

@@ -5,6 +5,7 @@ using FlowPilot.InstrumentSimulator.Phoenix;
 using FlowPilot.InstrumentSimulator.Spectra;
 using FlowPilot.InstrumentSimulator.Tests.TestClients;
 using FlowPilot.Integrations.PhoenixProtocol;
+using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 
 namespace FlowPilot.InstrumentSimulator.Tests;
@@ -243,6 +244,6 @@ public sealed class SampleSpectrumLibraryTests : IDisposable
                     new SpDimensionData("Signal", yUnit, points.Select(p => p.Y).ToArray().AsSpan())),
             },
         };
-        File.WriteAllBytes(Path.Combine(_directory, name + ".sp"), new SpSpectrumCodec().Encode(document));
+        File.WriteAllBytes(Path.Combine(_directory, name + ".sp"), ScientificDataModule.CreateSpSpectrumCodec().Encode(document));
     }
 }

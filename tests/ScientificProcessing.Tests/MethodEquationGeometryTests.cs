@@ -1,4 +1,5 @@
 using System.Globalization;
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Domain;
 
@@ -6,6 +7,7 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationGeometryTests
 {
+    private static readonly IMethodEquationPreview MethodEquationPreview = new MethodEquationPreviewService();
     [Theory]
     [InlineData("Ymax([curve]) - Ymin(\"curve\")", 9, "%T")]
     [InlineData("(XYmax([curve]) - XYmin([curve])) / Interval([curve])", 2, null)]
@@ -380,7 +382,7 @@ public sealed class MethodEquationGeometryTests
             [new(260, .5), new(270, double.NaN)],
             [new(260, .5), new(double.PositiveInfinity, .6)],
             [new(260, .5), new(0, .6)],
-            Enumerable.Range(0, SpectralFilterPreview.MaxInputPoints + 1).Select(i => new SpectralPreviewPoint(250 + i, .5)).ToArray(),
+            Enumerable.Range(0, ISpectralFilterPreview.MaxInputPoints + 1).Select(i => new SpectralPreviewPoint(250 + i, .5)).ToArray(),
         })
             Refuses("Npts([curve])", valid with { Points = points }, "Invalid", "SpectrumGeometryInvalidPoints", 5, 7);
         foreach (var points in new SpectralPreviewPoint[][]

@@ -1,3 +1,4 @@
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Domain;
 
@@ -5,6 +6,7 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class SpectralPeakThresholdPairTests
 {
+    private static readonly ISpectralFilterPreview SpectralFilterPreview = new SpectralFilterPreviewService();
     private static readonly SpectralPreviewPoint[] Absorbance =
         new[] { .2, .4, .75, .3, .02, .2, .7, .4, .2 }.Select((y, i) => new SpectralPreviewPoint(200 + i, y)).ToArray();
 
@@ -117,7 +119,7 @@ public sealed class SpectralPeakThresholdPairTests
             ["start"] = "200", ["end"] = "208", ["threshold"] = ".72", ["refinePosition"] = "false",
         });
         var normal = Public([legacy]);
-        Assert.Equal(13, SpectralFilterPreview.MaxParameters("PeakTable"));
+        Assert.Equal(13, ISpectralFilterPreview.MaxParameters("PeakTable"));
         Assert.Null(normal.Issue);
         Assert.Equal(new SpectralPreviewPeakRow(202, .75, "Peak", "CurrentGridPoint"), Assert.Single(normal.PeakTable!.Rows));
         Assert.Equal(normal.PeakTable.Rows.ToArray(), Preview(Absorbance, "A", [legacy]).PeakTable!.Rows.ToArray());

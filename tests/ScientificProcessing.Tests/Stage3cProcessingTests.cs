@@ -1,3 +1,4 @@
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Domain;
 
@@ -5,6 +6,8 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class Stage3cProcessingTests
 {
+    private static readonly IMethodEquationPreview MethodEquationPreview = new MethodEquationPreviewService();
+    private static readonly ISpectralFilterPreview SpectralFilterPreview = new SpectralFilterPreviewService();
     [Theory]
     [InlineData("log", 10.0, 1.0)]
     [InlineData("ln", 1.0, 0.0)]

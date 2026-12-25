@@ -15,7 +15,7 @@ internal static partial class SpectralFilters
         string? xUnit, string? yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references, string? verifiedDatasetName,
         bool allowPeakThresholdPair = false)
     {
-        if (input.Count is 0 or > SpectralFilterPreview.MaxInputPoints ||
+        if (input.Count is 0 or > ISpectralFilterPreview.MaxInputPoints ||
             input.Any(point => point.Y is not { } y || !double.IsFinite(y) || !double.IsFinite(point.X)))
             return Failure("PreviewSpectrumInputInvalid", "Preview requires 1–20,000 complete, finite spectrum points.");
         if (steps.Count > MaxSteps)
@@ -64,13 +64,13 @@ internal static partial class SpectralFilters
             if (step.Enabled)
             {
                 var parameters = step.Parameters;
-                var maxParameters = peakThresholds is not null ? 15 : SpectralFilterPreview.MaxParameters(step.Type);
+                var maxParameters = peakThresholds is not null ? 15 : ISpectralFilterPreview.MaxParameters(step.Type);
                 if (parameters.Count > maxParameters)
                     return Failure("PreviewInvalidParameter", "Too many spectral filter parameters.", step.Id);
                 try
                 {
                     if (peak is not null && step.Type != "PeakTable") peak = peak with { CanHighlight = false };
-                    if (SpectralFilterPreview.IsTransformStep(step.Type))
+                    if (ISpectralFilterPreview.IsTransformStep(step.Type))
                     {
                         if (priorUntypedOperation)
                             return Failure("PreviewTransformOrderUnsupported",

@@ -200,12 +200,13 @@ public static class MethodEndpoints
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
             [FromServices] IMethodDrafts methods,
+            [FromServices] FlowPilot.Modules.ScientificProcessing.Contracts.IMethodEquationPreview equationPreview,
             CancellationToken ct) =>
         {
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var result = await methods.PublishAsync(methodId, request, ct, principal?.Subject, principal,
-                FlowPilot.Modules.ScientificProcessing.Contracts.MethodEquationPreview.IsValidSyntax);
+                equationPreview.IsValidSyntax);
             if (result.RequestConflict)
                 return Results.Conflict(new MethodPublishConflict("MethodPublishRequestConflict", Message: "此发布请求已用于不同的草稿版本或方法。"));
             if (result.NotFound)

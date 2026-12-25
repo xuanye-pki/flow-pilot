@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Domain;
 
@@ -7,6 +8,7 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class SpectralTransformPreviewTests
 {
+    private static readonly ISpectralFilterPreview SpectralFilterPreview = new SpectralFilterPreviewService();
     private static readonly Fixture Cases = JsonSerializer.Deserialize<Fixture>(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spectral-transform-preview.json")),
         new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } })!;

@@ -1,3 +1,4 @@
+using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 
 namespace FlowPilot.InstrumentSimulator.Spectra;
@@ -9,7 +10,7 @@ public sealed class SpSampleSpectrumFileReader : ISampleSpectrumFileReader
 {
     private const double NanometersPerReciprocalCentimeter = 1e7;
 
-    private readonly ISpSpectrumCodec _codec = new SpSpectrumCodec();
+    private readonly ISpSpectrumCodec _codec = ScientificDataModule.CreateSpSpectrumCodec();
 
     public IReadOnlyCollection<string> FileExtensions { get; } = [".sp"];
 
