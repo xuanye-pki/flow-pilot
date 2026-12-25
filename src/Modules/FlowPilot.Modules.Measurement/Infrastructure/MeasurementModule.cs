@@ -1,3 +1,4 @@
+using FlowPilot.Modules.Measurement.Application;
 using FlowPilot.Modules.Measurement.Application.Ports;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Measurement.Infrastructure;
