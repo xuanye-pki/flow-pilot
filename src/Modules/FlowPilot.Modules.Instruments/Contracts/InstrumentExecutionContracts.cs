@@ -92,6 +92,7 @@ public enum ArmOperationStatus
     InstrumentBusy = 2,
     UnknownOperationBlocking = 3,
     InstrumentNotFound = 4,
+    IdempotencyConflict = 5,
 }
 
 public sealed record ArmOperationRequest(

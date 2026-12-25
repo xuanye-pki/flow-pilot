@@ -106,28 +106,29 @@ internal sealed class PostgresMethodRepository(
             Configuration = record.ConfigurationJson,
         }, transaction, cancellationToken: ct));
 
-    public async Task<MethodHeadState?> UpdateDraftHeadAsync(UpdateMethodDraftHeadRecord record, CancellationToken ct = default)
-    {
-        var updated = await connection.QuerySingleOrDefaultAsync<MethodRowMappings.MethodRow>(new CommandDefinition($"""
-            UPDATE method_heads
-            SET name = @Name,
-                description = @Description,
-                draft_version = draft_version + 1,
-                library_version = library_version + 1,
-                acquisition_type = @AcquisitionType,
-                updated_at_utc = NOW(),
-                updated_by = @UpdatedBy
-            WHERE method_id = @MethodId
-              AND archived_at_utc IS NULL
-              AND draft_version = @ExpectedDraftVersion
-              AND library_version = COALESCE(@ExpectedLibraryVersion, library_version)
-              AND lifecycle_status IN ('draft', 'unlocked')
-              AND method_type = @MethodType
-              AND instrument_model = @InstrumentModel
-            RETURNING {MethodRowMappings.MethodColumns};
-            """, record, transaction, cancellationToken: ct)).ConfigureAwait(false);
-        return updated is null ? null : MethodRowMappings.ToHeadState(updated);
-    }
+    public Task<MethodHeadState?> UpdateDraftHeadAsync(UpdateMethodDraftHeadRecord record, CancellationToken ct = default) =>
+        ExecuteWithMethodNameConflictAsync(async () =>
+        {
+            var updated = await connection.QuerySingleOrDefaultAsync<MethodRowMappings.MethodRow>(new CommandDefinition($"""
+                UPDATE method_heads
+                SET name = @Name,
+                    description = @Description,
+                    draft_version = draft_version + 1,
+                    library_version = library_version + 1,
+                    acquisition_type = @AcquisitionType,
+                    updated_at_utc = NOW(),
+                    updated_by = @UpdatedBy
+                WHERE method_id = @MethodId
+                  AND archived_at_utc IS NULL
+                  AND draft_version = @ExpectedDraftVersion
+                  AND library_version = COALESCE(@ExpectedLibraryVersion, library_version)
+                  AND lifecycle_status IN ('draft', 'unlocked')
+                  AND method_type = @MethodType
+                  AND instrument_model = @InstrumentModel
+                RETURNING {MethodRowMappings.MethodColumns};
+                """, record, transaction, cancellationToken: ct)).ConfigureAwait(false);
+            return updated is null ? null : MethodRowMappings.ToHeadState(updated);
+        });
 
     public async Task<WavelengthScanMethodRevision> PublishRevisionAsync(
         PublishMethodRevisionRecord record,
@@ -212,22 +213,23 @@ internal sealed class PostgresMethodRepository(
         return updated is null ? null : MethodRowMappings.ToUtcOffset(updated.Value);
     }
 
-    public async Task<bool> TryRestoreAsync(
+    public Task<bool> TryRestoreAsync(
         Guid methodId,
         long expectedLibraryVersion,
         string name,
         Guid? folderId,
         string actor,
-        CancellationToken ct = default)
-    {
-        var affected = await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE methods SET archived_at_utc = NULL, archived_by = NULL, name = @Name, folder_id = @FolderId,
-                updated_at_utc = now(), updated_by = @actor, library_version = library_version + 1
-            WHERE method_id = @id AND archived_at_utc IS NOT NULL AND library_version = @ExpectedLibraryVersion;
-            """, new { id = methodId, ExpectedLibraryVersion = expectedLibraryVersion, Name = name, FolderId = folderId, actor },
-            transaction, cancellationToken: ct)).ConfigureAwait(false);
-        return affected == 1;
-    }
+        CancellationToken ct = default) =>
+        ExecuteWithMethodNameConflictAsync(async () =>
+        {
+            var affected = await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE methods SET archived_at_utc = NULL, archived_by = NULL, name = @Name, folder_id = @FolderId,
+                    updated_at_utc = now(), updated_by = @actor, library_version = library_version + 1
+                WHERE method_id = @id AND archived_at_utc IS NOT NULL AND library_version = @ExpectedLibraryVersion;
+                """, new { id = methodId, ExpectedLibraryVersion = expectedLibraryVersion, Name = name, FolderId = folderId, actor },
+                transaction, cancellationToken: ct)).ConfigureAwait(false);
+            return affected == 1;
+        });
 
     public async Task<bool> TryDeleteUnpublishedAsync(
         Guid methodId,
@@ -242,36 +244,38 @@ internal sealed class PostgresMethodRepository(
         return affected == 1;
     }
 
-    public async Task<MethodHeadState> UpdateFolderAsync(
+    public Task<MethodHeadState> UpdateFolderAsync(
         Guid methodId,
         Guid? folderId,
         string? updatedBy,
-        CancellationToken ct = default)
-    {
-        var updated = await connection.QuerySingleAsync<MethodRowMappings.MethodRow>(new CommandDefinition($"""
-            UPDATE method_heads
-            SET folder_id = @FolderId, updated_at_utc = NOW(), updated_by = @UpdatedBy, library_version = library_version + 1
-            WHERE method_id = @MethodId
-            RETURNING {MethodRowMappings.MethodColumns};
-            """, new { MethodId = methodId, FolderId = folderId, UpdatedBy = updatedBy }, transaction, cancellationToken: ct)).ConfigureAwait(false);
-        return MethodRowMappings.ToHeadState(updated);
-    }
+        CancellationToken ct = default) =>
+        ExecuteWithMethodNameConflictAsync(async () =>
+        {
+            var updated = await connection.QuerySingleAsync<MethodRowMappings.MethodRow>(new CommandDefinition($"""
+                UPDATE method_heads
+                SET folder_id = @FolderId, updated_at_utc = NOW(), updated_by = @UpdatedBy, library_version = library_version + 1
+                WHERE method_id = @MethodId
+                RETURNING {MethodRowMappings.MethodColumns};
+                """, new { MethodId = methodId, FolderId = folderId, UpdatedBy = updatedBy }, transaction, cancellationToken: ct)).ConfigureAwait(false);
+            return MethodRowMappings.ToHeadState(updated);
+        });
 
-    public async Task<bool> TryMoveWithVersionAsync(
+    public Task<bool> TryMoveWithVersionAsync(
         Guid methodId,
         long expectedLibraryVersion,
         Guid? folderId,
         string? actor,
-        CancellationToken ct = default)
-    {
-        var affected = await connection.ExecuteAsync(new CommandDefinition("""
-            UPDATE methods SET folder_id = @FolderId, updated_at_utc = now(), updated_by = @actor,
-                library_version = library_version + 1
-            WHERE method_id = @MethodId AND library_version = @ExpectedLibraryVersion AND archived_at_utc IS NULL;
-            """, new { MethodId = methodId, ExpectedLibraryVersion = expectedLibraryVersion, FolderId = folderId, actor },
-            transaction, cancellationToken: ct)).ConfigureAwait(false);
-        return affected == 1;
-    }
+        CancellationToken ct = default) =>
+        ExecuteWithMethodNameConflictAsync(async () =>
+        {
+            var affected = await connection.ExecuteAsync(new CommandDefinition("""
+                UPDATE methods SET folder_id = @FolderId, updated_at_utc = now(), updated_by = @actor,
+                    library_version = library_version + 1
+                WHERE method_id = @MethodId AND library_version = @ExpectedLibraryVersion AND archived_at_utc IS NULL;
+                """, new { MethodId = methodId, ExpectedLibraryVersion = expectedLibraryVersion, FolderId = folderId, actor },
+                transaction, cancellationToken: ct)).ConfigureAwait(false);
+            return affected == 1;
+        });
 
     public async Task<bool> TryReplaceDraftAsync(
         Guid methodId,
@@ -368,4 +372,17 @@ internal sealed class PostgresMethodRepository(
             FROM method_heads
             WHERE method_id = @MethodId;
             """, new { MethodId = methodId }, transaction, cancellationToken: ct));
+
+    private static async Task<T> ExecuteWithMethodNameConflictAsync<T>(Func<Task<T>> operation)
+    {
+        try
+        {
+            return await operation().ConfigureAwait(false);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation &&
+            ex.ConstraintName == "uq_active_method_name")
+        {
+            throw new MethodNameConflictException(MethodNameConflictException.DefaultMessage, ex);
+        }
+    }
 }

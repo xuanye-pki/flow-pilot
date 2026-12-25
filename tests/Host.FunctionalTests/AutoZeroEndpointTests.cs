@@ -451,6 +451,60 @@ public sealed class AutoZeroEndpointTests
         Assert.Null((await runtimeStore.GetRuntimeAsync("inst-1"))?.ActiveOperationId);
     }
 
+    [Fact]
+    public async Task AutoZeroReturnsSemanticConflictWhenArmReportsIdempotencyConflictWithoutExistingOperation()
+    {
+        var gateway = new StubAutoZeroGateway { Snapshot = ReadySnapshot() };
+        var runtimeStore = new InMemoryInstrumentRuntimeService("inst-1")
+        {
+            ArmResultOverride = new ArmOperationResult(
+                ArmOperationStatus.IdempotencyConflict,
+                null,
+                null,
+                "Operation idempotency key conflicted with an existing operation."),
+        };
+
+        await using var app = await BuildAppAsync(gateway, runtimeService: runtimeStore, workstation: new StubWorkstationService("inst-1"));
+        using var client = app.GetTestClient();
+
+        using var resp = await client.PostAsJsonAsync("/api/instruments/autozero", new
+        {
+            mode = "Percent100",
+            idempotencyKey = "az-race-missing",
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+        var body = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("SemanticConflict", body.GetProperty("status").GetString());
+        Assert.Equal("SemanticConflict", body.GetProperty("executionState").GetString());
+        Assert.Equal("AutoZero idempotency key conflicted with an existing operation.", body.GetProperty("detail").GetString());
+        Assert.Equal(0, gateway.DispatchCount);
+    }
+
+    [Fact]
+    public async Task AutoZeroReconcilesWhenArmReportsIdempotencyConflictWithRacedOperation()
+    {
+        var gateway = new StubAutoZeroGateway { Snapshot = ReadySnapshot() };
+        var runtimeStore = new InMemoryInstrumentRuntimeService("inst-1");
+        runtimeStore.SeedRacedOperationOnArm = true;
+
+        await using var app = await BuildAppAsync(gateway, runtimeService: runtimeStore, workstation: new StubWorkstationService("inst-1"));
+        using var client = app.GetTestClient();
+
+        using var resp = await client.PostAsJsonAsync("/api/instruments/autozero", new
+        {
+            mode = "Percent100",
+            idempotencyKey = "az-race-existing",
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+        var body = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+        Assert.Equal("SemanticConflict", body.GetProperty("status").GetString());
+        Assert.Equal("SemanticConflict", body.GetProperty("executionState").GetString());
+        Assert.Equal("Idempotency key was already used with a different action, instrument target, or AutoZero mode.", body.GetProperty("detail").GetString());
+        Assert.Equal(0, gateway.DispatchCount);
+    }
+
     private sealed class UnknownLengthJsonContent(string json) : HttpContent
     {
         private readonly byte[] _bytes = Encoding.UTF8.GetBytes(json);
@@ -497,8 +551,43 @@ public sealed class AutoZeroEndpointTests
         public Task<InstrumentRuntimeSnapshot> UpdateGateStateAsync(string instrumentId, string gateState, string? gateReason, bool requiresOperatorConfirmation, long? hostGeneration = null, long? connectionGeneration = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public ArmOperationResult? ArmResultOverride { get; set; }
+
+        public bool SeedRacedOperationOnArm { get; set; }
+
         public Task<ArmOperationResult> TryArmOperationAsync(ArmOperationRequest request, CancellationToken cancellationToken = default)
         {
+            if (SeedRacedOperationOnArm)
+            {
+                _operations[request.OperationId] = new InstrumentOperationRecord(
+                    request.OperationId,
+                    request.InstrumentId,
+                    request.DeviceCommandId,
+                    request.ActionType,
+                    request.ActionVersion,
+                    "different-digest",
+                    1,
+                    1,
+                    1,
+                    InstrumentOperationState.Completed,
+                    "Completed by racing caller",
+                    1,
+                    DateTimeOffset.UtcNow,
+                    DateTimeOffset.UtcNow,
+                    request.ConnectionSessionId,
+                    request.AccessSessionId);
+                return Task.FromResult(new ArmOperationResult(
+                    ArmOperationStatus.IdempotencyConflict,
+                    null,
+                    null,
+                    "Operation idempotency key conflicted with an existing operation."));
+            }
+
+            if (ArmResultOverride is not null)
+            {
+                return Task.FromResult(ArmResultOverride);
+            }
+
             if (!_runtimes.TryGetValue(request.InstrumentId, out var runtime))
             {
                 return Task.FromResult(new ArmOperationResult(ArmOperationStatus.InstrumentNotFound, null, null, "Not found"));
