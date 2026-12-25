@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
 import { i18n } from '../../shared/i18n';
-import type { RegisteredInstrument } from '../instruments/instrumentApi';
+import type { RegisteredInstrument } from '../instruments';
 import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
 import { acquisitionQueryKeys, createAcquisitionQueries } from './acquisitionQueries';
 import {

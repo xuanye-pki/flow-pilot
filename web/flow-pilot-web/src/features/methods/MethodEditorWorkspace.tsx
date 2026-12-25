@@ -44,7 +44,7 @@ import { PanelToggle, ResizeGroup, ResizeHandle, useWorkspacePanels } from '../.
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
 import { ApiError, TransportError } from '../../infrastructure/http/apiError';
 import type { components } from '../../infrastructure/http/generated/schema';
-import type { AutoZeroInstrumentRequest, AutoZeroInstrumentResponse } from '../instruments/instrumentApi';
+import type { AutoZeroInstrumentRequest, AutoZeroInstrumentResponse } from '../instruments';
 import type { MethodApiClient, MethodLifecycleEvent, WavelengthScanMethodRevisionSummary } from './methodApi';
 import { MethodESignDialog, type MethodESignRequest } from './MethodESignDialog';
 import { MethodSectionPreview } from './MethodSectionPreview';

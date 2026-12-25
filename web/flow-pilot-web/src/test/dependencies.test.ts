@@ -12,7 +12,7 @@ const sources = import.meta.glob<string>([
 ], { eager: true, import: 'default', query: '?raw' });
 
 const coreLayers = new Set(['workbench', 'shared', 'infrastructure']);
-const featureEntries = new Set(['/src/features/instruments/instrumentApi']);
+const featureEntries = new Set(['/src/features/instruments', '/src/features/instruments/index']);
 const importNodes = new Set(['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression', 'TSImportType']);
 
 function collectUsage(node: unknown, imports: string[], calls: string[]) {
@@ -99,7 +99,8 @@ it('detects type-only, dynamic, re-exported, infrastructure, and direct fetch vi
     '../infrastructure/query/bad.ts': "import { createHttpApiClient } from '../../features/measurement/acquisitionApi';",
     '../features/measurement/badClient.ts': "import createClient from 'openapi-fetch'; void fetch('/api/test');",
     '../features/measurement/example.ts': [
-      "import type { InstrumentApiClient } from '../instruments/instrumentApi';",
+      "import type { InstrumentApiClient } from '../instruments';",
+      "import type { RegisteredInstrument } from '../instruments/instrumentApi';",
       "export { store } from '../instruments/internal';",
       "const open = () => import('../instruments/workspace');",
     ].join('\n'),
@@ -108,6 +109,7 @@ it('detects type-only, dynamic, re-exported, infrastructure, and direct fetch vi
     '../infrastructure/query/bad.ts → ../../features/measurement/acquisitionApi',
     '../features/measurement/badClient.ts → fetch()',
     '../features/measurement/badClient.ts → openapi-fetch',
+    '../features/measurement/example.ts → ../instruments/instrumentApi',
     '../features/measurement/example.ts → ../instruments/internal',
     '../features/measurement/example.ts → ../instruments/workspace',
   ]);

@@ -4,7 +4,7 @@ import {
   DEVICE_CONTROL_TIMEOUT_MS,
   type ApiHttpClient,
 } from '../../infrastructure/http/client';
-import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments/instrumentApi';
+import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments';
 import {
   normalizeAcquisitionState,
   normalizeCoverageState,
