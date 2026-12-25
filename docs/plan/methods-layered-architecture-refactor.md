@@ -58,10 +58,11 @@ Strict inward dependency direction:
 
 ### Read-Side vs In-Transaction Read Rule (Critical)
 - **Standalone queries** (library browse, search, method detail, folder list, published revisions, lifecycle events, standalone receipt reads, archive check) use `IMethodReadQueries` without opening a `UnitOfWork`.
-- **In-transaction reads** (any read participating in a write decision, lock-then-read, idempotency replay, or pre-commit response construction) **MUST** use repositories bound to the same `IMethodsTransaction`.
+- **In-transaction reads** (reads performed within an existing transaction, including lock-dependent decisions, idempotency replay, and pre-commit response construction) **MUST** use repositories bound to that transaction.
   - Concrete examples to preserve:
     - `PostgresWavelengthScanMethods.cs:757` reads method revision summaries inside the save transaction before commit.
     - `PostgresMethodLifecycle.cs:84,91` reads the method row and revision summaries inside the idempotent-replay transaction.
+- **Explicit pre-transaction / post-commit reads** required by a use case (specifically the archive flow's `RepeatableRead` snapshot read, `Workflow` reference lookup outside the `Methods` write transaction, and post-commit re-read after CAS failure) remain outside the write transaction. Do not expand transaction boundaries solely to satisfy the in-transaction rule.
 
 ### Repository Boundary Rules
 - Repository loads, locks, and persists business state.
@@ -79,7 +80,7 @@ Contracts/
   IMethodValidation.cs               # Direct config validation: ValidateDraft(ValidateMethodDraftRequest, MethodPreparationSupport, bool)
   IMethodDrafts.cs                   # CreateAsync, SaveDraftAsync, PublishAsync, EditRevisionAsync, DiscardDraftAsync, ValidateMethodDraftAsync
   IMethodLifecycle.cs                # TransitionLifecycleAsync
-  IMethodArchive.cs                  # PreviewArchiveAsync, ArchiveMethodAsync, RestoreAsync, DeleteUnpublishedAsync
+  IMethodArchive.cs                  # PreviewArchiveAsync, ArchiveMethodAsync (accepts expected version + reviewed workflow references), RestoreAsync, DeleteUnpublishedAsync
   IMethodLibrary.cs                  # CreateFolderAsync, RenameFolderAsync, MoveFolderAsync, GetFolderDeleteImpactAsync, DeleteFolderAsync, MoveMethodAsync, MoveManyAsync, SetFavoriteAsync
   IWorkflowMethodReferenceReader.cs  # Narrow public port for archive reference lookup (implemented by FlowPilot.Server adapting IWorkflowRevisions)
   (Keep existing DTO / contract records in Contracts/)
@@ -128,8 +129,11 @@ Infrastructure/
 ```
 
 Notes on contract mapping:
-- Every method on existing `IWavelengthScanMethods` (lines 364–405 of `WavelengthScanMethodContracts.cs`) must map to one of the narrow `Contracts/` interfaces above.
-- Known callers of the two previously easy-to-miss methods:
+- Preserve every existing **business capability and HTTP contract**. Internal-facing operations may be consolidated or moved behind internal ports when required by the new application boundary:
+  - `GetArchiveSourceAsync` becomes an internal read operation (used by `PreviewMethodArchiveHandler` and `ArchiveMethodHandler`, not a public `Contracts` method).
+  - The public `IMethodArchive.ArchiveMethodAsync` **must** accept the reviewed workflow references (and expected version/actor) and **must not** expose an unchecked archive-write entry point that bypasses workflow reference verification.
+  - Existing direct test callers to update: `MethodApiTests.cs:71,73` and `MethodBaselineTests.cs:88-89,299-300,466-467`.
+- Known callers of the two previously easy-to-miss public methods:
   - `ValidateDraft`: `MethodEndpoints.cs:121`, `AcquisitionEndpoints.cs:1179`, `AcquisitionEndpoints.cs:1340`
   - `TryResolveSlitPositionIndex`: `MethodRevisionLookupPortAdapter.cs:23`
 - Remove `Application/.gitkeep` once files exist in `Application/`.
@@ -151,13 +155,14 @@ Notes on contract mapping:
    - Repositories exposed by `IMethodsTransaction` strictly share that connection and transaction.
 5. **Implement narrow Repositories & ReadQueries** in `Infrastructure/Persistence/`, moving all SQL out of the old `partial` files without altering SQL semantics, lock keys, or CAS conditions. Keep in-transaction reads on repositories, standalone queries on `IMethodReadQueries`.
 6. **Implement `Application/` handlers** for all write/orchestration use cases:
-   - **`ArchiveMethodHandler` / `PreviewMethodArchiveHandler`**: preserve the exact multi-step flow (do NOT claim or introduce cross-module atomicity — there is no new-binding fence across `Methods` and `Workflow`, per `MethodEndpoints.cs:478-486`):
+   - **`PreviewMethodArchiveHandler`**: performs only step 1 (`RepeatableRead` archive source snapshot read) and step 3 (`Contracts.IWorkflowMethodReferenceReader` lookup), returning the preview DTO.
+   - **`ArchiveMethodHandler`**: preserves the exact multi-step write flow (do NOT claim or introduce cross-module atomicity — there is no new-binding fence across `Methods` and `Workflow`, per `MethodEndpoints.cs:478-486`):
      1. Read archive source in a `RepeatableRead` snapshot (`MethodNotFound` / `MethodArchived` / `MethodReadOnly`).
      2. Compare client `expected` preview version against current version (`MethodArchiveVersionChanged`).
-     3. Query current workflow references via `Contracts.IWorkflowMethodReferenceReader`.
+     3. Query current workflow references via `Contracts.IWorkflowMethodReferenceReader` (outside the `Methods` write transaction).
      4. Compare reviewed reference sets (`PublishedWorkflowRevisionIds` and `Drafts`); reject with `MethodArchiveReferencesChanged` if changed.
      5. Open a `Methods` write transaction, acquire `pg_advisory_xact_lock(hashtextextended('methods.binding', 0))`, and execute the CAS update.
-     6. Commit; if CAS updated 0 rows, re-read current archive source to classify the exact error (`MethodNotFound` / `MethodArchived` / `MethodReadOnly` / `MethodArchiveVersionChanged`), matching `PostgresMethodArchive.cs:67-68`.
+     6. Commit; if CAS updated 0 rows, re-read current archive source (outside the committed write transaction) to classify the exact error (`MethodNotFound` / `MethodArchived` / `MethodReadOnly` / `MethodArchiveVersionChanged`), matching `PostgresMethodArchive.cs:67-68`.
    - **`TransitionMethodLifecycleHandler`**: preserve exact advisory lock -> receipt replay/digest conflict (in-transaction read of method + revisions) -> `FOR UPDATE` -> archived check -> version check -> domain transition -> persist event + update -> commit order.
    - **`CreateMethodHandler`, `SaveMethodDraftHandler`, `PublishMethodHandler`, `EditMethodRevisionHandler`, `DiscardMethodDraftHandler`, `ManageMethodFoldersHandler`, `MoveMethodsHandler`, `RestoreMethodHandler`, `DeleteUnpublishedMethodHandler`, and `SetMethodFavoriteHandler`**: preserve all existing behavior (including prepared-sample save-as, manual dormant copy, in-transaction revision reads before commit, and command receipts).
 7. **Split `IWavelengthScanMethods`** into the narrow `Contracts/` interfaces (including `IMethodValidation` and `IMethodCapabilities`) and register them explicitly in `MethodsModule.cs` (keep `MethodsModule.AddMethodsPersistence` signature compatible, or update all callers cleanly).
@@ -183,9 +188,11 @@ Run after implementation (report exact outputs and distinguish build, unit tests
 dotnet build FlowPilot.sln --no-restore
 dotnet test tests/ArchitectureTests/ArchitectureTests.csproj
 dotnet test tests/Methods.Tests/Methods.Tests.csproj
+dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --filter "RequiresPostgres!=true"
 rg -n 'IWavelengthScanMethods|PostgresWavelengthScanMethods' src tests -g '*.cs'
 git diff --check
 ```
+Note: `--filter "RequiresPostgres!=true"` exercises non-DB Host regressions (such as `StandaloneAcquisitionGuardTests`) even when Docker/PostgreSQL is unavailable, but does **not** count as PostgreSQL acceptance.
 ### PostgreSQL Integration Acceptance (Required — Do Not Treat Silent Return as Pass)
 `tests/Methods.Tests/` contains pure rule unit tests only. Database integration tests live in `tests/Host.FunctionalTests/`, where several tests (e.g., `MethodApiTests.cs:286-287`) return early and report green if `FLOWPILOT_TEST_POSTGRES` is unset.
 
@@ -199,14 +206,14 @@ bash scripts/check-postgres.sh
 ## Acceptance Criteria
 - `src/Modules/FlowPilot.Modules.Methods/Application/` contains all write/orchestration handlers and ports; `.gitkeep` is removed.
 - `rg -n 'IWavelengthScanMethods|PostgresWavelengthScanMethods' src tests -g '*.cs'` returns **zero matches**, and the old monolithic files are deleted.
-- Every method from the former `IWavelengthScanMethods` (including `ValidateDraft` and `TryResolveSlitPositionIndex`) is preserved on the narrow `Contracts/` interfaces.
-- `MethodEndpoints.MapArchive` no longer injects `IWorkflowRevisions` or compares workflow reference sets; archive flow preserves `RepeatableRead` snapshot read, `methods.binding` advisory lock, CAS update, and post-failure re-read error classification without expanding transaction scope.
-- Standalone reads use `IMethodReadQueries`; all write-decision, idempotency-replay, and pre-commit response reads use transaction-bound repositories.
+- Every existing business capability and HTTP contract from the former `IWavelengthScanMethods` (including `ValidateDraft` and `TryResolveSlitPositionIndex`) is preserved. `GetArchiveSourceAsync` is internal only, and `IMethodArchive.ArchiveMethodAsync` requires reviewed workflow references (no unchecked public archive-write entry point).
+- `MethodEndpoints.MapArchive` no longer injects `IWorkflowRevisions` or compares workflow reference sets; `PreviewMethodArchiveHandler` runs only the snapshot read + workflow reference lookup; `ArchiveMethodHandler` preserves `RepeatableRead` snapshot read, `methods.binding` advisory lock, CAS update, and post-commit re-read error classification without expanding transaction scope.
+- Standalone reads use `IMethodReadQueries`; reads inside an existing write transaction use transaction-bound repositories; explicitly required pre-transaction/post-commit reads (archive snapshot, workflow reference lookup, post-CAS error re-read) stay outside the write transaction.
 - `Domain/` contains the extracted pure rules (`IsValidFolderName`, `ClonePreparation`, manual concentration copy checks, restore name check).
 - No new NuGet packages added; no SQL migrations changed; no cross-module `ProjectReference`s added; no other module's production code modified.
-- `dotnet build FlowPilot.sln --no-restore`, `ArchitectureTests` (with new structural dependency assertions scoped to `Methods`), `Methods.Tests` (domain + handler unit tests), and `git diff --check` all pass.
+- `dotnet build FlowPilot.sln --no-restore`, `ArchitectureTests` (with new structural dependency assertions scoped to `Methods`), `Methods.Tests` (domain + handler unit tests), non-DB `Host.FunctionalTests --filter "RequiresPostgres!=true"`, and `git diff --check` all pass.
 - `bash scripts/check-postgres.sh` passes (or the task is explicitly reported as **`PostgreSQL 验收未完成`** pending an environment with Docker/PostgreSQL).
 
 ## Stop Conditions
-- If Docker/PostgreSQL is unavailable, complete build, `ArchitectureTests`, and unit tests, then stop PostgreSQL acceptance and report **`PostgreSQL 验收未完成`** with the exact missing prerequisite.
+- If Docker/PostgreSQL is unavailable, complete build, `ArchitectureTests`, `Methods.Tests`, and `Host.FunctionalTests --filter "RequiresPostgres!=true"`, then stop PostgreSQL acceptance and report **`PostgreSQL 验收未完成`** with the exact missing prerequisite.
 - If a signature or constraint conflict cannot be resolved without changing HTTP contracts, DB schema, or another module's production code, stop and report the exact conflict before altering contracts.
