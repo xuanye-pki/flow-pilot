@@ -5,7 +5,7 @@ using FlowPilot.Modules.Measurement.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace FlowPilot.Modules.Measurement.Infrastructure;
+namespace FlowPilot.Modules.Measurement.Application;
 
 internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionService
 {
@@ -32,7 +32,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         IAcquisitionInstrumentPort instrumentPort,
         IAcquisitionScientificDataPort scientificDataPort,
         ISignalDispatcher signalDispatcher,
-        IAcquisitionEventPublisher? eventPublisher = null,
+        IAcquisitionEventPublisher eventPublisher,
         ILogger<MeasurementAcquisitionService>? logger = null,
         IMethodRevisionLookupPort? methodRevisionLookup = null)
     {
@@ -43,7 +43,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         _instrumentPort = instrumentPort ?? throw new ArgumentNullException(nameof(instrumentPort));
         _scientificDataPort = scientificDataPort ?? throw new ArgumentNullException(nameof(scientificDataPort));
         _signalDispatcher = signalDispatcher ?? throw new ArgumentNullException(nameof(signalDispatcher));
-        _eventPublisher = eventPublisher ?? NoOpAcquisitionEventPublisher.Instance;
+        _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
         _logger = logger ?? NullLogger<MeasurementAcquisitionService>.Instance;
         _methodRevisionLookup = methodRevisionLookup;
     }
@@ -292,7 +292,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         if (stopOutcome.Status == PortStopStatus.TimedOutIsolated)
         {
             var evidence = await _instrumentPort.GetOperationEvidenceAsync(acquisition.OperationId.Value, cancellationToken).ConfigureAwait(false);
-            if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
+            if (evidence is not null && AcquisitionAdvancementRules.ShouldMarkUnknownOnStopTimeout(stopOutcome.Status, evidence.State))
             {
                 await _instrumentPort.AdvanceOperationStateAsync(
                     new AdvanceInstrumentOperationCommand(
@@ -310,12 +310,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         await _signalDispatcher.SignalWorkAvailableAsync("stop-requested", cancellationToken).ConfigureAwait(false);
         var refreshed = await GetAcquisitionAsync(acquisitionId, cancellationToken).ConfigureAwait(false);
 
-        var status = stopOutcome.Status switch
-        {
-            PortStopStatus.Stopped or PortStopStatus.StopLogDegradedStopped or PortStopStatus.AlreadyCompleted => StopAcquisitionStatus.StopRequested,
-            PortStopStatus.TimedOutIsolated => StopAcquisitionStatus.StopRequested,
-            _ => StopAcquisitionStatus.Failed,
-        };
+        var status = AcquisitionAdvancementRules.MapStopStatus(stopOutcome.Status);
 
         return new StopAcquisitionResult(status, refreshed ?? acquisition, stopOutcome.Detail);
     }
@@ -451,7 +446,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
     public async Task<int> AdvancePendingAcquisitionsOnceAsync(CancellationToken cancellationToken = default)
     {
-        var pageLimit = Math.Clamp(_advancementOptions.PageLimit, 1, 200);
+        var pageLimit = AcquisitionAdvancementRules.ClampPageLimit(_advancementOptions.PageLimit);
         var pending = await _readQueries.ListPendingAsync(pageLimit, cancellationToken).ConfigureAwait(false);
 
         // Per-item failure isolation: an exception on one acquisition never blocks others.
@@ -650,7 +645,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return;
         }
 
-        if (query.DeviceEvidence is not null && !AreOpticalEvidenceEquivalent(acq.DeviceEvidence, query.DeviceEvidence))
+        if (query.DeviceEvidence is not null && !AcquisitionAdvancementRules.AreOpticalEvidenceEquivalent(acq.DeviceEvidence, query.DeviceEvidence))
         {
             acq = await UpdateAcquisitionDeviceEvidenceAsync(acq, query.DeviceEvidence, cancellationToken).ConfigureAwait(false);
         }
@@ -767,13 +762,14 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
 
         // Re-check DeviceHost state if terminal and all chunks drained.
-        if (AcquisitionStateMachine.IsTerminalOperation(query.ExecutionState) && (query.UnackedChunkCount == 0 || drainedAllUnacked))
+        if (AcquisitionAdvancementRules.ShouldEnterCompleting(query.ExecutionState, query.UnackedChunkCount, drainedAllUnacked))
         {
             var evidence = await _instrumentPort.GetOperationEvidenceAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (evidence is not null && !AcquisitionStateMachine.IsTerminalOperation(evidence.State))
             {
-                var requiresRecoveryConfirm = query.ExecutionState == PortOperationExecutionState.Unknown ||
-                    query.RequiresRecoveryConfirmation;
+                var requiresRecoveryConfirm = AcquisitionAdvancementRules.RequiresRecoveryConfirmation(
+                    query.ExecutionState,
+                    query.RequiresRecoveryConfirmation);
 
                 var advanced = await TryAdvanceOperationWithRefreshAsync(
                     operationId,
@@ -808,7 +804,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             if (latestHostQuery.Reachable &&
                 latestHostQuery.Found &&
                 latestHostQuery.DeviceEvidence is not null &&
-                !AreOpticalEvidenceEquivalent(acq.DeviceEvidence, latestHostQuery.DeviceEvidence))
+                !AcquisitionAdvancementRules.AreOpticalEvidenceEquivalent(acq.DeviceEvidence, latestHostQuery.DeviceEvidence))
             {
                 acq = await UpdateAcquisitionDeviceEvidenceAsync(acq, latestHostQuery.DeviceEvidence, cancellationToken).ConfigureAwait(false);
             }
@@ -819,7 +815,10 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
         if (totalPoints > 0)
         {
-            var isPartial = finalAcqState != AcquisitionState.Completed || totalPoints < acq.ExpectedPointCount;
+            var isPartial = AcquisitionAdvancementRules.ShouldPublishAsPartial(
+                finalAcqState,
+                totalPoints,
+                acq.ExpectedPointCount);
             var publish = await _scientificDataPort.SealAndPublishAsync(
                 new PublishArtifactCommand(
                     CommitOperationId: operationId,
@@ -847,19 +846,21 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 return;
             }
 
-            var coverage = publish.IsPartial ? SpectrumCoverageState.Partial : SpectrumCoverageState.Full;
-            var failureReason = finalAcqState == AcquisitionState.Completed ? null : evidence?.StatusDetail;
+            var decision = AcquisitionAdvancementRules.DecidePublishedSettlement(
+                finalAcqState,
+                publish.IsPartial,
+                evidence?.StatusDetail);
 
             await SettleAcquisitionAsync(
                 acq,
                 finalAcqState,
-                coverage,
+                decision.Coverage,
                 publish.PointCount,
                 publish.ArtifactId,
-                failureReason,
+                decision.FailureReason,
                 cancellationToken).ConfigureAwait(false);
 
-            if (finalAcqState == AcquisitionState.Unknown)
+            if (decision.ReleaseActiveOperationSlot)
             {
                 // Release instrument_runtime.active_operation_id ONLY after partial .sp Artifact and terminal Unknown settle.
                 await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
@@ -872,17 +873,19 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 evidence?.StatusDetail ?? $"Acquisition settled in state '{finalAcqState}' with 0 points.",
                 cancellationToken).ConfigureAwait(false);
 
-            var settledTerminalState = finalAcqState == AcquisitionState.Completed ? AcquisitionState.Failed : finalAcqState;
+            var decision = AcquisitionAdvancementRules.DecideEmptySettlement(
+                finalAcqState,
+                evidence?.StatusDetail);
             await SettleAcquisitionAsync(
                 acq,
-                settledTerminalState,
-                SpectrumCoverageState.None,
+                decision.FinalState,
+                decision.Coverage,
                 receivedPointCount: 0,
                 artifactId: null,
-                failureReason: evidence?.StatusDetail ?? "No spectrum points received.",
+                failureReason: decision.FailureReason,
                 cancellationToken).ConfigureAwait(false);
 
-            if (settledTerminalState == AcquisitionState.Unknown)
+            if (decision.ReleaseActiveOperationSlot)
             {
                 await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
             }
@@ -894,7 +897,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         OpticalVerificationEvidence deviceEvidence,
         CancellationToken cancellationToken)
     {
-        if (AreOpticalEvidenceEquivalent(acq.DeviceEvidence, deviceEvidence))
+        if (AcquisitionAdvancementRules.AreOpticalEvidenceEquivalent(acq.DeviceEvidence, deviceEvidence))
         {
             return acq;
         }
@@ -921,37 +924,6 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
             throw;
         }
-    }
-
-    private static bool AreOpticalEvidenceEquivalent(
-        OpticalVerificationEvidence? left,
-        OpticalVerificationEvidence? right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        return string.Equals(left.Stage, right.Stage, StringComparison.Ordinal) &&
-               string.Equals(left.BlockingReason, right.BlockingReason, StringComparison.Ordinal) &&
-               left.SlitApplied == right.SlitApplied &&
-               left.VerifiedSlitPositionIndex == right.VerifiedSlitPositionIndex &&
-               Nullable.Equals(left.VerifiedSlitBandwidthNm, right.VerifiedSlitBandwidthNm) &&
-               left.LampsApplied == right.LampsApplied &&
-               left.VerifiedUvLampEnabled == right.VerifiedUvLampEnabled &&
-               left.VerifiedVisibleLampEnabled == right.VerifiedVisibleLampEnabled &&
-               left.LampSwitchApplied == right.LampSwitchApplied &&
-               left.VerifiedLampSwitchWavelengthNm == right.VerifiedLampSwitchWavelengthNm &&
-               left.SpeedApplied == right.SpeedApplied &&
-               left.VerifiedScanSpeedCode == right.VerifiedScanSpeedCode &&
-               left.ReadinessVerified == right.ReadinessVerified &&
-               left.BaselineOrReferenceVerified == right.BaselineOrReferenceVerified &&
-               (left.UnverifiedFields ?? []).SequenceEqual(right.UnverifiedFields ?? [], StringComparer.Ordinal);
     }
 
     private async Task<AcquisitionRecord> UpdateAcquisitionProgressAsync(
@@ -1092,8 +1064,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return false;
         }
 
-        if (refreshed.State == targetState ||
-            (AcquisitionStateMachine.IsTerminalOperation(targetState) && AcquisitionStateMachine.IsTerminalOperation(refreshed.State)))
+        if (AcquisitionAdvancementRules.IsOperationAlreadyAtTargetOrTerminal(targetState, refreshed.State))
         {
             return true;
         }
