@@ -83,7 +83,7 @@ public sealed partial class MethodApiTests
             expectedLibraryVersion = headAfterPub1["libraryVersion"]!.GetValue<long>(),
             revisionId = rev1Id,
         });
-        Assert.Equal(HttpStatusCode.OK, editFromV1.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, editFromV1.StatusCode);
         var v2Config = WavelengthProgramConfig([w1, w2], optics: optics, cycles: cycles, use100Baseline: true, baselineCorrection: baseline);
         var draftForV2 = (await fresh.GetFromJsonAsync<JsonObject>(url))!;
         using var saveV2 = await fresh.PutAsJsonAsync(url + "/draft", new

@@ -2,11 +2,6 @@ namespace FlowPilot.Modules.Methods.Contracts;
 
 public static class MethodClientCompatibility
 {
-    public const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
-    public const string QuantDilutionHeader = "X-FlowPilot-Quant-Dilution";
-    public const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
-    public const string ManualDormantCopyHeader = "X-FlowPilot-Manual-Dormant-Copy";
-
     public static MethodPreparationSupport ParsePreparationSupport(string? preparationVersion, string? dilutionVersion) =>
         preparationVersion != "1"
             ? MethodPreparationSupport.None

@@ -1275,6 +1275,7 @@ public sealed class MethodRevisionSelectionApiTests
                 TransportMode = "uds",
             });
             builder.Services.AddMethodsModule();
+            builder.Services.AddScientificProcessingModule();
             builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
             {
                 ConnectionString = connectionString,

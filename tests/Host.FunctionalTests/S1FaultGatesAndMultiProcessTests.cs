@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
@@ -37,7 +38,10 @@ namespace FlowPilot.Tests.Host;
 [Trait("RequiresPostgres", "true")]
 public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private readonly string _tempDir = CreateTempDir();
     private readonly List<IAsyncDisposable> _asyncDisposables = [];
@@ -862,150 +866,178 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             return registered.RootElement.GetProperty("instrumentId").GetString()!;
         }
 
-        var server = StartServer();
-        await WaitForServerChildAsync(server, client);
-        var host = StartHost();
-        var idA = await RegisterAsync("Recovery A", "SIM-RECOVERY-A", a.Port);
-        var idB = await RegisterAsync("Recovery B", "SIM-RECOVERY-B", b.Port);
-        await WaitUntilAsync(async () =>
-        {
-            using var status = await GetStatusAsync();
-            return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
-        }, TimeSpan.FromSeconds(12));
-        using (var select = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idB }))
-        {
-            Assert.True(select.IsSuccessStatusCode, await select.Content.ReadAsStringAsync());
-        }
-        await WaitForReadyAsync();
-        string connectionSession;
-        using (var status = await GetStatusAsync())
-        {
-            connectionSession = status.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString()!;
-        }
-
-        b.Faults.InjectCommandFault(PhoenixCommandIds.GetSysState,
-            new CommandFaultRule(DisconnectAfterAck: true, RemainingCount: 1));
-        await WaitUntilAsync(async () =>
-        {
-            using var status = await GetStatusAsync();
-            var root = status.RootElement;
-            return root.GetProperty("canAcceptNewWork").GetBoolean() &&
-                root.GetProperty("instrumentId").GetString() == idB &&
-                root.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString() != connectionSession;
-        }, TimeSpan.FromSeconds(15));
-        Assert.Null(a.State.GetActiveController());
-
-        var barrier = b.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
-        using var start = await client.PostAsJsonAsync("/api/acquisitions", new
-        {
-            instrumentId = idB, startWavelengthNm = 400, endWavelengthNm = 420, intervalNm = 1,
-        });
-        Assert.True(start.StatusCode == HttpStatusCode.Accepted, await start.Content.ReadAsStringAsync());
-        var original = (await start.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+        Process? server = null;
+        Process? host = null;
         try
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await barrier.WaitUntilReachedAsync(deadline.Token);
+            server = StartServer();
+            await WaitForServerChildAsync(server, client);
+            host = StartHost();
+            var idA = await RegisterAsync("Recovery A", "SIM-RECOVERY-A", a.Port);
+            var idB = await RegisterAsync("Recovery B", "SIM-RECOVERY-B", b.Port);
             await WaitUntilAsync(async () =>
             {
-                var query = await LocalAdminUdsClient.QueryAsync(adminPath, original.OperationId!.Value.ToString("D"));
-                return query.Operation is { Found: true, ObservedPoints: > 0 };
-            }, TimeSpan.FromSeconds(10));
+                using var status = await GetStatusAsync();
+                return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
+            }, TimeSpan.FromSeconds(12));
+            using (var select = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idB }))
+            {
+                Assert.True(select.IsSuccessStatusCode, await select.Content.ReadAsStringAsync());
+            }
+            await WaitForReadyAsync();
+            string connectionSession;
+            using (var status = await GetStatusAsync())
+            {
+                connectionSession = status.RootElement.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString()!;
+            }
 
+            b.Faults.InjectCommandFault(PhoenixCommandIds.GetSysState,
+                new CommandFaultRule(DisconnectAfterAck: true, RemainingCount: 1));
+            await WaitUntilAsync(async () =>
+            {
+                using var status = await GetStatusAsync();
+                var root = status.RootElement;
+                return root.GetProperty("canAcceptNewWork").GetBoolean() &&
+                    root.GetProperty("instrumentId").GetString() == idB &&
+                    root.GetProperty("deviceHostReadiness").GetProperty("connectionSessionId").GetString() != connectionSession;
+            }, TimeSpan.FromSeconds(15));
+            Assert.Null(a.State.GetActiveController());
+
+            var barrier = b.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
+            using var start = await client.PostAsJsonAsync("/api/acquisitions", new
+            {
+                instrumentId = idB, startWavelengthNm = 400, endWavelengthNm = 420, intervalNm = 1,
+            });
+            Assert.True(start.StatusCode == HttpStatusCode.Accepted, await start.Content.ReadAsStringAsync());
+            var original = (await start.Content.ReadFromJsonAsync<AcquisitionRecord>(JsonOptions))!;
+            try
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await barrier.WaitUntilReachedAsync(deadline.Token);
+                await WaitUntilAsync(async () =>
+                {
+                    var query = await LocalAdminUdsClient.QueryAsync(adminPath, original.OperationId!.Value.ToString("D"));
+                    return query.Operation is { Found: true, ObservedPoints: > 0 };
+                }, TimeSpan.FromSeconds(10));
+
+                server.Kill(entireProcessTree: true);
+                await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                host.Kill(entireProcessTree: true);
+                await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                barrier.Release();
+            }
+
+            await using (var connection = new NpgsqlConnection(connectionString))
+                await connection.ExecuteAsync("UPDATE instruments.instruments SET host = NULL, port = NULL");
+            server = StartServer();
+            await WaitForServerChildAsync(server, client);
+            host = StartHost();
+            await WaitUntilAsync(async () =>
+            {
+                using var status = await GetStatusAsync();
+                return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
+            }, TimeSpan.FromSeconds(12));
+            using (var incomplete = await GetStatusAsync())
+            {
+                Assert.Equal(idB, incomplete.RootElement.GetProperty("instrumentId").GetString());
+                Assert.False(incomplete.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
+                Assert.Null(b.State.GetActiveController());
+            }
+            // Complete the registration after both streams have been idle on the missing endpoint.
+            await Task.Delay(300);
+            using (var completeA = await client.PutAsJsonAsync($"/api/instruments/{idA}",
+                new { displayName = "Recovery A", host = "127.0.0.1", port = a.Port }))
+            using (var completeB = await client.PutAsJsonAsync($"/api/instruments/{idB}",
+                new { displayName = "Recovery B", host = "127.0.0.1", port = b.Port }))
+            {
+                completeA.EnsureSuccessStatusCode();
+                completeB.EnsureSuccessStatusCode();
+            }
+            long runtimeVersion = 0;
+            await WaitUntilAsync(async () =>
+            {
+                using var status = await GetStatusAsync();
+                var root = status.RootElement;
+                var permit = root.GetProperty("serverPermit");
+                if (!permit.GetProperty("canSubmitConfirmation").GetBoolean())
+                {
+                    return false;
+                }
+                Assert.Equal(idB, root.GetProperty("instrumentId").GetString());
+                Assert.False(root.GetProperty("canAcceptNewWork").GetBoolean());
+                runtimeVersion = permit.GetProperty("runtimeVersion").GetInt64();
+                return true;
+            }, TimeSpan.FromSeconds(22), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+
+            var url = $"/api/acquisitions/{original.AcquisitionId:D}";
+            var recovered = (await client.GetFromJsonAsync<AcquisitionRecord>(url, JsonOptions))!;
+            Assert.Equal(idB, recovered.InstrumentId);
+            Assert.Equal(original.OperationId, recovered.OperationId);
+            Assert.Equal(AcquisitionState.Unknown, recovered.State);
+            Assert.InRange(recovered.ReceivedPointCount, 1, recovered.ExpectedPointCount - 1);
+            var savedSpectrum = await client.GetByteArrayAsync(url + "/sp");
+            Assert.NotEmpty(savedSpectrum);
+            using (var rejected = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idA }))
+            {
+                Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+            }
+            Assert.Equal(0, a.Faults.ObservedPassiveScanCommands);
+            Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
+
+            using (var confirm = await client.PostAsJsonAsync("/api/system/confirm-recovery", new
+            {
+                instrumentId = idB, operatorName = "Recovery operator", reason = "Checked the original instrument and partial spectrum",
+                expectedRuntimeVersion = runtimeVersion, confirmedOperationIds = new[] { original.OperationId },
+            }))
+            {
+                Assert.True(confirm.IsSuccessStatusCode, await confirm.Content.ReadAsStringAsync());
+            }
+            await WaitForReadyAsync();
+
+            // Restart Server with no pending responsibility while the original DeviceHost is still running.
             server.Kill(entireProcessTree: true);
             await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            host.Kill(entireProcessTree: true);
-            await host.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            server = StartServer();
+            await WaitForServerChildAsync(server, client);
+            await WaitUntilAsync(async () =>
+            {
+                using var status = await GetStatusAsync();
+                var root = status.RootElement;
+                return root.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean() &&
+                    root.GetProperty("instrumentSelection").GetProperty("activeInstrumentId").ValueKind == JsonValueKind.Null &&
+                    root.GetProperty("instrumentSelection").GetProperty("lastInstrumentId").GetString() == idB;
+            }, TimeSpan.FromSeconds(15), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
+            Assert.False(host.HasExited);
+            Assert.Null(b.State.GetActiveController());
+            Assert.Equal(savedSpectrum, await client.GetByteArrayAsync(url + "/sp"));
+            Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
         }
         finally
         {
-            barrier.Release();
-        }
-
-        await using (var connection = new NpgsqlConnection(connectionString))
-            await connection.ExecuteAsync("UPDATE instruments.instruments SET host = NULL, port = NULL");
-        server = StartServer();
-        await WaitForServerChildAsync(server, client);
-        host = StartHost();
-        await WaitUntilAsync(async () =>
-        {
-            using var status = await GetStatusAsync();
-            return status.RootElement.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean();
-        }, TimeSpan.FromSeconds(12));
-        using (var incomplete = await GetStatusAsync())
-        {
-            Assert.Equal(idB, incomplete.RootElement.GetProperty("instrumentId").GetString());
-            Assert.False(incomplete.RootElement.GetProperty("canAcceptNewWork").GetBoolean());
-            Assert.Null(b.State.GetActiveController());
-        }
-        // Complete the registration after both streams have been idle on the missing endpoint.
-        await Task.Delay(300);
-        using (var completeA = await client.PutAsJsonAsync($"/api/instruments/{idA}",
-            new { displayName = "Recovery A", host = "127.0.0.1", port = a.Port }))
-        using (var completeB = await client.PutAsJsonAsync($"/api/instruments/{idB}",
-            new { displayName = "Recovery B", host = "127.0.0.1", port = b.Port }))
-        {
-            completeA.EnsureSuccessStatusCode();
-            completeB.EnsureSuccessStatusCode();
-        }
-        long runtimeVersion = 0;
-        await WaitUntilAsync(async () =>
-        {
-            using var status = await GetStatusAsync();
-            var root = status.RootElement;
-            var permit = root.GetProperty("serverPermit");
-            if (!permit.GetProperty("canSubmitConfirmation").GetBoolean())
+            foreach (var proc in new[] { host, server })
             {
-                return false;
+                if (proc is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                }
+                catch
+                {
+                    // Best-effort process cleanup; DisposeAsync also kills tracked children.
+                }
             }
-            Assert.Equal(idB, root.GetProperty("instrumentId").GetString());
-            Assert.False(root.GetProperty("canAcceptNewWork").GetBoolean());
-            runtimeVersion = permit.GetProperty("runtimeVersion").GetInt64();
-            return true;
-        }, TimeSpan.FromSeconds(22), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
-
-        var url = $"/api/acquisitions/{original.AcquisitionId:D}";
-        var recovered = (await client.GetFromJsonAsync<AcquisitionRecord>(url, JsonOptions))!;
-        Assert.Equal(idB, recovered.InstrumentId);
-        Assert.Equal(original.OperationId, recovered.OperationId);
-        Assert.Equal(AcquisitionState.Unknown, recovered.State);
-        Assert.InRange(recovered.ReceivedPointCount, 1, recovered.ExpectedPointCount - 1);
-        var savedSpectrum = await client.GetByteArrayAsync(url + "/sp");
-        Assert.NotEmpty(savedSpectrum);
-        using (var rejected = await client.PutAsJsonAsync("/api/instruments/selection", new { instrumentId = idA }))
-        {
-            Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         }
-        Assert.Equal(0, a.Faults.ObservedPassiveScanCommands);
-        Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
-
-        using (var confirm = await client.PostAsJsonAsync("/api/system/confirm-recovery", new
-        {
-            instrumentId = idB, operatorName = "Recovery operator", reason = "Checked the original instrument and partial spectrum",
-            expectedRuntimeVersion = runtimeVersion, confirmedOperationIds = new[] { original.OperationId },
-        }))
-        {
-            Assert.True(confirm.IsSuccessStatusCode, await confirm.Content.ReadAsStringAsync());
-        }
-        await WaitForReadyAsync();
-
-        // Restart Server with no pending responsibility while the original DeviceHost is still running.
-        server.Kill(entireProcessTree: true);
-        await server.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        server = StartServer();
-        await WaitForServerChildAsync(server, client);
-        await WaitUntilAsync(async () =>
-        {
-            using var status = await GetStatusAsync();
-            var root = status.RootElement;
-            return root.GetProperty("deviceHostReadiness").GetProperty("spectrumStreamConnected").GetBoolean() &&
-                root.GetProperty("instrumentSelection").GetProperty("activeInstrumentId").ValueKind == JsonValueKind.Null &&
-                root.GetProperty("instrumentSelection").GetProperty("lastInstrumentId").GetString() == idB;
-        }, TimeSpan.FromSeconds(15), () => client.GetStringAsync("/api/system/status").GetAwaiter().GetResult());
-        Assert.False(host.HasExited);
-        Assert.Null(b.State.GetActiveController());
-        Assert.Equal(savedSpectrum, await client.GetByteArrayAsync(url + "/sp"));
-        Assert.Equal(1, b.Faults.ObservedPassiveScanCommands);
     }
 
     [Fact]

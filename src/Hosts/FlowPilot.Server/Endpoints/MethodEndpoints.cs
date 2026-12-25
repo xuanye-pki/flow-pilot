@@ -13,10 +13,10 @@ public static class MethodEndpoints
 {
     // This role must be mapped by trusted host authentication, never from request data.
     private const string MethodFolderAdministratorRole = "MethodLibraryAdministrator";
-    private const string QuantPreparationHeader = MethodClientCompatibility.QuantPreparationHeader;
-    private const string QuantDilutionHeader = MethodClientCompatibility.QuantDilutionHeader;
-    private const string PreparedSampleSaveAsHeader = MethodClientCompatibility.PreparedSampleSaveAsHeader;
-    private const string ManualDormantCopyHeader = MethodClientCompatibility.ManualDormantCopyHeader;
+    private const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
+    private const string QuantDilutionHeader = "X-FlowPilot-Quant-Dilution";
+    private const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
+    private const string ManualDormantCopyHeader = "X-FlowPilot-Manual-Dormant-Copy";
 
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
