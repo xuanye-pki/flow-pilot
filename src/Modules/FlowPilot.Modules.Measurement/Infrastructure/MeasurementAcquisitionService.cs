@@ -1,10 +1,9 @@
 using System.Text.Json;
-using Dapper;
+using FlowPilot.Modules.Measurement.Application.Ports;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Measurement.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Npgsql;
 
 namespace FlowPilot.Modules.Measurement.Infrastructure;
 
@@ -16,6 +15,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
     private readonly MeasurementPersistenceOptions _persistenceOptions;
     private readonly MeasurementAdvancementOptions _advancementOptions;
+    private readonly IMeasurementUnitOfWork _unitOfWork;
+    private readonly IMeasurementReadQueries _readQueries;
     private readonly IAcquisitionInstrumentPort _instrumentPort;
     private readonly IAcquisitionScientificDataPort _scientificDataPort;
     private readonly ISignalDispatcher _signalDispatcher;
@@ -26,6 +27,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
     public MeasurementAcquisitionService(
         MeasurementPersistenceOptions persistenceOptions,
         MeasurementAdvancementOptions advancementOptions,
+        IMeasurementUnitOfWork unitOfWork,
+        IMeasurementReadQueries readQueries,
         IAcquisitionInstrumentPort instrumentPort,
         IAcquisitionScientificDataPort scientificDataPort,
         ISignalDispatcher signalDispatcher,
@@ -35,6 +38,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
     {
         _persistenceOptions = persistenceOptions ?? throw new ArgumentNullException(nameof(persistenceOptions));
         _advancementOptions = advancementOptions ?? throw new ArgumentNullException(nameof(advancementOptions));
+        _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+        _readQueries = readQueries ?? throw new ArgumentNullException(nameof(readQueries));
         _instrumentPort = instrumentPort ?? throw new ArgumentNullException(nameof(instrumentPort));
         _scientificDataPort = scientificDataPort ?? throw new ArgumentNullException(nameof(scientificDataPort));
         _signalDispatcher = signalDispatcher ?? throw new ArgumentNullException(nameof(signalDispatcher));
@@ -111,30 +116,13 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var snapshotJson = JsonSerializer.Serialize(methodSnapshot, JsonOptions);
         var sampleLabel = string.IsNullOrWhiteSpace(request.SampleLabel) ? null : request.SampleLabel.Trim();
 
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-
             // Fixed row lock order step 1: measurement.acquisition_requests / measurement.acquisitions.
-            var existingRequest = await conn.QuerySingleOrDefaultAsync<RequestRow>(
-                new CommandDefinition(
-                    """
-                    SELECT request_id AS RequestId,
-                           idempotency_key AS IdempotencyKey,
-                           instrument_id AS InstrumentId,
-                           sample_label AS SampleLabel,
-                           method_snapshot_json::text AS MethodSnapshotJson,
-                           state AS State,
-                           version AS Version
-                    FROM measurement.acquisition_requests
-                    WHERE idempotency_key = @IdempotencyKey
-                    FOR UPDATE;
-                    """,
-                    new { IdempotencyKey = idempotencyKey },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            var existingRequest = await tx.Acquisitions
+                .LockRequestByIdempotencyKeyAsync(idempotencyKey, cancellationToken)
+                .ConfigureAwait(false);
 
             if (existingRequest is not null)
             {
@@ -153,7 +141,9 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                         $"IdempotencyKey '{idempotencyKey}' was already used with different scan parameters.");
                 }
 
-                var existingAcq = await LoadAcquisitionByRequestIdAsync(conn, tx, existingRequest.RequestId, cancellationToken).ConfigureAwait(false);
+                var existingAcq = await tx.Acquisitions
+                    .GetByRequestIdAsync(existingRequest.RequestId, cancellationToken)
+                    .ConfigureAwait(false);
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return new StartAcquisitionResult(StartAcquisitionStatus.IdempotentReplay, existingAcq);
             }
@@ -176,58 +166,34 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             var operationId = Guid.NewGuid();
             var deviceCommandId = Guid.NewGuid();
 
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    INSERT INTO measurement.acquisition_requests
-                        (request_id, idempotency_key, instrument_id, sample_label, method_snapshot_json, state, version)
-                    VALUES
-                        (@RequestId, @IdempotencyKey, @InstrumentId, @SampleLabel, @MethodSnapshotJson::jsonb, 'Accepted', 1);
-                    """,
-                    new
-                    {
-                        RequestId = requestId,
-                        IdempotencyKey = idempotencyKey,
-                        InstrumentId = instrumentId,
-                        SampleLabel = sampleLabel,
-                        MethodSnapshotJson = snapshotJson,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await tx.Acquisitions.InsertRequestAsync(
+                new NewAcquisitionRequest(
+                    requestId,
+                    idempotencyKey,
+                    instrumentId,
+                    sampleLabel,
+                    snapshotJson),
+                cancellationToken).ConfigureAwait(false);
 
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    INSERT INTO measurement.acquisitions
-                        (acquisition_id, request_id, instrument_id, operation_id, sample_label, method_snapshot_json,
-                         coverage_state, received_point_count, expected_point_count, artifact_id, state, failure_reason, version,
-                         method_id, method_revision_id, method_revision_number, measurement_mode, result_unit, device_evidence_json)
-                    VALUES
-                        (@AcquisitionId, @RequestId, @InstrumentId, NULL, @SampleLabel, @MethodSnapshotJson::jsonb,
-                         'None', 0, @ExpectedPointCount, NULL, 'Accepted', NULL, 1,
-                         @MethodId, @MethodRevisionId, @MethodRevisionNumber, @MeasurementMode, @ResultUnit, NULL);
-                    """,
-                    new
-                    {
-                        AcquisitionId = acquisitionId,
-                        RequestId = requestId,
-                        InstrumentId = instrumentId,
-                        SampleLabel = sampleLabel,
-                        MethodSnapshotJson = snapshotJson,
-                        ExpectedPointCount = expectedPoints,
-                        methodSnapshot.MethodId,
-                        methodSnapshot.MethodRevisionId,
-                        methodSnapshot.MethodRevisionNumber,
-                        methodSnapshot.MeasurementMode,
-                        methodSnapshot.ResultUnit,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await tx.Acquisitions.InsertAcquisitionAsync(
+                new NewAcquisition(
+                    acquisitionId,
+                    requestId,
+                    instrumentId,
+                    sampleLabel,
+                    snapshotJson,
+                    expectedPoints,
+                    methodSnapshot.MethodId,
+                    methodSnapshot.MethodRevisionId,
+                    methodSnapshot.MethodRevisionNumber,
+                    methodSnapshot.MeasurementMode,
+                    methodSnapshot.ResultUnit),
+                cancellationToken).ConfigureAwait(false);
 
             // Fixed row lock order steps 2 & 3: instruments.instrument_runtime -> instruments.instrument_operations.
             var armOutcome = await _instrumentPort.TryArmOperationInTransactionAsync(
-                conn,
-                tx,
+                tx.Connection,
+                tx.Transaction,
                 new ArmInstrumentOperationCommand(
                     operationId,
                     instrumentId,
@@ -246,22 +212,11 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     armOutcome.DiagnosticMessage);
             }
 
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    UPDATE measurement.acquisition_requests
-                    SET state = 'Armed', version = version + 1, updated_at_utc = now()
-                    WHERE request_id = @RequestId;
+            await tx.Acquisitions
+                .MarkArmedAsync(requestId, acquisitionId, operationId, cancellationToken)
+                .ConfigureAwait(false);
 
-                    UPDATE measurement.acquisitions
-                    SET operation_id = @OperationId, state = 'Armed', version = version + 1, updated_at_utc = now()
-                    WHERE acquisition_id = @AcquisitionId;
-                    """,
-                    new { RequestId = requestId, AcquisitionId = acquisitionId, OperationId = operationId },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-            var armed = await LoadAcquisitionByIdAsync(conn, tx, acquisitionId, cancellationToken).ConfigureAwait(false);
+            var armed = await tx.Acquisitions.GetByIdAsync(acquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             // Signal single background advancement loop outside DB transaction (Seam A).
@@ -273,7 +228,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             return new StartAcquisitionResult(StartAcquisitionStatus.Accepted, armed);
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        catch (DuplicateAcquisitionRequestException)
         {
             await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
             // Concurrent idempotency race: re-read winning request.
@@ -374,8 +329,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return null;
         }
 
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var acq = await LoadAcquisitionByIdAsync(conn, transaction: null, acquisitionId, cancellationToken).ConfigureAwait(false);
+        var acq = await _readQueries.GetByIdAsync(acquisitionId, cancellationToken).ConfigureAwait(false);
         if (acq is null || acq.OperationId is null)
         {
             return acq;
@@ -397,42 +351,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         var clampedLimit = Math.Clamp(limit, 1, 200);
         var clampedOffset = Math.Max(0, offset);
 
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var total = await conn.ExecuteScalarAsync<int>(
-            new CommandDefinition("SELECT COUNT(*) FROM measurement.acquisitions;", cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        var rows = await conn.QueryAsync<AcquisitionRow>(
-            new CommandDefinition(
-                """
-                SELECT acquisition_id AS AcquisitionId,
-                       request_id AS RequestId,
-                       instrument_id AS InstrumentId,
-                       operation_id AS OperationId,
-                       sample_label AS SampleLabel,
-                       method_snapshot_json::text AS MethodSnapshotJson,
-                       coverage_state AS CoverageState,
-                       received_point_count AS ReceivedPointCount,
-                       expected_point_count AS ExpectedPointCount,
-                       artifact_id AS ArtifactId,
-                       state AS State,
-                       failure_reason AS FailureReason,
-                       version AS Version,
-                       created_at_utc AS CreatedAtUtc,
-                       updated_at_utc AS UpdatedAtUtc,
-                       method_id AS MethodId,
-                       method_revision_id AS MethodRevisionId,
-                       method_revision_number AS MethodRevisionNumber,
-                       measurement_mode AS MeasurementMode,
-                       result_unit AS ResultUnit,
-                       device_evidence_json::text AS DeviceEvidenceJson
-                FROM measurement.acquisitions
-                ORDER BY created_at_utc DESC, acquisition_id DESC
-                LIMIT @Limit OFFSET @Offset;
-                """,
-                new { Limit = clampedLimit, Offset = clampedOffset },
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        var items = rows.Select(MapAcquisition).ToArray();
+        var list = await _readQueries.ListAsync(clampedLimit, clampedOffset, cancellationToken).ConfigureAwait(false);
+        var items = list.Items.ToArray();
         var opIds = items.Where(a => a.OperationId.HasValue).Select(a => a.OperationId!.Value).Distinct().ToArray();
         if (opIds.Length > 0)
         {
@@ -451,7 +371,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             }
         }
 
-        return new AcquisitionListResult(items, total);
+        return new AcquisitionListResult(items, list.TotalCount);
     }
 
     public async Task<IReadOnlyDictionary<Guid, AcquisitionRecord>> GetAcquisitionsByOperationIdsAsync(
@@ -465,47 +385,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return new Dictionary<Guid, AcquisitionRecord>();
         }
 
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var rows = await conn.QueryAsync<AcquisitionRow>(
-            new CommandDefinition(
-                """
-                SELECT acquisition_id AS AcquisitionId,
-                       request_id AS RequestId,
-                       instrument_id AS InstrumentId,
-                       operation_id AS OperationId,
-                       sample_label AS SampleLabel,
-                       method_snapshot_json::text AS MethodSnapshotJson,
-                       coverage_state AS CoverageState,
-                       received_point_count AS ReceivedPointCount,
-                       expected_point_count AS ExpectedPointCount,
-                       artifact_id AS ArtifactId,
-                       state AS State,
-                       failure_reason AS FailureReason,
-                       version AS Version,
-                       created_at_utc AS CreatedAtUtc,
-                       updated_at_utc AS UpdatedAtUtc,
-                       method_id AS MethodId,
-                       method_revision_id AS MethodRevisionId,
-                       method_revision_number AS MethodRevisionNumber,
-                       measurement_mode AS MeasurementMode,
-                       result_unit AS ResultUnit,
-                       device_evidence_json::text AS DeviceEvidenceJson
-                FROM measurement.acquisitions
-                WHERE operation_id = ANY(@OperationIds);
-                """,
-                new { OperationIds = validIds },
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        var result = new Dictionary<Guid, AcquisitionRecord>();
-        foreach (var row in rows)
-        {
-            if (row.OperationId is { } opId)
-            {
-                result[opId] = MapAcquisition(row);
-            }
-        }
-
-        return result;
+        return await _readQueries.GetByOperationIdsAsync(validIds, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<AcquisitionSpectrumResult?> GetSpectrumAsync(
@@ -572,44 +452,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
     public async Task<int> AdvancePendingAcquisitionsOnceAsync(CancellationToken cancellationToken = default)
     {
         var pageLimit = Math.Clamp(_advancementOptions.PageLimit, 1, 200);
-        IReadOnlyList<AcquisitionRecord> pending;
-
-        await using (var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var rows = await conn.QueryAsync<AcquisitionRow>(
-                new CommandDefinition(
-                    """
-                    SELECT acquisition_id AS AcquisitionId,
-                           request_id AS RequestId,
-                           instrument_id AS InstrumentId,
-                           operation_id AS OperationId,
-                           sample_label AS SampleLabel,
-                           method_snapshot_json::text AS MethodSnapshotJson,
-                           coverage_state AS CoverageState,
-                           received_point_count AS ReceivedPointCount,
-                           expected_point_count AS ExpectedPointCount,
-                           artifact_id AS ArtifactId,
-                           state AS State,
-                           failure_reason AS FailureReason,
-                           version AS Version,
-                           created_at_utc AS CreatedAtUtc,
-                           updated_at_utc AS UpdatedAtUtc,
-                           method_id AS MethodId,
-                           method_revision_id AS MethodRevisionId,
-                           method_revision_number AS MethodRevisionNumber,
-                           measurement_mode AS MeasurementMode,
-                           result_unit AS ResultUnit,
-                           device_evidence_json::text AS DeviceEvidenceJson
-                    FROM measurement.acquisitions
-                    WHERE state IN ('Armed', 'Running', 'Completing')
-                    ORDER BY updated_at_utc ASC
-                    LIMIT @Limit;
-                    """,
-                    new { Limit = pageLimit },
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-            pending = rows.Select(MapAcquisition).ToArray();
-        }
+        var pending = await _readQueries.ListPendingAsync(pageLimit, cancellationToken).ConfigureAwait(false);
 
         // Per-item failure isolation: an exception on one acquisition never blocks others.
         foreach (var acq in pending)
@@ -658,18 +501,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         return pending.Count;
     }
 
-    private async Task<int> CountNonTerminalAcquisitionsAsync(CancellationToken cancellationToken)
-    {
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return await conn.ExecuteScalarAsync<int>(
-            new CommandDefinition(
-                """
-                SELECT COUNT(*)::int
-                FROM measurement.acquisitions
-                WHERE state IN ('Accepted', 'Armed', 'Running', 'Completing');
-                """,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-    }
+    private Task<int> CountNonTerminalAcquisitionsAsync(CancellationToken cancellationToken) =>
+        _readQueries.CountNonTerminalAsync(cancellationToken);
 
     private async Task AdvanceSingleAcquisitionAsync(AcquisitionRecord acq, CancellationToken cancellationToken)
     {
@@ -1066,32 +899,14 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             return acq;
         }
 
-        var evidenceJson = JsonSerializer.Serialize(deviceEvidence, JsonOptions);
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-            var rowsAffected = await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    UPDATE measurement.acquisitions
-                    SET device_evidence_json = @DeviceEvidenceJson::jsonb,
-                        version = version + 1,
-                        updated_at_utc = now()
-                    WHERE acquisition_id = @AcquisitionId
-                      AND version = @Version;
-                    """,
-                    new
-                    {
-                        acq.AcquisitionId,
-                        DeviceEvidenceJson = evidenceJson,
-                        acq.Version,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            var rowsAffected = await tx.Acquisitions
+                .UpdateDeviceEvidenceAsync(acq.AcquisitionId, acq.Version, deviceEvidence, cancellationToken)
+                .ConfigureAwait(false);
 
-            var updated = await LoadAcquisitionByIdAsync(conn, tx, acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
+            var updated = await tx.Acquisitions.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             if (rowsAffected > 0 && updated is not null)
@@ -1145,33 +960,14 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         SpectrumCoverageState coverage,
         CancellationToken cancellationToken)
     {
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    UPDATE measurement.acquisitions
-                    SET received_point_count = @ReceivedPointCount,
-                        coverage_state = @CoverageState,
-                        version = version + 1,
-                        updated_at_utc = now()
-                    WHERE acquisition_id = @AcquisitionId
-                      AND version = @Version;
-                    """,
-                    new
-                    {
-                        acq.AcquisitionId,
-                        ReceivedPointCount = receivedPointCount,
-                        CoverageState = coverage.ToString(),
-                        acq.Version,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await tx.Acquisitions
+                .UpdateProgressAsync(acq.AcquisitionId, acq.Version, receivedPointCount, coverage, cancellationToken)
+                .ConfigureAwait(false);
 
-            var updated = await LoadAcquisitionByIdAsync(conn, tx, acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
+            var updated = await tx.Acquisitions.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return updated ?? acq;
         }
@@ -1187,31 +983,14 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         AcquisitionState targetState,
         CancellationToken cancellationToken)
     {
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    UPDATE measurement.acquisitions
-                    SET state = @TargetState,
-                        version = version + 1,
-                        updated_at_utc = now()
-                    WHERE acquisition_id = @AcquisitionId
-                      AND version = @Version;
-                    """,
-                    new
-                    {
-                        acq.AcquisitionId,
-                        TargetState = targetState.ToString(),
-                        acq.Version,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
+            await tx.Acquisitions
+                .TransitionStateAsync(acq.AcquisitionId, acq.Version, targetState, cancellationToken)
+                .ConfigureAwait(false);
 
-            var updated = await LoadAcquisitionByIdAsync(conn, tx, acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
+            var updated = await tx.Acquisitions.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             if (updated is not null)
@@ -1235,44 +1014,23 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         string? failureReason,
         CancellationToken cancellationToken)
     {
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await SetSynchronousCommitOnAsync(conn, tx, cancellationToken).ConfigureAwait(false);
-            await conn.ExecuteAsync(
-                new CommandDefinition(
-                    """
-                    UPDATE measurement.acquisition_requests
-                    SET state = @FinalState, version = version + 1, updated_at_utc = now()
-                    WHERE request_id = @RequestId;
+            await tx.Acquisitions
+                .SettleAsync(
+                    acq.RequestId,
+                    acq.AcquisitionId,
+                    acq.Version,
+                    finalState,
+                    coverage,
+                    receivedPointCount,
+                    artifactId,
+                    failureReason,
+                    cancellationToken)
+                .ConfigureAwait(false);
 
-                    UPDATE measurement.acquisitions
-                    SET state = @FinalState,
-                        coverage_state = @CoverageState,
-                        received_point_count = @ReceivedPointCount,
-                        artifact_id = @ArtifactId,
-                        failure_reason = @FailureReason,
-                        version = version + 1,
-                        updated_at_utc = now()
-                    WHERE acquisition_id = @AcquisitionId
-                      AND version = @Version;
-                    """,
-                    new
-                    {
-                        acq.RequestId,
-                        acq.AcquisitionId,
-                        FinalState = finalState.ToString(),
-                        CoverageState = coverage.ToString(),
-                        ReceivedPointCount = receivedPointCount,
-                        ArtifactId = artifactId,
-                        FailureReason = failureReason,
-                        acq.Version,
-                    },
-                    tx,
-                    cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-            var settled = await LoadAcquisitionByIdAsync(conn, tx, acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
+            var settled = await tx.Acquisitions.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
             if (settled is not null)
@@ -1287,136 +1045,16 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
     }
 
-    public async Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(
+    public Task<AcquisitionRecord?> GetAcquisitionByIdempotencyKeyAsync(
         string idempotencyKey,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(idempotencyKey))
         {
-            return null;
+            return Task.FromResult<AcquisitionRecord?>(null);
         }
 
-        var normalizedKey = idempotencyKey.Trim();
-        await using var conn = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var row = await conn.QuerySingleOrDefaultAsync<AcquisitionRow>(
-            new CommandDefinition(
-                """
-                SELECT a.acquisition_id AS AcquisitionId,
-                       a.request_id AS RequestId,
-                       a.instrument_id AS InstrumentId,
-                       a.operation_id AS OperationId,
-                       a.sample_label AS SampleLabel,
-                       a.method_snapshot_json::text AS MethodSnapshotJson,
-                       a.coverage_state AS CoverageState,
-                       a.received_point_count AS ReceivedPointCount,
-                       a.expected_point_count AS ExpectedPointCount,
-                       a.artifact_id AS ArtifactId,
-                       a.state AS State,
-                       a.failure_reason AS FailureReason,
-                       a.version AS Version,
-                       a.created_at_utc AS CreatedAtUtc,
-                       a.updated_at_utc AS UpdatedAtUtc,
-                       a.method_id AS MethodId,
-                       a.method_revision_id AS MethodRevisionId,
-                       a.method_revision_number AS MethodRevisionNumber,
-                       a.measurement_mode AS MeasurementMode,
-                       a.result_unit AS ResultUnit,
-                       a.device_evidence_json::text AS DeviceEvidenceJson
-                FROM measurement.acquisitions a
-                JOIN measurement.acquisition_requests r ON r.request_id = a.request_id
-                WHERE r.idempotency_key = @IdempotencyKey;
-                """,
-                new { IdempotencyKey = normalizedKey },
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        return row is null ? null : MapAcquisition(row);
-    }
-
-    private static async Task<AcquisitionRecord?> LoadAcquisitionByIdAsync(
-        NpgsqlConnection conn,
-        NpgsqlTransaction? transaction,
-        Guid acquisitionId,
-        CancellationToken cancellationToken)
-    {
-        var row = await conn.QuerySingleOrDefaultAsync<AcquisitionRow>(
-            new CommandDefinition(
-                """
-                SELECT acquisition_id AS AcquisitionId,
-                       request_id AS RequestId,
-                       instrument_id AS InstrumentId,
-                       operation_id AS OperationId,
-                       sample_label AS SampleLabel,
-                       method_snapshot_json::text AS MethodSnapshotJson,
-                       coverage_state AS CoverageState,
-                       received_point_count AS ReceivedPointCount,
-                       expected_point_count AS ExpectedPointCount,
-                       artifact_id AS ArtifactId,
-                       state AS State,
-                       failure_reason AS FailureReason,
-                       version AS Version,
-                       created_at_utc AS CreatedAtUtc,
-                       updated_at_utc AS UpdatedAtUtc,
-                       method_id AS MethodId,
-                       method_revision_id AS MethodRevisionId,
-                       method_revision_number AS MethodRevisionNumber,
-                       measurement_mode AS MeasurementMode,
-                       result_unit AS ResultUnit,
-                       device_evidence_json::text AS DeviceEvidenceJson
-                FROM measurement.acquisitions
-                WHERE acquisition_id = @AcquisitionId;
-                """,
-                new { AcquisitionId = acquisitionId },
-                transaction,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        return row is null ? null : MapAcquisition(row);
-    }
-
-    private static async Task<AcquisitionRecord?> LoadAcquisitionByRequestIdAsync(
-        NpgsqlConnection conn,
-        NpgsqlTransaction? transaction,
-        Guid requestId,
-        CancellationToken cancellationToken)
-    {
-        var row = await conn.QuerySingleOrDefaultAsync<AcquisitionRow>(
-            new CommandDefinition(
-                """
-                SELECT acquisition_id AS AcquisitionId,
-                       request_id AS RequestId,
-                       instrument_id AS InstrumentId,
-                       operation_id AS OperationId,
-                       sample_label AS SampleLabel,
-                       method_snapshot_json::text AS MethodSnapshotJson,
-                       coverage_state AS CoverageState,
-                       received_point_count AS ReceivedPointCount,
-                       expected_point_count AS ExpectedPointCount,
-                       artifact_id AS ArtifactId,
-                       state AS State,
-                       failure_reason AS FailureReason,
-                       version AS Version,
-                       created_at_utc AS CreatedAtUtc,
-                       updated_at_utc AS UpdatedAtUtc,
-                       method_id AS MethodId,
-                       method_revision_id AS MethodRevisionId,
-                       method_revision_number AS MethodRevisionNumber,
-                       measurement_mode AS MeasurementMode,
-                       result_unit AS ResultUnit,
-                       device_evidence_json::text AS DeviceEvidenceJson
-                FROM measurement.acquisitions
-                WHERE request_id = @RequestId;
-                """,
-                new { RequestId = requestId },
-                transaction,
-                cancellationToken: cancellationToken)).ConfigureAwait(false);
-
-        return row is null ? null : MapAcquisition(row);
-    }
-
-    private async Task<NpgsqlConnection> OpenConnectionAsync(CancellationToken cancellationToken)
-    {
-        var conn = new NpgsqlConnection(_persistenceOptions.ConnectionString);
-        await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
-        return conn;
+        return _readQueries.GetByIdempotencyKeyAsync(idempotencyKey.Trim(), cancellationToken);
     }
 
     private async Task<bool> TryAdvanceOperationWithRefreshAsync(
@@ -1482,107 +1120,5 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
 
         return retryOutcome.Updated;
-    }
-
-    private static Task SetSynchronousCommitOnAsync(
-        NpgsqlConnection conn,
-        NpgsqlTransaction tx,
-        CancellationToken cancellationToken) =>
-        conn.ExecuteAsync(
-            new CommandDefinition("SET LOCAL synchronous_commit = on;", transaction: tx, cancellationToken: cancellationToken));
-
-    private static AcquisitionRecord MapAcquisition(AcquisitionRow row)
-    {
-        var snapshot = JsonSerializer.Deserialize<PassiveScanMethodSnapshot>(row.MethodSnapshotJson, JsonOptions)
-            ?? throw new InvalidOperationException($"Invalid method_snapshot_json for acquisition '{row.AcquisitionId:D}'.");
-
-        var sourceKind = string.IsNullOrWhiteSpace(snapshot.SourceKind)
-            ? (row.MethodRevisionId.HasValue ? "PublishedMethod" : "Manual")
-            : snapshot.SourceKind;
-        var measurementMode = !string.IsNullOrWhiteSpace(row.MeasurementMode)
-            ? row.MeasurementMode
-            : !string.IsNullOrWhiteSpace(snapshot.MeasurementMode)
-                ? snapshot.MeasurementMode
-                : string.Equals(sourceKind, "Manual", StringComparison.Ordinal)
-                    ? "Absorbance"
-                    : throw new InvalidDataException($"Acquisition '{row.AcquisitionId:D}' is missing MeasurementMode.");
-        var resultUnit = !string.IsNullOrWhiteSpace(row.ResultUnit)
-            ? row.ResultUnit
-            : !string.IsNullOrWhiteSpace(snapshot.ResultUnit)
-                ? snapshot.ResultUnit
-                : PassiveScanMethodRules.ResolveResultUnit(measurementMode, sourceKind);
-        var normalizedSnapshot = snapshot with
-        {
-            SourceKind = sourceKind,
-            ScanSpeedNmPerMin = snapshot.ScanSpeedNmPerMin ?? PassiveScanMethodRules.ResolveSpeedNmPerMin(snapshot.ScanSpeedCode),
-            MeasurementMode = measurementMode,
-            ResultUnit = resultUnit,
-        };
-
-        var deviceEvidence = !string.IsNullOrWhiteSpace(row.DeviceEvidenceJson)
-            ? JsonSerializer.Deserialize<OpticalVerificationEvidence>(row.DeviceEvidenceJson, JsonOptions)
-            : null;
-
-        return new AcquisitionRecord(
-            row.AcquisitionId,
-            row.RequestId,
-            row.InstrumentId,
-            row.OperationId,
-            row.SampleLabel,
-            normalizedSnapshot,
-            Enum.Parse<SpectrumCoverageState>(row.CoverageState, ignoreCase: false),
-            row.ReceivedPointCount,
-            row.ExpectedPointCount,
-            row.ArtifactId,
-            Enum.Parse<AcquisitionState>(row.State, ignoreCase: false),
-            row.FailureReason,
-            row.Version,
-            row.CreatedAtUtc,
-            row.UpdatedAtUtc,
-            RecoveryConfirmation: null,
-            MethodId: row.MethodId ?? normalizedSnapshot.MethodId,
-            MethodCode: normalizedSnapshot.MethodCode,
-            MethodName: normalizedSnapshot.MethodName,
-            MethodRevisionId: row.MethodRevisionId ?? normalizedSnapshot.MethodRevisionId,
-            MethodRevisionNumber: row.MethodRevisionNumber ?? normalizedSnapshot.MethodRevisionNumber,
-            MeasurementMode: measurementMode,
-            ResultUnit: resultUnit,
-            DeviceEvidence: deviceEvidence);
-    }
-
-    private sealed class RequestRow
-    {
-        public Guid RequestId { get; init; }
-        public string IdempotencyKey { get; init; } = string.Empty;
-        public string InstrumentId { get; init; } = string.Empty;
-        public string? SampleLabel { get; init; }
-        public string MethodSnapshotJson { get; init; } = string.Empty;
-        public string State { get; init; } = string.Empty;
-        public long Version { get; init; }
-    }
-
-    private sealed class AcquisitionRow
-    {
-        public Guid AcquisitionId { get; init; }
-        public Guid RequestId { get; init; }
-        public string InstrumentId { get; init; } = string.Empty;
-        public Guid? OperationId { get; init; }
-        public string? SampleLabel { get; init; }
-        public string MethodSnapshotJson { get; init; } = string.Empty;
-        public string CoverageState { get; init; } = string.Empty;
-        public int ReceivedPointCount { get; init; }
-        public int ExpectedPointCount { get; init; }
-        public Guid? ArtifactId { get; init; }
-        public string State { get; init; } = string.Empty;
-        public string? FailureReason { get; init; }
-        public long Version { get; init; }
-        public DateTimeOffset CreatedAtUtc { get; init; }
-        public DateTimeOffset UpdatedAtUtc { get; init; }
-        public Guid? MethodId { get; init; }
-        public Guid? MethodRevisionId { get; init; }
-        public int? MethodRevisionNumber { get; init; }
-        public string? MeasurementMode { get; init; }
-        public string? ResultUnit { get; init; }
-        public string? DeviceEvidenceJson { get; init; }
     }
 }
