@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	defaultFrontendURL = "http://127.0.0.1:5173"
+	defaultFrontendURL = "http://127.0.0.1:5273"
 	defaultServerURL   = "http://127.0.0.1:5100"
 	serverURLEnv       = "FLOWPILOT_SERVER_URL"
 	desktopConfigPath  = "/__flowpilot_desktop__/config.json"

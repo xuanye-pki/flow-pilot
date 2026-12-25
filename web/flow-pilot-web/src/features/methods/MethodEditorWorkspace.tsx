@@ -1594,16 +1594,16 @@ export function MethodEditorWorkspace({
                 {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0, ...(currentChain ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : {}) }}>
                 {section === 'general' && (
                   <FormSectionCard title={t('editor.generalSection')}>
+                    <FormInput
+                      label={t('editor.nameLabel')}
+                      inputRef={setFieldRef('name')}
+                      required
+                      disabled={readOnly}
+                      value={fields.name}
+                      error={fieldErrors.name}
+                      onChange={(event) => controller.setField('name', event.target.value)}
+                    />
                     <FormCardGrid minTwoColWidth={560}>
-                      <FormInput
-                        label={t('editor.nameLabel')}
-                        inputRef={setFieldRef('name')}
-                        required
-                        disabled={readOnly}
-                        value={fields.name}
-                        error={fieldErrors.name}
-                        onChange={(event) => controller.setField('name', event.target.value)}
-                      />
                       <FormInput
                         label={t('editor.modelLabel')}
                         readOnly
@@ -1618,16 +1618,6 @@ export function MethodEditorWorkspace({
                         value={methodType}
                         onChange={() => undefined}
                       />
-                      {!unsaved && (
-                        <FormInput
-                          label="Method Code"
-                          readOnly
-                          disabled
-                          mono
-                          value={detail.methodCode}
-                          onChange={() => undefined}
-                        />
-                      )}
                     </FormCardGrid>
                     <FormInput
                       label={t('editor.descriptionLabel')}

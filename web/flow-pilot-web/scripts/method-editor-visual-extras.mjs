@@ -15,7 +15,7 @@ const uvRequire = createRequire(path.join(uvRoot, 'package.json'));
 const { chromium } = uvRequire('@playwright/test');
 
 const UV_URL = process.env.UV_URL || 'http://localhost:5175';
-const FP_URL = process.env.FP_URL || 'http://127.0.0.1:5173';
+const FP_URL = process.env.FP_URL || 'http://127.0.0.1:5273';
 
 const METHOD_META = {
   Scan: { fpId: 'm-sc-001', fpName: 'Pharma_API_UVScan', uvId: 103 },

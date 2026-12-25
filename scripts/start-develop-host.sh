@@ -16,6 +16,8 @@ Options:
                             enable DeviceHost simulator sample-name forwarding.
   --simulator-port <port>   TCP port (1-65535, default 7000) shared by the
                             simulator. Requires --simulator.
+  --frontend-port <port>    Loopback TCP port (1-65535, default 5273) used by
+                            Vite and passed to Wails via FRONTEND_DEVSERVER_URL.
   --desktop                 Also start the Wails desktop host after Vite is
                             ready. Requires Go and desktop platform libraries.
   -h, --help                Show this help message and exit.
@@ -43,6 +45,8 @@ info() {
 simulator=false
 simulator_port=7000
 simulator_port_set=false
+frontend_port=5273
+frontend_port_set=false
 desktop=false
 
 while (($# > 0)); do
@@ -60,6 +64,17 @@ while (($# > 0)); do
         --simulator-port=*)
             simulator_port="${1#*=}"
             simulator_port_set=true
+            shift
+            ;;
+        --frontend-port)
+            (($# >= 2)) || fail '--frontend-port requires a port value.'
+            frontend_port="$2"
+            frontend_port_set=true
+            shift 2
+            ;;
+        --frontend-port=*)
+            frontend_port="${1#*=}"
+            frontend_port_set=true
             shift
             ;;
         --desktop)
@@ -84,10 +99,14 @@ if [[ ! "$simulator_port" =~ ^[0-9]+$ ]] || ((simulator_port < 1 || simulator_po
     fail "Invalid --simulator-port value '$simulator_port': expected integer 1-65535."
 fi
 
+if [[ ! "$frontend_port" =~ ^[0-9]+$ ]] || ((frontend_port < 1 || frontend_port > 65535)); then
+    fail "Invalid --frontend-port value '$frontend_port': expected integer 1-65535."
+fi
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$script_dir/.." && pwd)"
 frontend_root="$root/web/flow-pilot-web"
-frontend_url="http://127.0.0.1:5173/"
+frontend_url="http://127.0.0.1:${frontend_port}/"
 desktop_root="$frontend_root/desktop"
 
 command -v dotnet >/dev/null 2>&1 || fail 'dotnet is required but was not found on PATH.'
@@ -120,6 +139,9 @@ fi
 # Environment variables override appsettings*.json for this script and its child processes.
 export DOTNET_ENVIRONMENT=Development
 export ASPNETCORE_ENVIRONMENT=Development
+if [[ "$frontend_port_set" == true || -z "${FRONTEND_DEVSERVER_URL:-}" ]]; then
+    export FRONTEND_DEVSERVER_URL="http://127.0.0.1:${frontend_port}"
+fi
 
 names=()
 pids=()
@@ -267,7 +289,7 @@ start_process 'DeviceHost' "$root" \
     dotnet run --no-build --no-launch-profile --project src/Hosts/FlowPilot.DeviceHost
 
 start_process 'Frontend' "$frontend_root" \
-    "${frontend_cmd[@]}" dev --host 127.0.0.1 --port 5173 --strictPort
+    "${frontend_cmd[@]}" dev --host 127.0.0.1 --port "$frontend_port" --strictPort
 frontend_index=$((${#pids[@]} - 1))
 frontend_pid="${pids[$frontend_index]}"
 

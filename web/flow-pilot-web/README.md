@@ -6,7 +6,7 @@ Flow Pilot 的浏览器端紫外可见（UV/Vis）分光光度计工作台。当
 
 ## Windows Wails desktop development
 
-Keep the existing React/Vite development stack running on `127.0.0.1:5173` with the existing Server/DeviceHost configuration. Open a second terminal and run from the frontend directory so Corepack sees the pinned pnpm version:
+Keep the existing React/Vite development stack running on `127.0.0.1:5273` (or set `FRONTEND_DEVSERVER_URL` if using a different port) with the existing Server/DeviceHost configuration. Open a second terminal and run from the frontend directory so Corepack sees the pinned pnpm version:
 
 ```powershell
 cd web/flow-pilot-web

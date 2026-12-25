@@ -16,7 +16,7 @@ const requireFromUv = createRequire(path.join(uvRoot, 'package.json'));
 const { chromium } = requireFromUv('@playwright/test');
 
 const UV_URL = process.env.UV_URL || 'http://127.0.0.1:5174';
-const FP_URL = process.env.FP_URL || 'http://127.0.0.1:5173';
+const FP_URL = process.env.FP_URL || 'http://127.0.0.1:5273';
 const MOCK_PORT = process.env.MOCK_API_PORT || '5100';
 
 const METHOD_META = {
@@ -272,7 +272,8 @@ async function ensureServers() {
     await waitForUrl(UV_URL, 60000);
   }
   if (!(await check(FP_URL))) {
-    spawned.push(spawnDetached('pnpm', ['exec', 'vite', '--host', '127.0.0.1', '--port', '5173', '--strictPort'], webRoot));
+    const fpPort = new URL(FP_URL).port || '5273';
+    spawned.push(spawnDetached('pnpm', ['exec', 'vite', '--host', '127.0.0.1', '--port', fpPort, '--strictPort'], webRoot));
     await waitForUrl(FP_URL, 60000);
   }
   return () => {
