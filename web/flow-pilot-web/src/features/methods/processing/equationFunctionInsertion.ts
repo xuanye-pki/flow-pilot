@@ -1,28 +1,65 @@
 import type { components } from '../../../infrastructure/http/generated/schema';
+import { EQUATION_FUNCTION_META } from './equationCatalogMeta';
 import { maxMethodFormulaLength, type FormulaRange, type OperandCompletion } from './equationOperandCompletion';
 
 type CatalogFunction = components['schemas']['EquationFunctionCapability'];
-type FunctionTemplate = { text: string; offsetFromEnd: number; arguments: number };
+export type FunctionTemplate = { text: string; offsetFromEnd: number; arguments: number };
 
 const functionPrefixPattern = /(?:^|[^A-Za-z0-9_.\]])([A-Za-z][A-Za-z0-9]*)$/;
 const maxFunctionCompletions = 10;
 
-// Exact editable Math & Trig templates from Spectrum UV 95cca4f's equationEngine.
-// Other categories' templates can assume reference variables Flow Pilot has not declared.
-const unary = new Set([
-  'Exp', 'Ln', 'Sqr', 'Sqrt', 'Sin', 'Sinh', 'Asin', 'Asinh', 'Cos', 'Cosh', 'Acos', 'Acosh',
-  'Tan', 'Tanh', 'Atan', 'Atanh',
-]);
+function formatSeriesToken(name?: string | null): string {
+  const trimmed = name?.trim();
+  return trimmed ? `[${trimmed}]` : '[Spectrum]';
+}
 
-export function numericFunctionTemplate(fn: CatalogFunction): FunctionTemplate | undefined {
-  if (!fn.supportsOfflinePreview || fn.category !== 'Math & Trig' || fn.previewMaxArguments == null) return;
-  let template: FunctionTemplate | undefined;
-  if (unary.has(fn.name)) template = { text: `${fn.name}()`, offsetFromEnd: 1, arguments: 1 };
-  else if (fn.name === 'Pi') template = { text: 'Pi()', offsetFromEnd: 0, arguments: 0 };
-  else if (fn.name === 'Log') template = { text: 'Log(, 10)', offsetFromEnd: 5, arguments: 2 };
-  else if (fn.name === 'Atan2' || fn.name === 'Max' || fn.name === 'Min')
-    template = { text: `${fn.name}(, )`, offsetFromEnd: 3, arguments: 2 };
-  if (template && fn.spectrumUvMinArguments <= template.arguments && fn.previewMaxArguments >= template.arguments) return template;
+function buildTemplate(
+  fnName: string,
+  preferredSeries?: string | null,
+  secondSeries?: string | null,
+): FunctionTemplate | undefined {
+  if (!Object.hasOwn(EQUATION_FUNCTION_META, fnName)) return undefined;
+  const meta = EQUATION_FUNCTION_META[fnName];
+  if (!meta) return undefined;
+  const first = formatSeriesToken(preferredSeries);
+  const second = secondSeries?.trim() ? `[${secondSeries.trim()}]` : first;
+  const text = meta.template.replace('{series2}', second).replace('{series}', first);
+  return { text, offsetFromEnd: meta.caretOffsetFromEnd, arguments: meta.arguments };
+}
+
+/**
+ * Returns an insertion template for functions supported by offline numeric preview.
+ * Resolves series placeholders from declared operands instead of hardcoding `[All]`.
+ */
+export function numericFunctionTemplate(
+  fn: CatalogFunction,
+  preferredSeries?: string | null,
+  secondSeries?: string | null,
+): FunctionTemplate | undefined {
+  if (!fn.supportsOfflinePreview || fn.previewMaxArguments == null) return undefined;
+  const template = buildTemplate(fn.name, preferredSeries, secondSeries);
+  if (template && fn.spectrumUvMinArguments <= template.arguments && fn.previewMaxArguments >= template.arguments) {
+    return template;
+  }
+  return undefined;
+}
+
+/**
+ * Returns an editable template for any catalog function (including CSV/draft-only Spectroscopy
+ * and Statistics functions). Callers should label non-numeric-preview entries appropriately.
+ */
+export function catalogFunctionTemplate(
+  fn: CatalogFunction,
+  preferredSeries?: string | null,
+  secondSeries?: string | null,
+): FunctionTemplate | undefined {
+  const numeric = numericFunctionTemplate(fn, preferredSeries, secondSeries);
+  if (numeric) return numeric;
+  const template = buildTemplate(fn.name, preferredSeries, secondSeries);
+  if (template && fn.spectrumUvMinArguments <= template.arguments && fn.spectrumUvMaxArguments >= template.arguments) {
+    return template;
+  }
+  return undefined;
 }
 
 export function insertFunctionTemplate(source: string, { start, end }: FormulaRange, template: FunctionTemplate) {
@@ -61,6 +98,8 @@ export function functionCompletions(
   expression: string,
   { start, end }: FormulaRange,
   functions: readonly CatalogFunction[],
+  preferredSeries?: string | null,
+  secondSeries?: string | null,
 ): OperandCompletion[] {
   if (start !== end || start < 0 || end > expression.length || isInsideStringLiteral(expression, start)) return [];
   const match = functionPrefixPattern.exec(expression.slice(0, start));
@@ -71,7 +110,7 @@ export function functionCompletions(
   const hasParen = expression.slice(end).startsWith('(');
 
   return functions.flatMap((fn) => {
-    const template = numericFunctionTemplate(fn);
+    const template = numericFunctionTemplate(fn, preferredSeries, secondSeries);
     if (!template || !fn.name.toLowerCase().startsWith(query)) return [];
     const label = fn.previewSignature ?? template.text;
     if (hasParen) {

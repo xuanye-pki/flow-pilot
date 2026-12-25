@@ -6,7 +6,10 @@ public sealed record MethodSpectrumReference(Guid AcquisitionId, Guid ArtifactId
     public static bool IsPinField(string key) => key is "referenceAcquisitionId" or "referenceArtifactId" or "referenceFormatId" or "referenceSha256";
 
     public static bool RequiresReference(string type, IReadOnlyDictionary<string, string> parameters) =>
-        type == "Difference" || type == "Arithmetic" && parameters.GetValueOrDefault("operand") == "Reference";
+        type == "Difference" ||
+        type == "Arithmetic" &&
+        parameters.GetValueOrDefault("operand") == "Reference" &&
+        parameters.GetValueOrDefault("operator") is not ("log" or "ln" or "sqr" or "sqrt");
 
     public static MethodSpectrumReference? Read(IReadOnlyDictionary<string, string> parameters)
     {

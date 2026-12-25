@@ -25,8 +25,12 @@ internal static partial class SpectralFilters
                 CheckKeys(p, "unit");
                 var y = p.GetValueOrDefault("unit") switch
                 {
-                    "A" => SpectralTransformYUnit.Absorbance, "%T" => SpectralTransformYUnit.PercentTransmittance,
-                    _ => throw Invalid("Choose Absorbance (A) or Transmittance (%T)."),
+                    "A" => SpectralTransformYUnit.Absorbance,
+                    "%T" => SpectralTransformYUnit.PercentTransmittance,
+                    "%R" => SpectralTransformYUnit.PercentReflectance,
+                    "K-M" => SpectralTransformYUnit.KubelkaMunk,
+                    "log(1/R)" => SpectralTransformYUnit.LogInverseReflectance,
+                    _ => throw Invalid("Choose Absorbance (A), Transmittance (%T), Reflectance (%R), Kubelka-Munk (K-M) or log(1/R)."),
                 };
                 return SpectralTransforms.ConvertY(trace, y);
             case "Interpolate":
@@ -143,6 +147,13 @@ internal static partial class SpectralFilters
             SpectralTransformXUnit.Wavenumber => "cm-1", SpectralTransformXUnit.Micrometre => "um",
             SpectralTransformXUnit.Angstrom => "Å", _ => "nm",
         },
-        trace.YUnit == SpectralTransformYUnit.Absorbance ? "A" : "%T",
+        trace.YUnit switch
+        {
+            SpectralTransformYUnit.PercentTransmittance => "%T",
+            SpectralTransformYUnit.PercentReflectance => "%R",
+            SpectralTransformYUnit.KubelkaMunk => "K-M",
+            SpectralTransformYUnit.LogInverseReflectance => "log(1/R)",
+            _ => "A",
+        },
         trace.DerivedGrid, trace.DerivedSignal);
 }

@@ -21,8 +21,16 @@ describe('pinned numeric Formula function templates', () => {
     });
   });
 
-  it('does not turn inventory, lookalikes or unavailable signatures into insert destinations', () => {
-    expect(numericFunctionTemplate(live('Mean', 1, 1, 'Statistics'))).toBeUndefined();
+  it('expands templates for supported numeric functions and uses declared series operands instead of [All]', () => {
+    expect(numericFunctionTemplate(live('Mean', 1, 1, 'Statistics'))).toEqual({
+      text: 'Mean([Spectrum])', offsetFromEnd: 1, arguments: 1,
+    });
+    expect(numericFunctionTemplate(live('Mean', 1, 1, 'Statistics'), 'SampleA')).toEqual({
+      text: 'Mean([SampleA])', offsetFromEnd: 1, arguments: 1,
+    });
+    expect(numericFunctionTemplate(live('Correl', 2, 2, 'Statistics'), 'SeriesX', 'SeriesY')).toEqual({
+      text: 'Correl([SeriesX], [SeriesY])', offsetFromEnd: 1, arguments: 2,
+    });
     expect(numericFunctionTemplate(live('constructor', 0, 16))).toBeUndefined();
     expect(numericFunctionTemplate({ ...live('Sqrt', 1, 1), supportsOfflinePreview: false })).toBeUndefined();
     expect(numericFunctionTemplate({ ...live('Atan2', 2, 2), previewMaxArguments: 1 })).toBeUndefined();

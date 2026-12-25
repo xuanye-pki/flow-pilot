@@ -119,7 +119,7 @@ describe('processing configuration', () => {
     const view = render(<ProcessingChainSection {...props} />);
     const cue = /Select the preceding enabled step and calculate an Up to selected step preview/i;
     expect(screen.queryByText(cue)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^2\. Interpolate/i }));
+    await userEvent.click(screen.getByRole('option', { name: /^2\. Interpolate/i }));
     expect(screen.getByText(cue)).toBeVisible();
     expect(screen.getByRole('textbox', { name: /^Start/ })).toHaveValue('');
     expect(screen.getByRole('textbox', { name: /^End/ })).toHaveValue('');
@@ -167,30 +167,35 @@ describe('processing configuration', () => {
         value={value} fieldErrors={{}} onChange={(next) => { setValue(next); onChange(next); }} />;
     }
     render(<View />);
-    const controls = within(screen.getByRole('group', { name: 'Formatting' }));
+    await user.click(screen.getByRole('tab', { name: 'Formatting' }));
+    const controls = within(screen.getByLabelText('Step Parameters'));
     const select = async (label: string, option: string) => {
       await user.click(controls.getByRole('combobox', { name: label }));
       await user.click(screen.getByRole('option', { name: option }));
+    };
+    const selectMode = async (label: string, option: string) => {
+      const group = controls.getByRole('group', { name: new RegExp(`^${label}\\b`, 'u') });
+      await user.click(within(group).getByRole('button', { name: option }));
     };
     const saved = () => onChange.mock.lastCall![0].preProcessChain[0];
     expect(controls.getByRole('combobox', { name: 'X decimal places' })).toHaveTextContent('1');
     expect(controls.getByRole('combobox', { name: 'Y decimal places' })).toHaveTextContent('4');
     expect(onChange).not.toHaveBeenCalled();
-    await select('Y precision mode', 'Significant figures');
+    await selectMode('Y precision mode', 'Significant figures');
     expect(saved().parameters.xDecimals).toBe('1.e0');
-    await select('Y precision mode', 'Decimal places');
+    await selectMode('Y precision mode', 'Decimal places');
     await select('X decimal places', '0');
-    await select('X precision mode', 'Significant figures');
+    await selectMode('X precision mode', 'Significant figures');
     expect(controls.getByRole('combobox', { name: 'X significant figures' })).toHaveTextContent('4');
     expect(saved().parameters).not.toHaveProperty('xSignificantFigures');
     await select('X significant figures', '2');
-    await select('Y precision mode', 'Significant figures');
+    await selectMode('Y precision mode', 'Significant figures');
     await select('Y significant figures', '15');
-    await select('X precision mode', 'Decimal places');
+    await selectMode('X precision mode', 'Decimal places');
     expect(controls.getByRole('combobox', { name: 'X decimal places' })).toHaveTextContent('0');
     expect(saved().parameters).toEqual({ ...step.parameters, xDecimals: '0', xSignificantFigures: '2',
       yPrecisionMode: 'SignificantFigure', ySignificantFigures: '15' });
-    await select('X precision mode', 'Significant figures');
+    await selectMode('X precision mode', 'Significant figures');
     expect(controls.getByRole('combobox', { name: 'X significant figures' })).toHaveTextContent('2');
     expect(saved().id).toBe(step.id);
     expect(saved().dependsOn).toEqual(step.dependsOn);
@@ -233,7 +238,7 @@ describe('processing configuration', () => {
         value={value} onChange={next => { setValue(next); onChange(next); }} fieldErrors={{}} />;
     }
     render(<Editor />);
-    await user.click(screen.getByRole('button', { name: /^2\. Equation/u }));
+    await user.click(screen.getByRole('option', { name: /^2\. Equation/u }));
     const pickBefore = async () => {
       await user.click(await screen.findByRole('button', { name: 'Actions for Smooth' }));
       await user.click(await screen.findByRole('menuitem', { name: 'Insert step before…' }));
@@ -251,7 +256,7 @@ describe('processing configuration', () => {
     expect(steps.map(({ type }) => type)).toEqual(['Derivative', 'Smooth', 'Equation']);
     expect(steps.slice(1)).toEqual([first, second]);
     expect(steps[0].id).not.toBe(first.id);
-    expect(screen.getByRole('button', { name: /^1\. Derivative/u })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('option', { name: /^1\. Derivative/u })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('defaults a new step to the range at its insertion point, preserving preceding exact bounds', async () => {
@@ -291,7 +296,9 @@ describe('processing configuration', () => {
     expect(unit).toHaveTextContent('min (unsupported)');
     await user.click(unit);
     const options = screen.getAllByRole('option');
-    expect(options.map(option => option.textContent)).toEqual(['nm', 'cm⁻¹', 'µm', 'Å', 'min (unsupported)']);
+    expect(options.map(option => option.textContent)).toEqual([
+      'Nanometers (nm)', 'Wavenumber (cm⁻¹)', 'Microns (µm)', 'Angstrom (Å)', 'min (unsupported)',
+    ]);
     expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
     await user.keyboard('{Escape}');
     expect(onChange).not.toHaveBeenCalled();
@@ -299,7 +306,7 @@ describe('processing configuration', () => {
     expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual(saved.parameters);
     onChange.mockClear();
     await user.click(unit);
-    await user.click(screen.getByRole('option', { name: 'Å' }));
+    await user.click(screen.getByRole('option', { name: 'Angstrom (Å)' }));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange.mock.lastCall![0].preProcessChain[0].parameters).toEqual({ unit: 'A', delta: '10' });
   });
@@ -372,7 +379,7 @@ describe('processing configuration', () => {
     render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
       scanOrdinate="A" value={{ preProcessChain: [earlier, conversion], postProcessChain: [] }}
       fieldErrors={{}} onChange={onChange} />);
-    await user.click(screen.getByRole('button', { name: /^2\. Convert Y/u }));
+    await user.click(screen.getByRole('option', { name: /^2\. Convert Y/u }));
     await user.click(screen.getByRole('button', { name: 'Add Step' }));
     await user.click(screen.getByRole('menuitem', { name: /^Convert Y$/u }));
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -452,7 +459,7 @@ describe('processing configuration', () => {
       const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
       render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
         value={{ preProcessChain: before, postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
-      await user.click(screen.getByRole('button', { name: new RegExp(`^${before.length}[.] Convert X `, 'u') }));
+      await user.click(screen.getByRole('option', { name: new RegExp(`^${before.length}[.] Convert X[, ]?`, 'u') }));
       await user.click(screen.getByRole('button', { name: 'Add Step' }));
       await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
       expect(onChange).toHaveBeenCalledTimes(1);
@@ -477,7 +484,7 @@ describe('processing configuration', () => {
       const onChange = vi.fn<(value: ProcessingConfiguration) => void>();
       render(<ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
         value={{ preProcessChain: before, postProcessChain: [] }} fieldErrors={{}} onChange={onChange} />);
-      await user.click(screen.getByRole('button', { name: /^2\. /u }));
+      await user.click(screen.getByRole('option', { name: /^2\. /u }));
       await user.click(screen.getByRole('button', { name: 'Add Step' }));
       await user.click(screen.getByRole('menuitem', { name: /^Convert X$/u }));
       expect(onChange).toHaveBeenCalledTimes(1);
@@ -525,7 +532,9 @@ describe('processing configuration', () => {
     expect(screen.getByRole('textbox', { name: 'Target unit interval' })).toHaveValue('0.123400');
     await user.click(unit);
     const options = screen.getAllByRole('option');
-    expect(options.map(option => option.textContent)).toEqual(['s', 'min', 'h', 'cm-1 (unsupported)']);
+    expect(options.map(option => option.textContent)).toEqual([
+      'Seconds (s)', 'Minutes (min)', 'Hours (h)', 'cm-1 (unsupported)',
+    ]);
     expect(options.at(-1)).toHaveAttribute('aria-disabled', 'true');
     await user.keyboard('{Escape}');
     expect(onChange).not.toHaveBeenCalled();
@@ -533,7 +542,7 @@ describe('processing configuration', () => {
     expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual(legacy.parameters);
     onChange.mockClear();
     await user.click(unit);
-    await user.click(screen.getByRole('option', { name: /^s$/u }));
+    await user.click(screen.getByRole('option', { name: 'Seconds (s)' }));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange.mock.lastCall?.[0].preProcessChain[0]).toMatchObject({
       id: legacy.id, parameters: { unit: 's', delta: '10' },
@@ -616,7 +625,7 @@ describe('processing configuration', () => {
     const view = render(<ProcessingChainSection {...props} value={{ preProcessChain: [first, peak], postProcessChain: [] }} />);
     await user.click(screen.getByRole('button', { name: 'Actions for Smooth' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Insert step before…' }));
-    expect(await screen.findByRole('menuitem', { name: 'Peak Table' })).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByRole('menuitem', { name: /^Peak Table/ })).toHaveAttribute('aria-disabled', 'true');
     view.rerender(<ProcessingChainSection {...props} value={{ preProcessChain: [peak], postProcessChain: [] }} />);
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     expect(props.onChange).not.toHaveBeenCalled();
@@ -628,7 +637,7 @@ describe('processing configuration', () => {
     const onChange = vi.fn();
     render(<ProcessingChainSection methodType="WavelengthQuant" chain="postProcessChain" label="Processing"
       value={{ preProcessChain: [], postProcessChain: steps }} onChange={onChange} fieldErrors={{}} />);
-    const list = screen.getByRole('list', { name: 'Processing pipeline steps' });
+    const list = screen.getByRole('listbox', { name: 'Processing pipeline steps' });
     await user.click(within(list).getAllByRole('button', { name: 'Actions for Equation' })[0]);
     expect(await screen.findByRole('menuitem', { name: 'Insert Equation before' })).toHaveAttribute('aria-disabled', 'true');
     expect(onChange).not.toHaveBeenCalled();
@@ -683,21 +692,23 @@ describe('processing configuration', () => {
       </>;
     }
     render(<Editor />);
+    await user.click(screen.getByRole('button', { name: /References to earlier steps/ }));
     await user.click(screen.getByRole('checkbox', { name: 'Smooth · Processing #2' }));
     expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #1' })).not.toBeChecked();
     expect(onChange.mock.lastCall?.[0].postProcessChain[0].dependsOn).toEqual([second.id]);
 
     await user.click(screen.getByRole('button', { name: 'Open pre chain' }));
-    const secondRow = within(screen.getByRole('list', { name: 'Processing pipeline steps' })).getAllByRole('listitem')[1];
+    const secondRow = within(screen.getByRole('listbox', { name: 'Processing pipeline steps' })).getAllByRole('option')[1];
     await user.click(within(secondRow).getByRole('button', { name: 'Actions for Smooth' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
     expect(onChange.mock.lastCall?.[0].preProcessChain.map(({ id }: { id: string }) => id)).toEqual([second.id, first.id]);
 
     await user.click(screen.getByRole('button', { name: 'Open post chain' }));
+    await user.click(screen.getByRole('button', { name: /References to earlier steps/ }));
     expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #1' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Smooth · Processing #2' })).not.toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Open pre chain' }));
-    const moved = within(screen.getByRole('list', { name: 'Processing pipeline steps' })).getAllByRole('listitem')[0];
+    const moved = within(screen.getByRole('listbox', { name: 'Processing pipeline steps' })).getAllByRole('option')[0];
     await user.click(within(moved).getByRole('checkbox', { name: 'Enable Smooth' }));
     await user.click(screen.getByRole('button', { name: 'Open post chain' }));
     expect(screen.getByText('Unavailable reference: Smooth · Processing #1 (disabled)')).toBeInTheDocument();
@@ -718,7 +729,7 @@ describe('versioned Peak Table thresholds', () => {
         scanPeakThresholdPairVersion={1} value={value} onChange={next => { setValue(next); onChange(next); }} fieldErrors={{}} />;
     }
     render(<View />);
-    expect(screen.getByRole('textbox', { name: 'Peak threshold (current Y unit)' })).toHaveValue('1.2300e-1');
+    expect(screen.getByRole('textbox', { name: 'Peak threshold' })).toHaveValue('1.2300e-1');
     expect(onChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Use separate A and %T thresholds' }));
     expect(onChange).toHaveBeenCalledExactlyOnceWith({
@@ -763,5 +774,145 @@ describe('versioned Peak Table thresholds', () => {
     await user.type(t, '2');
     expect(t).toHaveValue('');
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('synced processing and equation UI behaviors', () => {
+  it('groups Add Step menu, marks duplicate Peak Table Max 1, and shows Add first step when empty', async () => {
+    const user = userEvent.setup();
+    const peak = newProcessingStep('PeakTable', []);
+    const { rerender } = render(
+      <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={{ preProcessChain: [], postProcessChain: [] }} onChange={vi.fn()} fieldErrors={{}} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Add first step' }));
+    expect(await screen.findByText('Spectral Transforms')).toBeVisible();
+    expect(screen.getByText('Extraction & Calculation')).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    rerender(
+      <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={{ preProcessChain: [peak], postProcessChain: [] }} onChange={vi.fn()} fieldErrors={{}} />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Add Step' }));
+    expect(await screen.findByRole('menuitem', { name: /Peak Table.*Max 1/ })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('supports keyboard navigation, per-step issue dot, upstream units, and 7-segment Smooth/Derivative widths', async () => {
+    const user = userEvent.setup();
+    const smooth = newProcessingStep('Smooth', []);
+    const derivative = newProcessingStep('Derivative', [smooth]);
+    const onChange = vi.fn<(val: ProcessingConfiguration) => void>();
+    render(
+      <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={{ preProcessChain: [smooth, derivative], postProcessChain: [] }}
+        scanOrdinate="A"
+        fieldErrors={{ 'configuration.processing.preProcessChain[0].parameters.smoothType': 'Bad algorithm' }}
+        onChange={onChange} />,
+    );
+    expect(screen.getByLabelText('1 issue')).toBeVisible();
+    expect(screen.getByText('nm · A')).toBeVisible();
+
+    const widthButtons = within(screen.getByRole('group', { name: 'Window width (pts)' })).getAllByRole('button');
+    expect(widthButtons).toHaveLength(7);
+    await user.click(screen.getByRole('button', { name: '25' }));
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters.width).toBe('25');
+
+    const firstOpt = screen.getByRole('option', { name: /^1\. Smooth/ });
+    firstOpt.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('option', { name: /^2\. Derivative/ })).toHaveFocus();
+    expect(screen.getByRole('option', { name: /^2\. Derivative/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(screen.getByRole('group', { name: 'Derivative order' })).getAllByRole('button')).toHaveLength(4);
+    expect(within(screen.getByRole('group', { name: 'Window width (pts)' })).getAllByRole('button')).toHaveLength(7);
+  });
+
+  it('toggles Peak Table All Peaks/Top X, preserves refinePosition checkbox polarity, and disables incompatible ConvertY targets', async () => {
+    const user = userEvent.setup();
+    const peak = newProcessingStep('PeakTable', [], undefined, [200, 400]);
+    const convertY = newProcessingStep('ConvertY', [peak]);
+    const onChange = vi.fn<(val: ProcessingConfiguration) => void>();
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [peak, convertY], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        scanOrdinate="A" value={value} onChange={(next) => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<View />);
+    const refine = screen.getByRole('checkbox', { name: 'Estimate between grid points' });
+    expect(refine).toBeChecked();
+    await user.click(refine);
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters.refinePosition).toBe('false');
+
+    await user.click(screen.getByRole('button', { name: 'Top X' }));
+    expect(screen.getByRole('textbox', { name: 'Top results' })).toHaveValue('10');
+    await user.click(screen.getByRole('button', { name: 'All Peaks' }));
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).not.toHaveProperty('topCount');
+
+    await user.click(screen.getByRole('option', { name: /^2\. Convert Y/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Y unit' }));
+    expect(screen.getByRole('option', { name: 'Absorbance (A)' })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'Transmittance (%T)' })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'Kubelka-Munk (K-M)' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'Reflectance (%R)' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'log(1/R)' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('supports 3-tab Equation editing (Formula | Column | Conditional) and confirms deleting referenced Equations', async () => {
+    const user = userEvent.setup();
+    const eq1 = { ...newProcessingStep('Equation', []), equation: { kind: 'Formula', text: '1', operands: [] } };
+    const eq2 = { ...newProcessingStep('Equation', [eq1]), equation: { kind: 'Formula', text: '[Equation1] * 2', operands: [] } };
+    const onChange = vi.fn<(val: ProcessingConfiguration) => void>();
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [eq1, eq2], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={value} onChange={(next) => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<View />);
+    await user.click(screen.getByRole('tab', { name: 'Column' }));
+    const colName = screen.getByRole('textbox', { name: /Column name/ });
+    await user.clear(colName);
+    await user.type(colName, 'Purity');
+    await user.click(screen.getByRole('button', { name: 'Set text color Blue' }));
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].equation?.equationResult).toMatchObject({
+      columnName: 'Purity', color: 'blue',
+    });
+
+    await user.click(screen.getByRole('tab', { name: 'Conditional' }));
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: 'Between' }));
+    expect(screen.getByRole('combobox', { name: 'Value 2' })).toBeVisible();
+
+    await user.click(within(screen.getByRole('option', { name: /^1\. Equation/ })).getByRole('button', { name: /Actions for/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByRole('dialog', { name: 'Delete referenced step?' })).toBeVisible();
+  });
+
+  it('supports unary Arithmetic operators (hiding operand/constant) and restores binary defaults', async () => {
+    const user = userEvent.setup();
+    const arith = newProcessingStep('Arithmetic', []);
+    const onChange = vi.fn<(val: ProcessingConfiguration) => void>();
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [arith], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={value} onChange={(next) => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<View />);
+    expect(screen.getByRole('group', { name: 'Operand source' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Constant' })).toBeVisible();
+
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: '√x (Square Root)' }));
+    expect(screen.queryByRole('group', { name: 'Operand source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Constant' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /^1\. Arithmetic/ })).toHaveTextContent('sqrt(Sample)');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual({ operator: 'sqrt' });
+
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: '+ (Add)' }));
+    expect(screen.getByRole('group', { name: 'Operand source' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Constant' })).toHaveValue('0.1');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual({
+      operator: '+', operand: 'Constant', value: '0.1',
+    });
   });
 });

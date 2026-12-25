@@ -8,6 +8,7 @@ import { defaultScanningQuant, fieldsFromQuant, hasConsistentQuantProjection, pa
 import { consistentThermalProjection, defaultThermalStage, readThermalDraft, readThermalWavelength, supportsOfflineThermal, thermalDraftFrom, type ThermalConfiguration, type ThermalDecimalText, type ThermalDraftRow } from './thermalRamp';
 import { cycleFieldsFromSettings, defaultCycleFields, parseCycleDraft, type ScanCycleDraftFields } from './scanCycleDraft';
 import type { ChainKey, ProcessingConfiguration, ProcessingStep } from './processing/processingChains';
+import { sameEquationCondition, sameEquationResult, type EquationCondition, type EquationResultColumn } from './processing/equationFormatting';
 import { processingHasPeakThresholdPair } from './processing/peakThresholdPair';
 import {
   emptyEquationOperands, firstEquationOperandIssue, maxMethodEquationOperands, maxMethodFormulaLength, sameEquationOperands,
@@ -164,7 +165,7 @@ export interface MethodVersionConflict {
   serverDraft: EditableMethodDetail;
 }
 
-export type EquationTextChange = Partial<Pick<EquationTextDraft, 'name' | 'variableName' | 'text' | 'operands'>>;
+export type EquationTextChange = Partial<Pick<EquationTextDraft, 'name' | 'variableName' | 'text' | 'operands' | 'equationResult' | 'condition'>>;
 
 export interface EquationTextDraft {
   readonly chain: ChainKey;
@@ -180,6 +181,8 @@ export interface EquationTextDraft {
   readonly originalText: string;
   readonly text: string;
   readonly operands: EquationOperand[];
+  readonly equationResult?: EquationResultColumn | null;
+  readonly condition?: EquationCondition | null;
   readonly operandIssue?: EquationOperandIssue;
   readonly visible: boolean;
   readonly stale?: boolean;
@@ -1647,7 +1650,10 @@ export function createMethodEditorController(
       chain, step, configuration, methodId: state.methodId, editSeq: state.editSeq,
       draftVersion: state.detail.draftVersion, processingRevision: state.detail.processingRevision,
       name: step.name ?? '', variableName: step.parameters.variableName ?? '',
-      originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands, visible: true,
+      originalText, text: originalText, operands: step.equation?.operands ?? emptyEquationOperands,
+      equationResult: step.equation?.equationResult ?? undefined,
+      condition: step.equation?.condition ?? undefined,
+      visible: true,
     } });
   }
 
@@ -1664,12 +1670,18 @@ export function createMethodEditorController(
   }
 
   function stageEquationText(expected: EquationTextDraft, {
-    name = expected.name, variableName = expected.variableName, text = expected.text, operands = expected.operands,
+    name = expected.name,
+    variableName = expected.variableName,
+    text = expected.text,
+    operands = expected.operands,
+    equationResult = expected.equationResult,
+    condition = expected.condition,
   }: EquationTextChange) {
     if (store.getState().equationText !== expected || !expected.visible || expected.stale ||
-        (name === expected.name && variableName === expected.variableName && text === expected.text && operands === expected.operands) ||
+        (name === expected.name && variableName === expected.variableName && text === expected.text &&
+          operands === expected.operands && equationResult === expected.equationResult && condition === expected.condition) ||
         operands.length > maxMethodEquationOperands) return;
-    store.setState({ equationText: { ...expected, name, variableName, text, operands,
+    store.setState({ equationText: { ...expected, name, variableName, text, operands, equationResult, condition,
       nameIssue: undefined, notice: undefined, operandIssue: undefined } });
   }
 
@@ -1687,13 +1699,15 @@ export function createMethodEditorController(
       invalidateEquationText();
       return;
     }
-    const { chain, step, configuration, name, variableName, text, operands } = expected;
+    const { chain, step, configuration, name, variableName, text, operands, equationResult, condition } = expected;
     const originalOperands = step.equation?.operands ?? emptyEquationOperands;
     const nameChanged = name !== step.name;
     const variableChanged = variableName !== (step.parameters.variableName ?? '');
     const textChanged = text !== expected.originalText;
     const inputsChanged = !sameEquationOperands(operands, originalOperands);
-    if (!nameChanged && !variableChanged && !textChanged && !inputsChanged) {
+    const resultChanged = !sameEquationResult(equationResult, step.equation?.equationResult);
+    const conditionChanged = !sameEquationCondition(condition, step.equation?.condition);
+    if (!nameChanged && !variableChanged && !textChanged && !inputsChanged && !resultChanged && !conditionChanged) {
       store.setState({ equationText: null });
       return;
     }
@@ -1712,15 +1726,23 @@ export function createMethodEditorController(
       store.setState({ equationText: { ...expected, operandIssue, notice: undefined } });
       return;
     }
+    const nextEquation = textChanged || inputsChanged || resultChanged || conditionChanged ? {
+      kind: step.equation?.kind ?? 'Formula',
+      text,
+      operands: inputsChanged ? operands : originalOperands,
+      ...(equationResult ? { equationResult } : {}),
+      ...(condition ? { condition } : {}),
+    } : step.equation;
     const nextStep = {
       ...step, name,
       ...(variableChanged ? { parameters: { ...step.parameters, variableName } } : {}),
-      ...(textChanged || inputsChanged ? {
-        equation: { kind: step.equation?.kind ?? 'Formula', text, operands: inputsChanged ? operands : originalOperands },
-      } : {}),
+      ...(nextEquation ? { equation: nextEquation } : {}),
     };
-    applyWorkingFields({ processing: { ...configuration, [chain]: configuration[chain].map((item) =>
-      item === step ? nextStep : item) } }, undefined, true);
+    const updatedProcessing: ProcessingConfiguration = {
+      ...configuration,
+      [chain]: configuration[chain].map((item) => item === step ? nextStep : item),
+    };
+    applyWorkingFields({ processing: updatedProcessing }, undefined, true);
   }
 
   function guardStagedEditors(): boolean {

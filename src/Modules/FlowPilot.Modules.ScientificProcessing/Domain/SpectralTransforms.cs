@@ -45,22 +45,74 @@ internal static class SpectralTransforms
     {
         if (Validate(input, 1) is { } invalid) return (null, invalid);
         if (!Enum.IsDefined(target))
-            return Fail<SpectralTransformTrace>("PreviewInvalidTransformParameter", "Choose A or %T.");
+            return Fail<SpectralTransformTrace>("PreviewInvalidTransformParameter", "Choose A, %T, %R, K-M or log(1/R).");
         if (input.YUnit == target) return (input, null);
+
+        var absorbanceFamily = input.YUnit is SpectralTransformYUnit.Absorbance or SpectralTransformYUnit.PercentTransmittance;
+        var targetAbsorbanceFamily = target is SpectralTransformYUnit.Absorbance or SpectralTransformYUnit.PercentTransmittance;
+        if (absorbanceFamily != targetAbsorbanceFamily ||
+            (input.YUnit, target) is (SpectralTransformYUnit.KubelkaMunk, SpectralTransformYUnit.LogInverseReflectance)
+                or (SpectralTransformYUnit.LogInverseReflectance, SpectralTransformYUnit.KubelkaMunk))
+            return Fail<SpectralTransformTrace>("PreviewTransformIncompatibleOrdinate",
+                "Convert Y cannot convert across incompatible ordinate families (A/%T vs %R/K-M/log(1/R)).");
 
         // No clipping or inferred quantity. These are the intervals where the fixed source
         // applies its physical formula directly, before using its preview-only clamps.
         var output = new SpectralPreviewPoint[input.Points.Count];
+        if (absorbanceFamily)
+        {
+            for (var i = 0; i < output.Length; i++)
+            {
+                var p = input.Points[i];
+                var y = p.Y!.Value;
+                var fromAbs = input.YUnit == SpectralTransformYUnit.Absorbance;
+                if (fromAbs ? y is < -2 or > 5 : y is < .01 or > 10_000)
+                    return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain", fromAbs
+                        ? "Absorbance-to-transmittance preview requires A from -2 to 5; values are not clipped."
+                        : "Transmittance-to-absorbance preview requires %T from 0.01 to 10000; values are not clipped.");
+                output[i] = p with { Y = fromAbs ? 100 * Math.Pow(10, -y) : -Math.Log10(y / 100) };
+            }
+            return (input with { Points = output, YUnit = target, DerivedSignal = true }, null);
+        }
+
         for (var i = 0; i < output.Length; i++)
         {
             var p = input.Points[i];
             var y = p.Y!.Value;
-            var fromAbs = input.YUnit == SpectralTransformYUnit.Absorbance;
-            if (fromAbs ? y is < -2 or > 5 : y is < .01 or > 10_000)
-                return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain", fromAbs
-                    ? "Absorbance-to-transmittance preview requires A from -2 to 5; values are not clipped."
-                    : "Transmittance-to-absorbance preview requires %T from 0.01 to 10000; values are not clipped.");
-            output[i] = p with { Y = fromAbs ? 100 * Math.Pow(10, -y) : -Math.Log10(y / 100) };
+            double r;
+            switch (input.YUnit)
+            {
+                case SpectralTransformYUnit.PercentReflectance:
+                    if (y is < 0.01 or > 100)
+                        return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain",
+                            "Reflectance conversion requires %R from 0.01 to 100; values are not clipped.");
+                    r = y / 100d;
+                    break;
+                case SpectralTransformYUnit.LogInverseReflectance:
+                    if (y is < 0 or > 4)
+                        return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain",
+                            "log(1/R) conversion requires values from 0 to 4; values are not clipped.");
+                    r = Math.Pow(10, -y);
+                    break;
+                default: // KubelkaMunk
+                    if (y < 0)
+                        return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain",
+                            "Kubelka-Munk conversion requires K-M >= 0; values are not clipped.");
+                    r = 1d / (1d + y + Math.Sqrt(y * y + 2d * y));
+                    if (!double.IsFinite(r) || r < 1e-4)
+                        return Fail<SpectralTransformTrace>("PreviewTransformOrdinateDomain",
+                            "Kubelka-Munk conversion requires reflectance R >= 0.0001; values are not clipped.");
+                    break;
+            }
+            var converted = target switch
+            {
+                SpectralTransformYUnit.PercentReflectance => 100d * r,
+                SpectralTransformYUnit.LogInverseReflectance => -Math.Log10(r),
+                _ => ((1d - r) * (1d - r)) / (2d * r),
+            };
+            if (!double.IsFinite(converted))
+                return Fail<SpectralTransformTrace>("PreviewNonFiniteOutput", "Ordinate conversion produced a nonfinite value.");
+            output[i] = p with { Y = converted };
         }
         return (input with { Points = output, YUnit = target, DerivedSignal = true }, null);
     }
@@ -83,6 +135,9 @@ internal static class SpectralTransforms
         SpectralTransformTrace input, Guid stepId, SpectralPeakOptions options)
     {
         if (Validate(input, 5) is { } invalid) return (null, invalid with { StepId = stepId });
+        if (input.YUnit is not (SpectralTransformYUnit.Absorbance or SpectralTransformYUnit.PercentTransmittance))
+            return Fail<SpectralPeakTable>("PreviewInvalidPeakTableParameter",
+                "Peak table preview requires A or %T ordinate.", stepId);
         var limits = input.YUnit == SpectralTransformYUnit.Absorbance ? 10 : 100;
         if (stepId == Guid.Empty || !options.Peaks && !options.Bases || options.TopCount is < 1 or > 199 ||
             !double.IsFinite(options.Threshold) || options.Threshold < .00001 || options.Threshold > limits ||

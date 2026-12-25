@@ -37,9 +37,12 @@ export interface FormSegmentedProps<T extends string | number = string> {
   numeric?: boolean;
   inputRef?: Ref<HTMLElement>;
   compactSymbols?: boolean;
+  allowNumericWindowPresets?: boolean;
   tooltip?: string;
   meta?: ReactNode;
   fullWidth?: boolean;
+  error?: boolean | string;
+  hint?: string;
   sx?: SxProps<Theme>;
 }
 
@@ -55,20 +58,24 @@ export function FormSegmented<T extends string | number = string>({
   meta,
   fullWidth = true,
   compactSymbols = false,
+  allowNumericWindowPresets = false,
+  error,
+  hint,
   sx,
 }: FormSegmentedProps<T>) {
   const labelId = useId();
+  const maxSegmented = allowNumericWindowPresets ? 7 : compactSymbols ? 5 : 4;
 
-  if (options.length > (compactSymbols ? 5 : 4)) {
+  if (options.length > maxSegmented) {
     return (
       <FormSelect label={label} value={value} onChange={onChange} options={options}
         disabled={disabled} numeric={numeric} inputRef={inputRef} tooltip={tooltip}
-        meta={meta} fullWidth={fullWidth} sx={sx} />
+        meta={meta} fullWidth={fullWidth} error={error} hint={hint} sx={sx} />
     );
   }
 
   return (
-    <FormField label={label} labelId={labelId} disabled={disabled} tooltip={tooltip} meta={meta} sx={sx}>
+    <FormField label={label} labelId={labelId} disabled={disabled} tooltip={tooltip} meta={meta} error={error} hint={hint} sx={sx}>
       <ToggleButtonGroup
         exclusive
         fullWidth={fullWidth}
@@ -79,6 +86,15 @@ export function FormSegmented<T extends string | number = string>({
         onChange={(_, val: T | null) => {
           if (val !== null) onChange(val);
         }}
+        sx={allowNumericWindowPresets ? {
+          display: 'flex',
+          flexWrap: 'wrap',
+          '& .MuiToggleButton-root': {
+            flex: '1 1 0',
+            minWidth: 30,
+            px: 0.5,
+          },
+        } : undefined}
       >
         {options.map((opt, index) => (
           <ToggleButton

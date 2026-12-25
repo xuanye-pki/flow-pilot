@@ -1,7 +1,7 @@
 namespace FlowPilot.Modules.ScientificProcessing.Contracts;
 
 public enum SpectralTransformXUnit { Nm, Wavenumber, Micrometre, Angstrom }
-public enum SpectralTransformYUnit { Absorbance, PercentTransmittance }
+public enum SpectralTransformYUnit { Absorbance, PercentTransmittance, PercentReflectance, KubelkaMunk, LogInverseReflectance }
 public enum SpectralPeakKind { Peak, Base }
 public enum SpectralPeakPosition { CurrentGridPoint, QuadraticEstimate }
 

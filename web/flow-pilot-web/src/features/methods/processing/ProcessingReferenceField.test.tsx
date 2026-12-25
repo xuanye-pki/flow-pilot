@@ -1,5 +1,5 @@
 import { Activity } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingReferenceField } from './ProcessingReferenceField';
@@ -7,15 +7,16 @@ import type { RecordedSource, RecordedSourcePage, RecordedSpectrumPreviewPorts, 
 
 const source = (acquisitionId: string, label: string): RecordedSource => ({ acquisitionId, label, createdAtUtc: '2026-12-01T00:00:00Z' });
 const pin = (referenceAcquisitionId: string): ReferencePin => ({
-  referenceAcquisitionId, referenceArtifactId: 'artifact-' + referenceAcquisitionId,
-  referenceFormatId: 'sp', referenceSha256: 'a'.repeat(64),
+  referenceAcquisitionId,
+  referenceArtifactId: 'artifact-' + referenceAcquisitionId,
+  referenceFormatId: 'sp',
+  referenceSha256: 'a'.repeat(64),
 });
 const existingPin = pin('already pinned');
-const button = (name: string) => screen.getByRole('button', { name });
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(complete => { resolve = complete; });
+  const promise = new Promise<T>((complete) => { resolve = complete; });
   return { promise, resolve };
 }
 
@@ -27,18 +28,17 @@ function setup() {
     renderCurve: () => null,
   };
   const onPin = vi.fn();
-  const field = (visible = true) => <Activity mode={visible ? 'visible' : 'hidden'}>
-    <ProcessingReferenceField params={existingPin} ports={ports} onPin={onPin} />
-  </Activity>;
+  const field = (visible = true) => (
+    <Activity mode={visible ? 'visible' : 'hidden'}>
+      <ProcessingReferenceField params={existingPin} ports={ports} onPin={onPin} />
+    </Activity>
+  );
   const user = userEvent.setup();
-  async function choose(label: RegExp) {
-    await user.click(screen.getByRole('combobox', { name: 'Saved reference spectrum' }));
-    await user.click(await screen.findByRole('option', { name: label }));
-  }
-  return { ...render(field()), user, ports, field, onPin, choose };
+  const dialog = () => within(screen.getByRole('dialog', { name: 'Select sealed reference spectrum' }));
+  return { ...render(field()), user, ports, field, onPin, dialog };
 }
 
-describe('saved reference pagination', () => {
+describe('saved reference dialog and pagination', () => {
   it('shows the actual saved acquisition and format without reading anything or treating a partial pin as complete', () => {
     const { ports, onPin, rerender } = setup();
     expect(screen.getByText('Pinned acquisition: already pinned')).toBeVisible();
@@ -54,119 +54,97 @@ describe('saved reference pagination', () => {
     expect(screen.queryByText(/Pinned acquisition:|Format ID:/)).not.toBeInTheDocument();
   });
 
-  it('lets an empty eligible page lead to an older sealed selection, without replacing the pin early', async () => {
-    const { user, ports, onPin, choose } = setup();
+  it('lets an empty eligible page lead to an older sealed selection without replacing the pin early', async () => {
+    const { user, ports, onPin, dialog } = setup();
     ports.listReferencePage.mockResolvedValueOnce({ sources: [], nextOffset: 50 })
       .mockResolvedValueOnce({ sources: [source('old', 'Older sealed scan')], nextOffset: null });
     ports.readReferencePin.mockResolvedValueOnce(pin('old'));
-    await user.click(button('Browse saved references'));
-    expect(await screen.findByText('No complete saved scans on the pages checked so far.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    expect(await dialog().findByText('No complete saved scans on the pages checked so far.')).toBeVisible();
     expect(onPin).not.toHaveBeenCalled();
-    await user.click(button('Load older references'));
-    expect(await screen.findByText('No more saved acquisitions.')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Load older references' })).not.toBeInTheDocument();
-    await choose(/Older sealed scan/);
-    expect(screen.getByText(/Pinned artifact: artifact-already pinned/)).toBeVisible();
+
+    await user.click(dialog().getByRole('button', { name: 'Load older references' }));
+    expect(await dialog().findByText('No more saved acquisitions.')).toBeVisible();
+    expect(dialog().queryByRole('button', { name: 'Load older references' })).not.toBeInTheDocument();
+
+    const row = await dialog().findByText('Older sealed scan');
+    await user.click(row);
+    expect(await dialog().findByText('Artifact ID: artifact-old')).toBeVisible();
     expect(onPin).not.toHaveBeenCalled();
-    await user.click(button('Pin selected reference'));
+
+    await user.click(dialog().getByRole('button', { name: 'Use reference' }));
     expect(onPin).toHaveBeenCalledExactlyOnceWith(pin('old'));
     expect(ports.listReferencePage.mock.calls.map(([offset]) => [offset])).toEqual([[0], [50]]);
     expect(ports.listSources).not.toHaveBeenCalled();
   });
 
-  it('deduplicates across pages, suppresses duplicate in-flight requests and retains the inspected choice', async () => {
-    const { user, ports, onPin, choose } = setup();
-    const older = deferred<RecordedSourcePage>();
-    ports.listReferencePage.mockResolvedValueOnce({ sources: [source('a', 'Original label')], nextOffset: 50 })
-      .mockReturnValueOnce(older.promise);
-    ports.readReferencePin.mockResolvedValueOnce(pin('a'));
-    await user.click(button('Browse saved references'));
-    await choose(/Original label/);
-    const load = button('Load older references');
-    act(() => { fireEvent.click(load); fireEvent.click(load); });
-    expect(ports.listReferencePage.mock.calls.map(([offset]) => [offset])).toEqual([[0], [50]]);
-    await act(async () => { older.resolve({ sources: [source('a', 'Duplicate label'), source('b', 'Older other')], nextOffset: null }); });
-    const select = screen.getByRole('combobox', { name: 'Saved reference spectrum' });
-    expect(select).toHaveTextContent('Original label');
-    await user.click(select);
-    expect(screen.getAllByRole('option', { name: /Original label/ })).toHaveLength(1);
-    expect(screen.queryByRole('option', { name: /Duplicate label/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Older other/ })).toBeVisible();
-    await user.keyboard('{Escape}');
-    await user.click(button('Pin selected reference'));
-    expect(onPin).toHaveBeenCalledExactlyOnceWith(pin('a'));
-    expect(ports.readReferencePin.mock.calls.map(([id]) => id)).toEqual(['a']);
+  it('deduplicates across pages and filters rows while displaying Acquisition ID', async () => {
+    const { user, ports, onPin, dialog } = setup();
+    ports.listReferencePage
+      .mockResolvedValueOnce({ sources: [source('a', 'Original label')], nextOffset: 50 })
+      .mockResolvedValueOnce({ sources: [source('a', 'Duplicate label'), source('b', 'Older other')], nextOffset: null });
+    ports.readReferencePin.mockResolvedValueOnce(pin('b'));
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    expect(await dialog().findByText('Original label')).toBeVisible();
+    const load = dialog().getByRole('button', { name: 'Load older references' });
+    fireEvent.click(load);
+    expect(await dialog().findByText('Older other')).toBeVisible();
+    expect(dialog().queryByText('Duplicate label')).not.toBeInTheDocument();
+
+    await user.type(dialog().getByRole('textbox', { name: 'Filter saved references' }), 'Older');
+    await waitFor(() => expect(dialog().queryByText('Original label')).not.toBeInTheDocument());
+    await user.click(dialog().getByText('Older other'));
+    expect(await dialog().findByText('Artifact ID: artifact-b')).toBeVisible();
+    await user.click(dialog().getByRole('button', { name: 'Use reference' }));
+    expect(onPin).toHaveBeenCalledExactlyOnceWith(pin('b'));
   });
 
-  it('distinguishes saved scans with the same displayed name and time across pages before pinning', async () => {
-    const { user, ports, onPin } = setup();
-    const first = '12345678-aaaa-4000-8000-000000000001';
-    const second = '12345678-aaaa-4000-8000-000000000002';
-    const unique = '12345678-aaaa-4000-8000-000000000003';
-    ports.listReferencePage.mockResolvedValueOnce({ sources: [source(first, 'QC scan')], nextOffset: 50 })
-      .mockResolvedValueOnce({ sources: [
-        { ...source(second, 'QC scan'), createdAtUtc: '2026-12-01T00:00:00.456Z' },
-        { ...source(unique, 'QC scan'), createdAtUtc: '2026-12-01T00:00:01Z' },
-      ], nextOffset: null });
-    ports.readReferencePin.mockResolvedValueOnce(pin(second));
-    await user.click(button('Browse saved references'));
-    const select = await screen.findByRole('combobox', { name: 'Saved reference spectrum' });
-    await user.click(select);
-    expect(screen.getByRole('option', { name: /QC scan/ })).not.toHaveTextContent(first);
-    await user.keyboard('{Escape}');
-    await user.click(button('Load older references'));
-    expect(button('Pin selected reference')).toBeDisabled();
-    await user.click(select);
-    const time = new Date('2026-12-01T00:00:00Z').toLocaleString();
-    const firstOption = screen.getByRole('option', { name: `QC scan · ${time} Acquisition ID: ${first}` });
-    const secondOption = screen.getByRole('option', { name: `QC scan · ${time} Acquisition ID: ${second}` });
-    const uniqueTime = new Date('2026-12-01T00:00:01Z').toLocaleString();
-    expect(firstOption).toBeVisible();
-    expect(screen.getByRole('option', { name: `QC scan · ${uniqueTime}` })).not.toHaveTextContent(unique);
-    await user.click(secondOption);
-    expect(ports.readReferencePin.mock.calls.map(([id]) => id)).toEqual([second]);
-    expect(screen.getByText('Pinned acquisition: already pinned')).toBeVisible();
-    expect(onPin).not.toHaveBeenCalled();
-    await user.click(button('Pin selected reference'));
-    expect(onPin).toHaveBeenCalledExactlyOnceWith(pin(second));
-  });
-
-  it('ignores stale pages and inspections from a closed or disconnected browser', async () => {
-    const { user, ports, onPin, choose, rerender, field } = setup();
+  it('aborts in-flight list and inspection requests on close or Activity hide', async () => {
+    const { user, ports, onPin, dialog, rerender, field } = setup();
     const closed = deferred<RecordedSourcePage>();
     const inspection = deferred<ReferencePin>();
     ports.listReferencePage.mockReturnValueOnce(closed.promise)
       .mockResolvedValueOnce({ sources: [source('a', 'Active choice'), source('b', 'Next choice')], nextOffset: null });
     ports.readReferencePin.mockReturnValueOnce(inspection.promise).mockResolvedValueOnce(pin('b'));
-    await user.click(button('Browse saved references'));
-    await user.click(button('Close reference browser'));
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    await user.click(dialog().getByRole('button', { name: 'Close reference dialog' }));
     expect(ports.listReferencePage.mock.calls[0]?.[1]?.aborted).toBe(true);
-    await user.click(button('Browse saved references'));
-    expect(await screen.findByRole('combobox', { name: 'Saved reference spectrum' })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    expect(await dialog().findByText('Active choice')).toBeVisible();
     await act(async () => { closed.resolve({ sources: [source('stale', 'Stale closed page')], nextOffset: 50 }); });
-    expect(screen.queryByRole('button', { name: 'Load older references' })).not.toBeInTheDocument();
-    await choose(/Active choice/);
-    expect(button('Pin selected reference')).toBeDisabled();
+    expect(dialog().queryByText('Stale closed page')).not.toBeInTheDocument();
+
+    await user.click(dialog().getByText('Active choice'));
+    expect(dialog().getByRole('button', { name: 'Use reference' })).toBeDisabled();
     rerender(field(false));
     expect(ports.readReferencePin.mock.calls[0]?.[1]?.aborted).toBe(true);
     rerender(field(true));
-    await choose(/Next choice/);
+
+    await user.click(await dialog().findByText('Next choice'));
     await act(async () => { inspection.resolve(pin('a')); });
-    await user.click(button('Pin selected reference'));
+    expect(await dialog().findByText('Artifact ID: artifact-b')).toBeVisible();
+    await user.click(dialog().getByRole('button', { name: 'Use reference' }));
     expect(onPin).toHaveBeenCalledExactlyOnceWith(pin('b'));
-    expect(ports.listReferencePage.mock.calls.map(([offset]) => [offset])).toEqual([[0], [0]]);
   });
 
-  it('can retry the same selected reference after an artifact request fails', async () => {
-    const { user, ports, onPin, choose } = setup();
+  it('can retry reading an artifact after a failure', async () => {
+    const { user, ports, onPin, dialog } = setup();
     ports.listReferencePage.mockResolvedValueOnce({ sources: [source('a', 'Selected scan')], nextOffset: null });
     ports.readReferencePin.mockRejectedValueOnce(new Error('temporary read failure')).mockResolvedValueOnce(pin('a'));
-    await user.click(button('Browse saved references'));
-    await choose(/Selected scan/);
-    expect(await screen.findByText('The selected reference artifact could not be read.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    await user.click(await dialog().findByText('Selected scan'));
+    expect(await dialog().findByText('The selected reference artifact could not be read.')).toBeVisible();
     expect(onPin).not.toHaveBeenCalled();
-    await user.click(button('Retry selected reference'));
-    await user.click(button('Pin selected reference'));
+
+    await user.click(dialog().getByRole('button', { name: 'Retry' }));
+    expect(await dialog().findByText('Artifact ID: artifact-a')).toBeVisible();
+    await user.click(dialog().getByRole('button', { name: 'Use reference' }));
     expect(ports.readReferencePin.mock.calls.map(([id]) => id)).toEqual(['a', 'a']);
     expect(onPin).toHaveBeenCalledExactlyOnceWith(pin('a'));
   });

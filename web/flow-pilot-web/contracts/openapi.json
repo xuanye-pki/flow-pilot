@@ -8790,6 +8790,97 @@
         },
         "additionalProperties": false
       },
+      "MethodEquationCondition": {
+        "required": [
+          "targetVariable",
+          "operator",
+          "value1",
+          "value2",
+          "trueAction",
+          "falseAction"
+        ],
+        "type": "object",
+        "properties": {
+          "targetVariable": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "operator": {
+            "type": "string"
+          },
+          "value1": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "value2": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "trueAction": {
+            "$ref": "#/components/schemas/MethodEquationConditionAction"
+          },
+          "falseAction": {
+            "$ref": "#/components/schemas/MethodEquationConditionAction"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodEquationConditionAction": {
+        "required": [
+          "actionType"
+        ],
+        "type": "object",
+        "properties": {
+          "actionType": {
+            "type": "string"
+          },
+          "extra": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "applyToRow": {
+            "type": "boolean",
+            "default": false
+          },
+          "fillColor": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodEquationDecimalSetting": {
+        "required": [
+          "mode",
+          "significantFigure",
+          "decimalPlace"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "significantFigure": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "decimalPlace": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "MethodEquationDefinition": {
         "required": [
           "kind",
@@ -8809,6 +8900,26 @@
             "items": {
               "$ref": "#/components/schemas/MethodEquationOperand"
             }
+          },
+          "equationResult": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodEquationResultColumn"
+              }
+            ]
+          },
+          "condition": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodEquationCondition"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -8839,6 +8950,40 @@
           "isResult": {
             "type": "boolean",
             "default": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "MethodEquationResultColumn": {
+        "required": [
+          "columnName"
+        ],
+        "type": "object",
+        "properties": {
+          "columnName": {
+            "type": "string"
+          },
+          "unit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "color": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "decimalSetting": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodEquationDecimalSetting"
+              }
+            ]
           }
         },
         "additionalProperties": false

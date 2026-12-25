@@ -28,7 +28,7 @@ internal static class NumericMethodEquation
     {
         try
         {
-            new Parser(formula, true).Read();
+            new Parser(formula, allowQuotedArguments: true, allowExtendedOperators: true).Read();
             return true;
         }
         catch (FormulaError)
@@ -76,7 +76,7 @@ internal static class NumericMethodEquation
     {
         try
         {
-            var value = calculate(new Parser(formula, geometry).Read());
+            var value = calculate(new Parser(formula, allowQuotedArguments: geometry, allowExtendedOperators: !geometry).Read());
             var standard = value.Scope == "Standard";
             var target = value.Rows is null ? standard ? "StandardCustom" : "SampleCustom" :
                 standard ? value.IsResult ? "StandardResult" : "Standard" : value.IsResult ? "SampleResult" : "Sample";
@@ -957,7 +957,7 @@ internal static class NumericMethodEquation
         return MergeScope(left, right);
     }
 
-    private sealed class Parser(string source, bool geometry)
+    private sealed class Parser(string source, bool allowQuotedArguments, bool allowExtendedOperators)
     {
         private const int OrPrecedence = 0;
         private const int AndPrecedence = 1;
@@ -1004,15 +1004,15 @@ internal static class NumericMethodEquation
                 '-' => ("-", 3),
                 '*' => ("*", 4),
                 '/' => ("/", 4),
-                '^' when !geometry => ("^", PowerPrecedence),
-                '<' when !geometry && next == '=' => ("<=", ComparisonPrecedence),
-                '<' when !geometry && next == '>' => ("<>", ComparisonPrecedence),
-                '>' when !geometry && next == '=' => (">=", ComparisonPrecedence),
-                '<' when !geometry => ("<", ComparisonPrecedence),
-                '>' when !geometry => (">", ComparisonPrecedence),
-                '=' when !geometry => ("=", ComparisonPrecedence),
-                'A' or 'a' when !geometry && AtKeyword("And") => ("And", AndPrecedence),
-                'O' or 'o' when !geometry && AtKeyword("Or") => ("Or", OrPrecedence),
+                '^' when allowExtendedOperators => ("^", PowerPrecedence),
+                '<' when allowExtendedOperators && next == '=' => ("<=", ComparisonPrecedence),
+                '<' when allowExtendedOperators && next == '>' => ("<>", ComparisonPrecedence),
+                '>' when allowExtendedOperators && next == '=' => (">=", ComparisonPrecedence),
+                '<' when allowExtendedOperators => ("<", ComparisonPrecedence),
+                '>' when allowExtendedOperators => (">", ComparisonPrecedence),
+                '=' when allowExtendedOperators => ("=", ComparisonPrecedence),
+                'A' or 'a' when allowExtendedOperators && AtKeyword("And") => ("And", AndPrecedence),
+                'O' or 'o' when allowExtendedOperators && AtKeyword("Or") => ("Or", OrPrecedence),
                 _ => ("", -1),
             };
         }
@@ -1029,7 +1029,7 @@ internal static class NumericMethodEquation
         {
             var at = Here;
             const string notKeyword = "Not";
-            if (!geometry && (Current is 'N' or 'n') && AtKeyword(notKeyword))
+            if (allowExtendedOperators && (Current is 'N' or 'n') && AtKeyword(notKeyword))
             {
                 var keywordSpan = new Span(position, notKeyword.Length);
                 position += notKeyword.Length;
@@ -1080,7 +1080,7 @@ internal static class NumericMethodEquation
                         White();
                         // Quoted text is limited to a scratch spectrum label or MetaD's field; numeric formulas stay unchanged.
                         var metadataKey = args.Count == 1 && string.Equals(name, "MetaD", StringComparison.OrdinalIgnoreCase);
-                        args.Add(geometry && (args.Count == 0 || metadataKey) && Current is '\'' or '"'
+                        args.Add(allowQuotedArguments && (args.Count == 0 || metadataKey) && Current is '\'' or '"'
                             ? ReadQuotedText(metadataKey)
                             : Expression(0, depth + 1));
                         White();
@@ -1145,7 +1145,7 @@ internal static class NumericMethodEquation
             throw Error(node.Span, "FormulaTooComplex", "Use at most 160 formula terms.");
 
         private FormulaError Unexpected(string message = "Unexpected formula character.") =>
-            (geometry && (Current is '^' or '<' or '>' or '=')) || Current is '\'' or '"'
+            (!allowExtendedOperators && (Current is '^' or '<' or '>' or '=')) || Current is '\'' or '"'
                 ? Error(Here, "SyntaxUnavailable", "This syntax is not available in the offline numeric preview.", "Unsupported")
                 : Error(Here, "UnexpectedToken", message);
     }

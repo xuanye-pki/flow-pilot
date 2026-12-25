@@ -181,7 +181,7 @@ describe('Function Library inside Equation Studio', () => {
     input.setSelectionRange(2, 5);
     const search = await functions().findByRole('textbox', { name: 'Search functions' });
     await user.type(search, 'PeakX');
-    expect(functions().getByRole('button', { name: 'PeakX' })).toBeDisabled();
+    expect(functions().getByRole('button', { name: 'PeakX' })).toBeEnabled();
     await user.clear(search);
     await user.type(search, 'SQr');
     await user.click(functions().getByRole('button', { name: 'Sqrt' }));
@@ -260,6 +260,23 @@ describe('Function Library inside Equation Studio', () => {
     expect(applied.mock.calls).toEqual([['Sqrt()']]);
     expect(get).toHaveBeenCalledExactlyOnceWith('/api/methods/equation-functions', { signal: expect.any(AbortSignal) });
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('edits Column and Conditional settings in the Studio right pane and tracks dirty state', async () => {
+    const { user, modal, finish } = fixture('2');
+    const output = within(modal().getByRole('region', { name: 'Output and results' }));
+    const colName = output.getByRole('textbox', { name: /Column name/ });
+    await user.clear(colName);
+    await user.type(colName, 'Purity');
+    await user.click(output.getByRole('button', { name: 'Set text color Teal' }));
+    expect(modal().getByText('Unapplied Studio changes')).toBeVisible();
+
+    await user.click(output.getByRole('button', { name: 'Conditional' }));
+    await user.click(output.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: 'Between' }));
+    expect(output.getByRole('combobox', { name: 'Value 2' })).toBeVisible();
+    await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
+    expect(finish.mock.calls).toEqual([[true]]);
   });
 });
 
@@ -370,7 +387,7 @@ describe('explicit offline Formula check in the shadow editor', () => {
     await user.click(modal().getByRole('button', { name: 'Check Formula' }));
     expect(await modal().findByText('Unexpected formula character.')).toBeVisible();
     const output = within(modal().getByRole('region', { name: 'Output and results' }));
-    expect(output.getByText('Formula Check target').parentElement).toHaveTextContent('Not inferred');
+    expect(output.getByText(/Target table:/i)).toHaveTextContent('Not inferred');
     expect(output.queryByText('Pending')).not.toBeInTheDocument();
     await user.click(modal().getByRole('button', { name: 'Apply to draft' }));
     expect(finish).not.toHaveBeenCalled();

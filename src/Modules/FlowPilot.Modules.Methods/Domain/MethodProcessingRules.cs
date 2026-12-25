@@ -122,6 +122,14 @@ internal static class MethodProcessingRules
                     Add("equation", "InvalidEquationDefinition", "公式或其输入声明超出草稿支持的范围。");
 
                 if (!step.Enabled) continue;
+                if (step.Type == "Equation" && step.Equation?.Condition is { } cond &&
+                    !string.IsNullOrWhiteSpace(cond.TargetVariable))
+                {
+                    if (string.IsNullOrWhiteSpace(cond.Value1))
+                        Add("equation.condition.value1", "InvalidEquationCondition", "条件格式启用后必须填写比较值。");
+                    if (cond.Operator is "Between" or "NotBetween" && string.IsNullOrWhiteSpace(cond.Value2))
+                        Add("equation.condition.value2", "InvalidEquationCondition", "区间条件格式必须填写第二个比较值。");
+                }
                 if (step.Type == "Smooth" && step.Parameters.GetValueOrDefault("overRange") == "true")
                 {
                     CheckPosition("start");
@@ -219,12 +227,12 @@ internal static class MethodProcessingRules
             ("Normalize", "flag") => value is "MaximumOrdinate" or "AbscissaPoint",
             ("Normalize", "zeroPoint") => value is "Off" or "Autozero" or "Manualzero",
             ("Arithmetic", "value") or ("Difference", "factor") => Number(out _),
-            ("Arithmetic", "operator") => value is "+" or "-" or "*" or "/",
+            ("Arithmetic", "operator") => value is "+" or "-" or "*" or "/" or "log" or "ln" or "sqr" or "sqrt",
             ("Arithmetic", "operand") => value is "Constant" or "Reference",
             ("Difference", "autoFactor") => value is "true" or "false",
             ("Arithmetic" or "Difference", _) when MethodSpectrumReference.IsPinField(key) => true,
             ("ConvertX", "unit") => value is "nm" or "cm-1" or "um" or "A" or "s" or "min" or "h",
-            ("ConvertY", "unit") => value is "A" or "%T" or "%R" or "log(1/R)",
+            ("ConvertY", "unit") => value is "A" or "%T" or "%R" or "log(1/R)" or "K-M",
             ("ConvertX", "delta") => Number(out var xDelta) && xDelta is >= 0.0001m and <= 10_000m,
             ("Interpolate", "delta") => Number(out var interval) && interval is >= 0.01m and <= 1000m,
             ("Interpolate" or "PeakTable", "start" or "end") => Number(out var bound) && bound is >= -1_000_000_000m and <= 1_000_000_000m,

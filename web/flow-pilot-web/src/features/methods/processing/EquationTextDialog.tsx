@@ -4,20 +4,25 @@ import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   IconButton, Stack, Tooltip, Typography } from '@mui/material';
-import { Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import { Crosshair, FolderSearch, HelpCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { colors, typography } from '../../../shared/tokens/designTokens';
-import { FormTextField, FormGrid } from '../../../shared/ui/form';
+import { FormGrid, FormInput, FormSegmented, FormSelect, FormTextField } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import type { EquationTextChange, EquationTextDraft } from '../methodEditorStore';
+import { EquationColumnFields } from './EquationColumnFields';
+import { EquationConditionalFields } from './EquationConditionalFields';
 import { EquationInputFields } from './EquationInputFields';
 import { EquationOperandEditor } from './EquationOperandEditor';
 import { EquationFunctionPicker } from './EquationFunctionPicker';
 import { EquationFormulaCheck, useEquationFormulaCheck } from './EquationFormulaCheck';
 import { EquationSpectrumPreview } from './EquationSpectrumPreview';
+import { sameEquationCondition, sameEquationResult } from './equationFormatting';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, maxMethodEquationOperands,
   maxMethodFormulaLength, newEquationOperand, operandCompletions, sameEquationOperands } from './equationOperandCompletion';
 import { processingSections, processingStepLabel } from './processingChains';
+import type { RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
+import { ReferenceSpectrumDialog } from './ReferenceSpectrumDialog';
 
 const operators = [
   ['+', '+', 'Add'], ['-', '−', 'Subtract'], ['*', '×', 'Multiply'], ['/', '÷', 'Divide'],
@@ -29,11 +34,22 @@ const emptyCell = 'Not inferred';
 
 type ReadOnlySource = { id: string; title: string };
 
-export function EquationTextDialog({ draft, active, methodType, sampleColumns, onEdit, onFinish }: {
+export function EquationTextDialog({
+  draft,
+  active,
+  methodType,
+  sampleColumns,
+  previewPorts,
+  discreteWavelengths,
+  onEdit,
+  onFinish,
+}: {
   draft: EquationTextDraft;
   active: boolean;
   methodType?: string;
   sampleColumns?: readonly ReadOnlySource[];
+  previewPorts?: RecordedSpectrumPreviewPorts;
+  discreteWavelengths?: readonly number[];
   onEdit: (change: EquationTextChange) => void;
   onFinish: (apply: boolean) => void;
 }) {
@@ -55,14 +71,28 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
   const [inputsOpen, setInputsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [insertError, setInsertError] = useState(false);
+  const [rightTab, setRightTab] = useState<'column' | 'conditional'>('column');
+  const [yvalOpen, setYvalOpen] = useState(false);
+  const [yvalTarget, setYvalTarget] = useState('');
+  const [yvalCoord, setYvalCoord] = useState('');
+  const [yvalError, setYvalError] = useState('');
+  const [refDialogOpen, setRefDialogOpen] = useState(false);
   const [catalogFunctions, setCatalogFunctions] = useState<components['schemas']['EquationFunctionCapability'][]>([]);
   const open = active && draft.visible;
   const available = open && !draft.stale && !confirmDiscard;
   const formulaCheck = useEquationFormulaCheck({ draft, open, available, input });
   const errorDescriptionId = formulaCheck.syntaxError ? formulaErrorId : undefined;
-  const { operands, operandIssue, nameIssue, name, variableName, text } = draft;
+  const { operands, operandIssue, nameIssue, name, variableName, text, equationResult, condition } = draft;
   const dirty = text !== draft.originalText || !sameEquationOperands(operands, draft.step.equation?.operands) ||
-    name !== draft.step.name || variableName !== (draft.step.parameters.variableName ?? '');
+    name !== draft.step.name || variableName !== (draft.step.parameters.variableName ?? '') ||
+    !sameEquationResult(equationResult, draft.step.equation?.equationResult) ||
+    !sameEquationCondition(condition, draft.step.equation?.condition);
+  const seriesOperands = operands.filter((op) => op.shape === 'NumericSeries' && op.name.trim()).map((op) => op.name.trim());
+  const defaultSeries = seriesOperands[0] ?? 'Spectrum';
+  const conditionVarOptions = [...new Set([
+    ...draft.configuration.preProcessChain, ...draft.configuration.postProcessChain,
+  ].filter((s) => s.type === 'Equation' && s.parameters.variableName?.trim()).map((s) => s.parameters.variableName!.trim())
+    .concat(operands.filter((op) => op.name.trim()).map((op) => op.name.trim())))];
   const checking = formulaCheck.visible?.state === 'checking';
   const sizeAction = maximized ? 'Restore Formula editor' : 'Maximize Formula editor';
   const columns = [leftOpen && 'minmax(185px, 235px)', 'minmax(0, 1fr)', rightOpen && 'minmax(250px, 320px)']
@@ -94,6 +124,12 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
     setInputsOpen(false);
     setQuery('');
     setInsertError(false);
+    setRightTab('column');
+    setYvalOpen(false);
+    setYvalTarget('');
+    setYvalCoord('');
+    setYvalError('');
+    setRefDialogOpen(false);
   }, [open]);
 
   const locateInvalidInput = useRef(false);
@@ -277,46 +313,174 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
               onChange={(event) => onEdit({ variableName: event.target.value })} slotProps={{ htmlInput: { maxLength: 100 } }} />
           </FormGrid>
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 0.5, flexWrap: 'wrap' }}>
-            <Stack role="group" aria-label="Formula operators" direction="row" spacing={0.5}>
-              {operators.map(([token, label, name]) => <Button key={token} variant="outlined" color="inherit" size="small"
-                aria-label={name} title={name} disabled={!available} sx={{ px: 0.5, minWidth: 25, fontFamily: 'var(--wb-mono-font)' }}
-                onMouseDown={(event) => event.preventDefault()} onClick={() => insertToken(token)}>{label}</Button>)}
+            <Stack direction="row" spacing={0.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant={yvalOpen ? 'contained' : 'outlined'}
+                color={yvalOpen ? 'primary' : 'inherit'}
+                disabled={!available}
+                startIcon={<Crosshair size={13} />}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => { setYvalOpen((value) => !value); setYvalError(''); }}
+                sx={{ px: 0.75, minWidth: 0 }}
+              >
+                Yval
+              </Button>
+              {previewPorts && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={!available}
+                  startIcon={<FolderSearch size={13} />}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setRefDialogOpen(true)}
+                  sx={{ px: 0.75, minWidth: 0 }}
+                >
+                  Spectrum
+                </Button>
+              )}
+              <Divider orientation="vertical" flexItem sx={{ mx: 0.25 }} />
+              <Stack role="group" aria-label="Formula operators" direction="row" spacing={0.5}>
+                {operators.map(([token, label, opName]) => <Button key={token} variant="outlined" color="inherit" size="small"
+                  aria-label={opName} title={opName} disabled={!available}
+                  sx={{ px: 0.5, minWidth: 25, fontFamily: 'var(--wb-mono-font)' }}
+                  onMouseDown={(event) => event.preventDefault()} onClick={() => insertToken(token)}>{label}</Button>)}
+              </Stack>
             </Stack>
-            <Tooltip title="No sample values are sent. Checking does not save or run the method.">
-              <span><Button size="small" variant="outlined" color="inherit" disabled={!available || checking}
-                aria-label={checking ? 'Checking Formula…' : 'Check Formula'} onClick={() => void formulaCheck.check()}>
-                {checking ? 'Checking…' : 'Check'}
-              </Button></span>
-            </Tooltip>
+            <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+              <Tooltip title="Type [ to autocomplete declared inputs. Use Tab/Enter to accept, Escape to dismiss.">
+                <IconButton size="small" aria-label="Formula shortcuts" sx={{ p: 0.35, color: 'var(--wb-muted)' }}>
+                  <HelpCircle size={14} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="No sample values are sent. Checking does not save or run the method.">
+                <span><Button size="small" variant="outlined" color="inherit" disabled={!available || checking}
+                  aria-label={checking ? 'Checking Formula…' : 'Check Formula'} onClick={() => void formulaCheck.check()}>
+                  {checking ? 'Checking…' : 'Check'}
+                </Button></span>
+              </Tooltip>
+            </Stack>
           </Stack>
+          {yvalOpen && available && (
+            <Box sx={{ p: 1, border: '1px dashed var(--wb-rule-strong)', borderRadius: 'var(--wb-radius)', bgcolor: 'var(--wb-subtle)' }}>
+              <Stack spacing={0.75}>
+                <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                  <Box sx={{ width: 132 }}>
+                    <FormSelect
+                      label="Target"
+                      value={yvalTarget || defaultSeries}
+                      options={[...new Set([...seriesOperands, 'Spectrum'])].map((item) => ({ value: item, label: `[${item}]` }))}
+                      onChange={setYvalTarget}
+                    />
+                  </Box>
+                  <Box sx={{ flex: 1, minWidth: 110 }}>
+                    <FormInput
+                      label="Position (nm)"
+                      placeholder="e.g., 260"
+                      value={yvalCoord}
+                      error={yvalError || undefined}
+                      onChange={(event) => { setYvalCoord(event.target.value); setYvalError(''); }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          const num = Number(yvalCoord.trim());
+                          if (!yvalCoord.trim() || !Number.isFinite(num)) {
+                            setYvalError('Enter a valid position.');
+                            return;
+                          }
+                          insertToken(`Yval([${yvalTarget.trim() || defaultSeries}], ${yvalCoord.trim()})`);
+                          setYvalCoord('');
+                          setYvalOpen(false);
+                        }
+                      }}
+                    />
+                  </Box>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={() => {
+                      const num = Number(yvalCoord.trim());
+                      if (!yvalCoord.trim() || !Number.isFinite(num)) {
+                        setYvalError('Enter a valid position.');
+                        return;
+                      }
+                      insertToken(`Yval([${yvalTarget.trim() || defaultSeries}], ${yvalCoord.trim()})`);
+                      setYvalCoord('');
+                      setYvalOpen(false);
+                    }}
+                  >
+                    Insert
+                  </Button>
+                  <Button size="small" variant="outlined" color="inherit" onClick={() => setYvalOpen(false)}>Cancel</Button>
+                </Stack>
+                {discreteWavelengths && discreteWavelengths.length > 0 && (
+                  <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Typography variant="caption" color="text.secondary">Wavelengths:</Typography>
+                    {discreteWavelengths.map((wl) => (
+                      <Button
+                        key={wl}
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        className="tabular-nums"
+                        sx={{ minWidth: 0, px: 0.75, py: 0, fontSize: 12 }}
+                        onClick={() => {
+                          insertToken(`Yval([${yvalTarget.trim() || defaultSeries}], ${wl})`);
+                          setYvalOpen(false);
+                        }}
+                      >
+                        {wl} nm
+                      </Button>
+                    ))}
+                  </Stack>
+                )}
+              </Stack>
+            </Box>
+          )}
           <EquationOperandEditor text={formulaTextareaValue(text)} input={input} operands={operands}
-            functions={available ? catalogFunctions : undefined} rows={6}
+            functions={available ? catalogFunctions : undefined} rows={6} showHintDescription
             autoFocus disabled={draft.stale} errorDescriptionId={errorDescriptionId} onChange={(text) => onEdit({ text })} />
           {insertError && <Alert severity="warning" sx={{ py: 0 }}>The Formula limit is 512 characters.</Alert>}
           <EquationFormulaCheck {...formulaCheck} errorDescriptionId={errorDescriptionId} />
           <EquationFunctionPicker input={input} text={text} scope={draft} available={available} variant="inline"
+            preferredSeriesOperand={seriesOperands[0]} secondSeriesOperand={seriesOperands[1] ?? seriesOperands[0]}
             onCatalogLoaded={setCatalogFunctions}
             inventoryNote={<Typography variant="caption" color="text.secondary">
-              Buttons insert supported templates. Some functions with no template can still be typed for temporary CSV preview.
+              Solid buttons support numeric preview; dashed buttons insert CSV/draft templates.
             </Typography>} onInsert={(text) => onEdit({ text })} />
         </Stack>
 
         <Stack id={rightId} hidden={!rightOpen} component="section" aria-label="Output and results"
           sx={{ ...pane, overflow: 'hidden', p: 0, borderLeft: '1px solid var(--wb-rule)', '&[hidden]': { display: 'none' } }}>
-          <Stack spacing={0.75} sx={{ p: 1.5, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
-            <Typography variant="caption" sx={{ fontWeight: 600 }}>Output Settings</Typography>
-            <FormTextField size="small" label="Output variable" value={variableName} placeholder="Not named" sx={formControlSx}
-              slotProps={{ htmlInput: { readOnly: true } }} />
-            <Stack component="dl" spacing={0.75} sx={{ m: 0 }}>
-              {[
-                ['Formula Check target', checkTarget],
-                ['Formula Check unit', checkResult?.state === 'Ready' ? checkResult.unit ?? 'Unitless' : emptyCell],
-              ].map(([label, value]) => <Stack key={label} direction="row" spacing={1} sx={{ justifyContent: 'space-between' }}>
-                <Typography variant="caption" color="text.secondary" component="dt">{label}</Typography>
-                <Typography variant="caption" component="dd" sx={{ m: 0 }}>{value}</Typography>
-              </Stack>)}
-            </Stack>
-            <Typography variant="caption" color="text.secondary">Column formatting and conditional output are not connected.</Typography>
+          <Stack spacing={1} sx={{ p: 1.5, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+            <FormSegmented<'column' | 'conditional'>
+              label="Output Settings"
+              value={rightTab}
+              options={[
+                { value: 'column', label: 'Column' },
+                { value: 'conditional', label: 'Conditional' },
+              ]}
+              onChange={setRightTab}
+            />
+            {rightTab === 'column' ? (
+              <EquationColumnFields
+                idPrefix="studio-"
+                value={equationResult}
+                fallbackName={variableName || name || 'Result'}
+                targetTable={checkTarget}
+                disabled={!available}
+                onChange={(next) => onEdit({ equationResult: next })}
+              />
+            ) : (
+              <EquationConditionalFields
+                idPrefix="studio-"
+                value={condition}
+                variableOptions={conditionVarOptions}
+                disabled={!available}
+                onChange={(next) => onEdit({ condition: next })}
+              />
+            )}
           </Stack>
           <Divider />
           <Stack spacing={0.75} sx={{ p: 1.5, flex: '0 0 auto', minHeight: 0, maxHeight: '76%', overflowY: 'auto' }}>
@@ -345,6 +509,19 @@ export function EquationTextDialog({ draft, active, methodType, sampleColumns, o
         <Button onClick={() => onFinish(false)}>Discard</Button>
       </DialogActions>
     </Dialog>
+    {previewPorts && (
+      <ReferenceSpectrumDialog
+        open={open && refDialogOpen}
+        mode="insert"
+        multiple
+        ports={previewPorts}
+        onClose={() => setRefDialogOpen(false)}
+        onConfirm={(_, sources) => {
+          if (sources.length === 0) return;
+          insertToken(sources.map((source) => `"${source.label}"`).join(', '));
+        }}
+      />
+    )}
   </>;
 }
 

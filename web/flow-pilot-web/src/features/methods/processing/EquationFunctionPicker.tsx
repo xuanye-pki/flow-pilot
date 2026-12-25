@@ -1,12 +1,24 @@
-import { FormTextField } from '../../../shared/ui/form';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import Divider from '@mui/material/Divider';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
 import type { components } from '../../../infrastructure/http/generated/schema';
 import { spacing, typography } from '../../../shared/tokens/designTokens';
+import { FormTextField } from '../../../shared/ui/form';
 import { formControlSx, formSizes } from '../../../shared/ui/forms/formStyles';
-import { insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
+import { getFunctionMeta } from './equationCatalogMeta';
+import { catalogFunctionTemplate, insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, type FormulaRange } from './equationOperandCompletion';
 
 type Catalog = components['schemas']['EquationFunctionCatalogResponse'];
@@ -17,7 +29,19 @@ function argumentCount(min: number, max: number) {
   return min === max ? `${min} ${min === 1 ? 'argument' : 'arguments'}` : `${min}–${max} arguments`;
 }
 
-export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalogLoaded, available = true, allowInsert = true, inventoryNote, variant = 'popup' }: {
+export function EquationFunctionPicker({
+  input,
+  text,
+  scope,
+  onInsert,
+  onCatalogLoaded,
+  available = true,
+  allowInsert = true,
+  inventoryNote,
+  variant = 'popup',
+  preferredSeriesOperand,
+  secondSeriesOperand,
+}: {
   input: RefObject<HTMLTextAreaElement | null>;
   text: string;
   scope: object;
@@ -27,6 +51,8 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
   allowInsert?: boolean;
   inventoryNote?: ReactNode;
   variant?: 'popup' | 'inline';
+  preferredSeriesOperand?: string | null;
+  secondSeriesOperand?: string | null;
 }) {
   const functionsTitleId = useId();
   const inline = variant === 'inline';
@@ -62,8 +88,6 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
   useLayoutEffect(() => {
     const field = input.current;
     if (!inline || !available || !allowInsert || !field) return;
-    // Only take a selection from the current, explicitly focused Formula. Its DOM
-    // range remains readable when keyboard navigation moves focus into the library.
     const rememberTarget = () => {
       if (field.value === formulaTextareaValue(text)) setFunctionTarget({ text, scope, field });
     };
@@ -116,7 +140,7 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
 
   function insertFunction(fn: Catalog['functions'][number]) {
     const target = currentTarget;
-    const template = numericFunctionTemplate(fn);
+    const template = catalogFunctionTemplate(fn, preferredSeriesOperand, secondSeriesOperand);
     if (!available || !allowInsert || !target || input.current !== target.field || !target.field.isConnected ||
         target.field.value !== (inline ? formulaTextareaValue(text) : text) || !template) return;
     const range = inline ? {
@@ -153,7 +177,8 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
   const query = functionSearch.trim().toLowerCase();
   const visibleFunctions = catalog?.functions.filter((item) => (!functionCategory || item.category === functionCategory) &&
     (item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query) ||
-      (inline && item.previewSignature?.toLowerCase().includes(query))));
+      (inline && item.previewSignature?.toLowerCase().includes(query)) ||
+      (inline && getFunctionMeta(item.name)?.meta.description.toLowerCase().includes(query))));
 
   if (inline) return <Stack component="section" aria-labelledby={functionsTitleId} spacing={0.75}>
     <Divider />
@@ -181,19 +206,28 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
     {visibleFunctions && visibleFunctions.length > 0 && <Box
       sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 112px), 1fr))', gap: `${spacing.xs}px` }}>
       {visibleFunctions.map((item) => {
-        const template = numericFunctionTemplate(item);
+        const numericTemplate = numericFunctionTemplate(item, preferredSeriesOperand, secondSeriesOperand);
+        const template = numericTemplate ?? catalogFunctionTemplate(item, preferredSeriesOperand, secondSeriesOperand);
         const disabled = !available || !allowInsert || !currentTarget || !template;
         const reference = argumentCount(item.spectrumUvMinArguments, item.spectrumUvMaxArguments);
         const preview = item.supportsOfflinePreview && item.previewMaxArguments != null
           ? `Numeric preview: ${item.previewSignature ?? argumentCount(item.spectrumUvMinArguments, item.previewMaxArguments)}`
-          : 'Not available in numeric preview';
+          : 'CSV / draft template only (not in numeric preview)';
         const reason = !template ? 'No insertion template'
           : !available || !allowInsert ? 'Formula editing is unavailable'
           : !currentTarget ? 'Focus Formula to choose where to insert'
           : item.name === 'Atan2' ? 'Radians; y, then x' : `Insert ${template.text}`;
         const button = <Button size="small" variant="outlined" color="inherit" fullWidth disabled={disabled}
           onClick={() => insertFunction(item)}
-          sx={(theme) => ({ ...typography.code, justifyContent: 'flex-start', px: 1, py: 0, minWidth: 0, minHeight: formSizes(theme).gridRow })}>
+          sx={(theme) => ({
+            ...typography.code,
+            justifyContent: 'flex-start',
+            px: 1,
+            py: 0,
+            minWidth: 0,
+            minHeight: formSizes(theme).gridRow,
+            borderStyle: numericTemplate ? 'solid' : 'dashed',
+          })}>
           {item.name}
         </Button>;
         return <Tooltip key={item.name} describeChild title={`${item.name} (Spectrum UV: ${reference}). ${preview}. ${reason}.`}>
@@ -235,15 +269,18 @@ export function EquationFunctionPicker({ input, text, scope, onInsert, onCatalog
           <thead><tr><th scope="col">Function</th><th scope="col">Category</th><th scope="col">Offline preview</th>
             {allowInsert && <th scope="col">Insert into Formula</th>}
           </tr></thead>
-          <tbody>{visibleFunctions.map((item) => <tr key={item.name}>
-            <th scope="row">{item.name}</th><td>{item.category}</td><td>{
-              item.supportsOfflinePreview ? item.previewSignature ?? ((item.spectrumUvMinArguments === item.previewMaxArguments
-                ? item.previewMaxArguments : `${item.spectrumUvMinArguments}–${item.previewMaxArguments}`) + ' arguments')
-                : 'Not available'
-            }</td>
-            {allowInsert && <td>{numericFunctionTemplate(item) && <Button size="small" disabled={!functionTarget}
-              aria-label={`Insert ${item.name}`} onClick={() => insertFunction(item)}>Insert</Button>}</td>}
-          </tr>)}</tbody>
+          <tbody>{visibleFunctions.map((item) => {
+            const template = catalogFunctionTemplate(item, preferredSeriesOperand, secondSeriesOperand);
+            return <tr key={item.name}>
+              <th scope="row">{item.name}</th><td>{item.category}</td><td>{
+                item.supportsOfflinePreview ? item.previewSignature ?? ((item.spectrumUvMinArguments === item.previewMaxArguments
+                  ? item.previewMaxArguments : `${item.spectrumUvMinArguments}–${item.previewMaxArguments}`) + ' arguments')
+                  : 'CSV / draft only'
+              }</td>
+              {allowInsert && <td>{template && <Button size="small" disabled={!functionTarget}
+                aria-label={`Insert ${item.name}`} onClick={() => insertFunction(item)}>Insert</Button>}</td>}
+            </tr>;
+          })}</tbody>
         </Box>}
       </DialogContent>
       <DialogActions><Button onClick={closeFunctions}>Close</Button></DialogActions>

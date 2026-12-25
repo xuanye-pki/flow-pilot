@@ -121,7 +121,7 @@ describe('Equation Formula completion', () => {
     await user.keyboard('sq');
     const choices = screen.getByRole('listbox', { name: 'Formula function completions' });
     expect(field).toHaveAttribute('aria-controls', choices.id);
-    expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(['Sqrt(x)', 'Sqr()']);
+    expect(screen.getAllByRole('option').map((item) => item.querySelector('span')?.textContent)).toEqual(['Sqrt(x)', 'Sqr()']);
     await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('option', { name: 'Sqr()', selected: true })).toBeInTheDocument();
     changed.mockClear();
@@ -136,6 +136,8 @@ describe('Equation Formula completion', () => {
     await user.keyboard('{Enter}');
     expect(field.value).toBe('Sqr(Min(, ))');
     expect([field.selectionStart, field.selectionEnd]).toEqual([8, 8]);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'About Min' })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'Next field' })).toHaveFocus();
 
@@ -156,5 +158,15 @@ describe('Equation Formula completion', () => {
     await user.keyboard('s');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     fireEvent.compositionEnd(field);
+  });
+
+  it('shows a real-time function parameter signature hint highlighting the active argument', async () => {
+    const { field, user } = renderEditor('Yval([Sample], 260)', catalogFunctions);
+    await user.click(field);
+    field.setSelectionRange(16, 16);
+    fireEvent.select(field);
+    const hint = await screen.findByRole('note', { name: 'Yval signature hint' });
+    expect(hint).toHaveTextContent('Yval(Spectrum or Series, X Position / Index)');
+    expect(hint.querySelector('mark')).toHaveTextContent('X Position / Index');
   });
 });

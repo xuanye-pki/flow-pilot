@@ -22,31 +22,6 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 });
 
 var deviceHostSection = builder.Configuration.GetSection("FlowPilot:DeviceHost");
-var rawTransport = deviceHostSection["Transport"];
-if (!string.IsNullOrWhiteSpace(rawTransport) &&
-    !string.Equals(rawTransport, "uds", StringComparison.OrdinalIgnoreCase) &&
-    !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase))
-{
-    Console.Error.WriteLine($"[FlowPilot.DeviceHost] Fatal: unsupported transport '{rawTransport}'. Expected 'uds' or 'tcp'.");
-    return 1;
-}
-
-var deviceHostEnabled = deviceHostSection.GetValue<bool?>("Enabled") == true;
-DeviceHostClientTransportOptions? clientTransportOptions = null;
-if (deviceHostEnabled)
-{
-    clientTransportOptions = new DeviceHostClientTransportOptions();
-    deviceHostSection.Bind(clientTransportOptions);
-    try
-    {
-        clientTransportOptions.ValidateOrThrow();
-    }
-    catch (DeviceHostConfigurationException ex)
-    {
-        Console.Error.WriteLine($"[FlowPilot.DeviceHost] Fatal: invalid transport configuration: {ex.Message}");
-        return 1;
-    }
-}
 
 var journalPath = deviceHostSection["JournalPath"]
     ?? Environment.GetEnvironmentVariable("FLOWPILOT_DEVICEHOST_JOURNAL_PATH")
@@ -66,7 +41,7 @@ var lockOptions = new SingleInstanceLockOptions
 ISingleInstanceLock singleInstanceLock;
 try
 {
-    // ADR-0003: Acquire machine-wide exclusive lock BEFORE touching SQLite or connecting to Server.
+    // ADR-0003: Acquire machine-wide exclusive lock BEFORE validating transport, touching SQLite, or connecting to Server.
     // DeviceHost must NEVER unlink Server's UDS socket file.
     singleInstanceLock = SingleInstanceLockFactory.Acquire(lockOptions);
 }
@@ -78,6 +53,32 @@ catch (Exception ex) when (ex is SingleInstanceLockException or PlatformNotSuppo
 
 using (singleInstanceLock)
 {
+    var rawTransport = deviceHostSection["Transport"];
+    if (!string.IsNullOrWhiteSpace(rawTransport) &&
+        !string.Equals(rawTransport, "uds", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(rawTransport, "tcp", StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine($"[FlowPilot.DeviceHost] Fatal: unsupported transport '{rawTransport}'. Expected 'uds' or 'tcp'.");
+        return 1;
+    }
+
+    var deviceHostEnabled = deviceHostSection.GetValue<bool?>("Enabled") == true;
+    DeviceHostClientTransportOptions? clientTransportOptions = null;
+    if (deviceHostEnabled)
+    {
+        clientTransportOptions = new DeviceHostClientTransportOptions();
+        deviceHostSection.Bind(clientTransportOptions);
+        try
+        {
+            clientTransportOptions.ValidateOrThrow();
+        }
+        catch (DeviceHostConfigurationException ex)
+        {
+            Console.Error.WriteLine($"[FlowPilot.DeviceHost] Fatal: invalid transport configuration: {ex.Message}");
+            return 1;
+        }
+    }
+
     var gateState = new RuntimeGateState();
     gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
 

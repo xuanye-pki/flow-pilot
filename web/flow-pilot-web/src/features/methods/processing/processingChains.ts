@@ -29,6 +29,7 @@ export function processingSections(methodType: string): ChainSpec[] {
   }
 }
 
+export type StepGroup = 'Spectral Transforms' | 'Extraction & Calculation';
 export type StepParameter = {
   key: string; label: string; initial: string;
   options?: readonly string[];
@@ -36,6 +37,70 @@ export type StepParameter = {
   displayDefault?: string;
   visible?: (params: Record<string, string>) => boolean;
 };
+
+export const DISCRETE_FILTER_WIDTHS = ['5', '9', '13', '19', '25', '37', '49'] as const;
+
+export const ABSCISSA_UNIT_LABELS: Readonly<Record<string, string>> = {
+  nm: 'Nanometers (nm)',
+  'cm-1': 'Wavenumber (cm⁻¹)',
+  um: 'Microns (µm)',
+  A: 'Angstrom (Å)',
+  s: 'Seconds (s)',
+  min: 'Minutes (min)',
+  h: 'Hours (h)',
+  C: 'Temperature (°C)',
+};
+
+export const ABSCISSA_SHORT_UNIT: Readonly<Record<string, string>> = {
+  nm: 'nm',
+  'cm-1': 'cm⁻¹',
+  um: 'µm',
+  A: 'Å',
+  s: 's',
+  min: 'min',
+  h: 'h',
+  C: '°C',
+};
+
+export const ORDINATE_UNIT_LABELS: Readonly<Record<string, string>> = {
+  A: 'Absorbance (A)',
+  '%T': 'Transmittance (%T)',
+  '%R': 'Reflectance (%R)',
+  'K-M': 'Kubelka-Munk (K-M)',
+  'log(1/R)': 'log(1/R)',
+};
+
+export const UNARY_ARITHMETIC_OPERATORS = ['log', 'ln', 'sqr', 'sqrt'] as const;
+
+export function isUnaryArithmeticOperator(op?: string): boolean {
+  return op === 'log' || op === 'ln' || op === 'sqr' || op === 'sqrt';
+}
+
+export const CONVERT_Y_TARGETS = ['A', '%T', 'K-M', '%R', 'log(1/R)'] as const;
+export const CONVERT_Y_ALLOWED_FROM: Readonly<Record<string, readonly string[]>> = {
+  A: ['A', '%T'],
+  '%T': ['A', '%T'],
+  '%R': ['K-M', '%R', 'log(1/R)'],
+  'K-M': ['K-M', '%R'],
+  'log(1/R)': ['%R', 'log(1/R)'],
+};
+
+export function resolveUpstreamUnits(
+  preceding: readonly ProcessingStep[],
+  methodType: string,
+  timeAxisUnit?: string,
+  scanOrdinate?: 'A' | '%T',
+): { xUnit: string; xShort: string; yUnit: string; isTimeAxis: boolean } {
+  const isTimeAxis = methodType === 'TimeDrive';
+  let xUnit = isTimeAxis ? (timeAxisUnit ?? 's') : methodType === 'ThermalDenaturation' ? 'C' : 'nm';
+  let yUnit: string = scanOrdinate ?? 'A';
+  for (const prev of preceding) {
+    if (!prev.enabled) continue;
+    if (prev.type === 'ConvertX' && prev.parameters.unit) xUnit = prev.parameters.unit;
+    if (prev.type === 'ConvertY' && prev.parameters.unit) yUnit = prev.parameters.unit;
+  }
+  return { xUnit, xShort: ABSCISSA_SHORT_UNIT[xUnit] ?? xUnit, yUnit, isTimeAxis };
+}
 export type ProcessingAxisRange = readonly [number | string, number | string];
 const axisNotation = { allowScientificNotation: true };
 const axisMagnitude = 1_000_000_000;
@@ -103,16 +168,16 @@ const peakPrecisionParameters: StepParameter[] = (['x', 'y'] as const).flatMap(a
   ] satisfies StepParameter[];
 });
 export const stepTypes = {
-  Smooth: { label: 'Smooth', parameters: [
+  Smooth: { label: 'Smooth', group: 'Spectral Transforms', parameters: [
     { key: 'smoothType', label: 'Smoothing algorithm', initial: 'SavitzkyGolay', options: ['BlockAverage', 'Triangular', 'SavitzkyGolay'] },
     width, { key: 'overRange', label: 'Smooth over range', initial: 'false', options: ['false', 'true'] },
     { key: 'start', label: 'Start', initial: '', visible: smoothRange },
     { key: 'end', label: 'End', initial: '', visible: smoothRange },
   ] },
-  Derivative: { label: 'Derivative', parameters: [
+  Derivative: { label: 'Derivative', group: 'Spectral Transforms', parameters: [
     { key: 'order', label: 'Derivative order', initial: '1', options: ['1', '2', '3', '4'] }, width,
   ] },
-  Normalize: { label: 'Normalize', parameters: [
+  Normalize: { label: 'Normalize', group: 'Spectral Transforms', parameters: [
     { key: 'value', label: 'Normalize to', initial: '1' },
     { key: 'flag', label: 'Normalize on', initial: 'MaximumOrdinate', options: ['MaximumOrdinate', 'AbscissaPoint'] },
     { key: 'start', label: 'Start', initial: '', visible: maxBasis },
@@ -121,38 +186,40 @@ export const stepTypes = {
     { key: 'zeroPoint', label: 'Zero point', initial: 'Off', options: ['Off', 'Autozero', 'Manualzero'] },
     { key: 'manualVal', label: 'Manual zero position', initial: '', visible: (params: Record<string, string>) => params.zeroPoint === 'Manualzero' },
   ] },
-  Arithmetic: { label: 'Arithmetic', parameters: [
-    { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/'] },
-    { key: 'operand', label: 'Operand source', initial: 'Constant', options: ['Constant', 'Reference'] },
-    { key: 'value', label: 'Constant', initial: '0.1', visible: params => params.operand !== 'Reference' },
+  Arithmetic: { label: 'Arithmetic', group: 'Spectral Transforms', parameters: [
+    { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/', 'log', 'ln', 'sqr', 'sqrt'] },
+    { key: 'operand', label: 'Operand source', initial: 'Constant', options: ['Constant', 'Reference'],
+      visible: params => !isUnaryArithmeticOperator(params.operator) },
+    { key: 'value', label: 'Constant', initial: '0.1',
+      visible: params => !isUnaryArithmeticOperator(params.operator) && params.operand !== 'Reference' },
   ] },
-  Difference: { label: 'Difference', parameters: [
+  Difference: { label: 'Difference', group: 'Spectral Transforms', parameters: [
     { key: 'autoFactor', label: 'Auto factor', initial: 'false', options: ['false', 'true'] },
     { key: 'factor', label: 'Manual scale factor', initial: '1', visible: params => params.autoFactor !== 'true' },
   ] },
-  ConvertX: { label: 'Convert X', parameters: [
+  ConvertX: { label: 'Convert X', group: 'Spectral Transforms', parameters: [
     { key: 'unit', label: 'X unit', initial: 'cm-1', options: ['nm', 'cm-1', 'um', 'A', 's', 'min', 'h'] },
     { ...delta, label: 'Target unit interval', initial: '100' },
   ] },
-  ConvertY: { label: 'Convert Y', parameters: [
-    { key: 'unit', label: 'Y unit', initial: '%T', options: ['A', '%T', '%R', 'log(1/R)'] },
+  ConvertY: { label: 'Convert Y', group: 'Spectral Transforms', parameters: [
+    { key: 'unit', label: 'Y unit', initial: '%T', options: ['A', '%T', 'K-M', '%R', 'log(1/R)'] },
   ] },
-  Interpolate: { label: 'Interpolate', parameters: [
-    { key: 'start', label: 'Start (current X unit)', initial: '' },
-    { key: 'end', label: 'End (current X unit)', initial: '' }, delta,
+  Interpolate: { label: 'Interpolate', group: 'Spectral Transforms', parameters: [
+    { key: 'start', label: 'Start', initial: '' },
+    { key: 'end', label: 'End', initial: '' }, delta,
   ] },
-  PeakTable: { label: 'Peak Table', parameters: [
-    { key: 'start', label: 'Start (current X unit)', initial: '' },
-    { key: 'end', label: 'End (current X unit)', initial: '' },
-    { key: 'threshold', label: 'Peak threshold (current Y unit)', initial: '0.1' },
+  PeakTable: { label: 'Peak Table', group: 'Extraction & Calculation', parameters: [
+    { key: 'start', label: 'Start', initial: '' },
+    { key: 'end', label: 'End', initial: '' },
+    { key: 'threshold', label: 'Peak threshold', initial: '0.1' },
     { key: 'peaks', label: 'Find peaks', initial: 'true' },
     { key: 'bases', label: 'Find bases', initial: 'false' },
     { key: 'refinePosition', label: 'Estimate between grid points', initial: 'true' },
-    { key: 'topCount', label: 'Top results (blank: all)', initial: '' },
+    { key: 'topCount', label: 'Top results', initial: '' },
     ...peakPrecisionParameters,
   ] },
-  Equation: { label: 'Equation', parameters: [{ key: 'variableName', label: 'Variable name', initial: 'Equation1' }] },
-} satisfies Record<string, { label: string; parameters: StepParameter[] }>;
+  Equation: { label: 'Equation', group: 'Extraction & Calculation', parameters: [{ key: 'variableName', label: 'Variable name', initial: 'Equation1' }] },
+} satisfies Record<string, { label: string; group: StepGroup; parameters: StepParameter[] }>;
 
 export type StepType = keyof typeof stepTypes;
 
@@ -230,6 +297,111 @@ export function downstreamSteps(steps: ProcessingStep[], sourceId: string) {
   }
   affected.delete(sourceId);
   return steps.filter((step) => affected.has(step.id));
+}
+
+function replaceBracketedToken(text: string, oldLower: string, nextName: string): { text: string; count: number } {
+  let out = '';
+  let count = 0;
+  let quote: "'" | '"' | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < text.length) out += text[++i];
+      else if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '[') {
+      const close = text.indexOf(']', i + 1);
+      if (close > i) {
+        const inner = text.slice(i + 1, close);
+        const trimmed = inner.trim();
+        if (!inner.includes('[') && !/[\p{Cc}]/u.test(inner) && trimmed.toLowerCase() === oldLower) {
+          out += `[${nextName}]`;
+          count += 1;
+          i = close;
+          continue;
+        }
+      }
+    }
+    out += ch;
+  }
+  return { text: out, count };
+}
+
+function hasBracketedToken(text: string, targetLower: string): boolean {
+  return replaceBracketedToken(text, targetLower, targetLower).count > 0;
+}
+
+export function findDownstreamEquationReferences(steps: ProcessingStep[], target: ProcessingStep): ProcessingStep[] {
+  const varLower = target.type === 'Equation' ? target.parameters.variableName?.trim().toLowerCase() : undefined;
+  return steps.filter((step) => {
+    if (step.id === target.id) return false;
+    if (step.dependsOn.includes(target.id)) return true;
+    if (!varLower || step.type !== 'Equation' || !step.equation) return false;
+    if (hasBracketedToken(step.equation.text, varLower)) return true;
+    const cond = step.equation.condition;
+    if (!cond) return false;
+    return [cond.targetVariable, cond.value1, cond.value2].some((v) => v?.trim().toLowerCase() === varLower);
+  });
+}
+
+export function renameEquationVariableReferences(
+  processing: ProcessingConfiguration,
+  oldVarName: string,
+  newVarName: string,
+  excludeStepId: string,
+): { processing: ProcessingConfiguration; renamedCount: number } {
+  const oldTrim = oldVarName.trim();
+  const newTrim = newVarName.trim();
+  if (!oldTrim || !newTrim || oldTrim === newTrim) return { processing, renamedCount: 0 };
+  const oldLower = oldTrim.toLowerCase();
+  let renamedCount = 0;
+
+  const rewriteChain = (chain: ProcessingStep[]) => chain.map((step) => {
+    if (step.id === excludeStepId || step.type !== 'Equation' || !step.equation) return step;
+    // Skip formula rewrites when the step declares an explicit operand with the same name.
+    const hasExplicitOperand = step.equation.operands.some((op) => op.name.trim().toLowerCase() === oldLower);
+    const formula = hasExplicitOperand ? { text: step.equation.text, count: 0 } : replaceBracketedToken(step.equation.text, oldLower, newTrim);
+    let stepChanged = formula.count > 0;
+    renamedCount += formula.count;
+    let nextCondition = step.equation.condition;
+    if (nextCondition) {
+      const replaceExact = (value: string | null): string | null => {
+        if (value?.trim().toLowerCase() === oldLower) {
+          renamedCount += 1;
+          stepChanged = true;
+          return newTrim;
+        }
+        return value;
+      };
+      const targetVariable = replaceExact(nextCondition.targetVariable);
+      const value1 = replaceExact(nextCondition.value1);
+      const value2 = replaceExact(nextCondition.value2);
+      if (targetVariable !== nextCondition.targetVariable || value1 !== nextCondition.value1 || value2 !== nextCondition.value2) {
+        nextCondition = { ...nextCondition, targetVariable, value1, value2 };
+      }
+    }
+    if (!stepChanged) return step;
+    return {
+      ...step,
+      equation: {
+        ...step.equation,
+        text: formula.text,
+        ...(nextCondition !== step.equation.condition ? { condition: nextCondition } : {}),
+      },
+    };
+  });
+
+  const preProcessChain = rewriteChain(processing.preProcessChain);
+  const postProcessChain = rewriteChain(processing.postProcessChain);
+  if (renamedCount === 0) return { processing, renamedCount: 0 };
+  return { processing: { preProcessChain, postProcessChain }, renamedCount };
 }
 
 export function hasActiveProcessing(value?: ProcessingConfiguration | null) {
