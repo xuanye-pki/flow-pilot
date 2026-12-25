@@ -7,8 +7,8 @@ import type {
   MethodApiClient,
   WavelengthScanMethodRevision,
   WavelengthScanMethodRevisionSummary,
-} from '../methods/methodApi';
-import { createFakeMethodApi } from '../methods/methodApiTestHelper';
+} from '../methods/api/methodApi';
+import { createFakeMethodApi } from '../methods/api/methodApiTestHelper';
 import type { FlowPilotApiClient } from './acquisitionApi';
 import type { AcquisitionRealtimeClient } from './acquisitionRealtime';
 import type { AcquisitionRecord } from './acquisitionTypes';

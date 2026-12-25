@@ -3,7 +3,7 @@ import { Alert, Button, Stack, Typography } from '@mui/material';
 import { requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient } from '../../../infrastructure/http/client';
 import type { components } from '../../../infrastructure/http/generated/schema';
-import type { EquationTextDraft } from '../methodEditorStore';
+import type { EquationTextDraft } from '../store/methodEditorStore';
 import { formulaTextareaOffset, formulaTextareaValue } from './equationOperandCompletion';
 
 type Result = components['schemas']['EquationPreviewResult'];
