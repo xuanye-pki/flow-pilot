@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
+using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Mvc;
 using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 

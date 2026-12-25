@@ -2,7 +2,7 @@ using System.Data.Common;
 using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class WorkflowSampleInputStoreAdapter(IAnalysisSampleInputs inputs) : IWorkflowSampleInputStore
 {

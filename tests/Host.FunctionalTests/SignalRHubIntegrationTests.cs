@@ -153,7 +153,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
         builder.Services.AddSingleton(gateState);
-        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp));
+        builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp, InstrumentTelemetryMapper.Map));
 
         builder.Services.AddInstrumentsPersistence(new InstrumentsPersistenceOptions
         {

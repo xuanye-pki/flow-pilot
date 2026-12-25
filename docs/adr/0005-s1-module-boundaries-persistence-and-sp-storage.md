@@ -18,8 +18,8 @@ status: accepted
   - 独立版本化的 `FlowPilot.DeviceHost.Protocol` 程序集承载 Server–DeviceHost 的 gRPC/Protobuf 线协议，**不依赖任何业务 BC**。
   - `FlowPilot.Modules.Instruments` **严禁**引用 `.proto`、gRPC 生成类型或厂商 SDK 类型；其对外只暴露业务契约与端口接口。
   - `Server.DeviceHostAdapter` 负责 `Instruments` 端口与 `FlowPilot.DeviceHost.Protocol`（gRPC 双向流）之间的技术转换；`DeviceHost` 引用 `FlowPilot.DeviceHost.Protocol` 与 `FlowPilot.Integrations.PhoenixProtocol`，不引用任何 Server 业务模块。
-  - `Server.Integration` 实现 `Measurement` 声明的 Consumer Ports，调用 `Instruments` 与 `ScientificData` 的公开 `Contracts/`；`FlowPilot.Server` 只作为 Composition Root 与技术适配层，不成为第二业务权威。
-- **架构边界门禁**：保留 `ModuleBoundaryTests` 的八 BC 零引用断言，并新增 `IntegrationBoundaryTests`，断言 Adapter 仅依赖已登记的公开契约，禁止触碰模块内部 `Domain`、`Repository` 或持久化实现。
+  - `Server.Integration` 承担跨模块适配层职责（详见下文“2026-12-25 决策修订：全站跨模块适配层（BE-4 / C5a）”）：在 S1 阶段实现 `Measurement` 声明的 Consumer Ports 并调用 `Instruments` 与 `ScientificData` 的公开 `Contracts/`，在全站演进后统一承载跨模块 Adapter 与 Coordinator 运行时外壳；`FlowPilot.Server` 只作为 Composition Root、Endpoints、Hubs 与宿主启动入口，不成为第二业务权威。
+- **架构边界门禁**：保留 `ModuleBoundaryTests` 的八 BC 零引用断言，并新增 `IntegrationBoundaryTests`（R5），断言 Adapter 仅依赖已登记的公开契约与 `{Module}Module` 注册类型，禁止触碰模块内部 `Domain`、`Application`、`Repository` 或持久化实现。
 - **按真实权威分段可靠短事务**：严禁把 `受理采集 → Arm → 发送 gRPC/SDK → 写受管文件 → 结算` 包裹在单个数据库事务中。按阶段分段提交：
   1. `Measurement` 受理 `AcquisitionRequest`（持久化请求、幂等与状态约束）；
   2. `Instruments` 建立 `InstrumentOperation` / `Armed`（专业准入、`AuthorityEpoch` 与 Intent 持久化）；
@@ -125,6 +125,17 @@ status: accepted
 首发阶段接受较低的 Windows 断电耐久保证，以免默认部署因 `BlockedStoragePublication` 无法采集。生产默认探针改为 `WritableStorageRootProbe`：存储根可创建、可写入并刷盘一个临时探针文件即视为通过。通过后 Windows 与 Linux 一致，数据块写入本地 `chunks.bin`、不再回退数据库暂存，正式 `.sp` 以 `MoveFileExW(MOVEFILE_WRITE_THROUGH)` 原子 no-replace 发布。存储根不可写时仍保持未验证，闸门关闭。
 
 剩余风险：Windows 路径未对目录元数据执行等同 Linux 目录 `fsync` 的屏障，也未经目标机断电实测。断电时新建的 `chunks.bin` 或刚发布的 `.sp` 目录项可能丢失，而对应 `Durable ACK` 已使 `DeviceHost` 清理本地副本。该风险由本修订明确接受；本修订不构成 P02 通过证据。后续增强可补充目录刷盘并在目标机实测后恢复更强保证。
+
+### 2026-12-25 决策修订：全站跨模块适配层与三条防膨胀规则（BE-4 / C5a）
+
+随着 `Workflow`、`Methods`、`Samples`、`ScientificProcessing` 等业务模块落地，继续将 `FlowPilot.Server.Integration` 限制在 S1 三个模块导致后续跨模块适配器与协调器不断堆积在 `FlowPilot.Server` 根目录。现正式修订本 ADR：
+
+- **定位升级**：将 `FlowPilot.Server.Integration` 从“S1 三模块专用适配层”升级为**全站跨模块适配层**，统一承载各业务模块之间的 Adapter 与 Coordinator 运行时外壳（以及观测桥接 `RuntimeGateDeviceHostObserver` 所需依赖 `FlowPilot.HostRuntime`）。`FlowPilot.Server` 仅保留 Composition Root、Minimal API Endpoints、SignalR Hubs 与宿主启动入口；严禁在 `FlowPilot.Server.Integration` 中引入 `Npgsql`、`Dapper`、`Microsoft.AspNetCore.*` 或反向引用 `FlowPilot.Server`。
+- **三条防膨胀硬约束（C5a）**：
+  1. **按模块对分子目录组织**：所有适配器与协调器外壳须归入对应模块对子目录（如 `Measurement_Instruments/`、`Measurement_ScientificData/`、`Measurement_Methods/`、`Methods_Instruments/`、`Methods_Workflow/`、`Workflow_Samples/`、`Workflow_Methods/`、`Workflow_Measurement/`、`Workflow_ScientificProcessing/`、`ScientificProcessing_ScientificData/`、`Instruments_Measurement/`），禁止平铺堆积于 `FlowPilot.Server` 或 `FlowPilot.Server.Integration` 根目录（根目录仅保留注册入口 `ServerIntegrationRegistration.cs`）。
+  2. **仅依赖公开 `Contracts/` 与模块注册类型**：跨模块适配器与协调器只允许引用业务模块的公开 `Contracts/` 类型及 `{Module}Module` 注册类型；`FlowPilot.Server.Integration` 与 `FlowPilot.Server.DeviceHostAdapter` 均受 `IntegrationBoundaryTests`（R5）持续约束，且全部八个业务模块不得向两者授予 `InternalsVisibleTo`。
+  3. **协调器仅保留薄运行时外壳**：协调器（如 `WorkflowScanCoordinator`、`WorkflowResultCoordinator`）只负责后台轮询、跨模块调用编排与异常/日志边界；扫描观测状态映射、提交观察窗超时判定（10 秒）、计算结果/恢复状态流转、重复失败去重及登记输入核验等业务规则归属所属模块（`FlowPilot.Modules.Workflow`）的 `Domain/` 或 `Application/`，后续纳入 R7 IL 方法体扫描。
+- **保留既有事务与锁序约束**：本次修订不改变既有跨表固定行锁顺序（`acquisition_requests` / `acquisitions` → `instrument_runtime` → `instrument_operations` → `commit_operations`）、短事务原则以及 `Measurement ↔ Instruments` 与 `Workflow ↔ Samples` 的受控跨模块共享事务边界。
 
 ## Considered Options
 

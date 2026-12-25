@@ -3,8 +3,10 @@ using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class ManagedCalculationSpectrumSource(IManagedSpectrumStorage storage, ISpSpectrumCodec codec)
     : ICalculationSpectrumSource
