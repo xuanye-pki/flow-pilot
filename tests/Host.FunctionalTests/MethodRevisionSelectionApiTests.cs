@@ -9,6 +9,7 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Server;
 using FlowPilot.Modules.Samples;
 using FlowPilot.Modules.ScientificData;
@@ -1069,6 +1070,7 @@ public sealed class MethodRevisionSelectionApiTests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddMethodsModule();
+            builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
             builder.Services.AddMethodsPersistence(settings.ConnectionString);
             _app = builder.Build();
             _app.MapMethodApi();
@@ -1296,6 +1298,8 @@ public sealed class MethodRevisionSelectionApiTests
                 builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
                 builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
                 builder.Services.AddWorkflowDefinitions(connectionString);
+                builder.Services.AddSingleton<IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+                builder.Services.AddSingleton<IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
                 builder.Services.AddSingleton<WorkflowScanCoordinator>();
             }
 

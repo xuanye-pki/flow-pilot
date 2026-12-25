@@ -125,14 +125,7 @@ Until EXT-01 supplies object-level authorization, the formal calculation HTTP ro
 
 Press **Ctrl+C once** to stop: every process in the console receives it and shuts down gracefully, and the script force-stops only process trees still running after 15 s. If one process exits on its own, the others keep running and a warning is printed. Do not force-terminate during acquisition; process exit does not prove the physical operation stopped.
 
-**VS Code.** `.vscode/launch.json` provides two compounds in *Run and Debug*:
-
-- `Flow Pilot: Dev` — Server, DeviceHost and Vite.
-- `Flow Pilot: Dev + Simulator` — the simulator on port 7000 plus Server/DeviceHost with simulator overrides, and Vite.
-
-Each compound first runs the `build: solution` task and stops all members together. The individual entries (for example `DeviceHost`) do not build, to avoid concurrent builds; run the build task first when launching them alone. VS Code inherits `PGPASSWORD` only if it was set before VS Code started.
-
-For **Dev + Simulator**, register model `GA`, serial `SIM-PHOENIX-0001`, host `127.0.0.1`, and the simulator's TCP port (default `7000`). Select that registration and click **连接仪器**. On an idle restart, the last successful selection is preselected for you to connect. Use separate persistent data directories and databases for simulator and physical validation.
+When starting with `-Simulator` / `--simulator`, register model `GA`, serial `SIM-PHOENIX-0001`, host `127.0.0.1`, and the simulator's TCP port (default `7000`). Select that registration and click **连接仪器**. On an idle restart, the last successful selection is preselected for you to connect. Use separate persistent data directories and databases for simulator and physical validation.
 
 For physical hardware, leave the simulator disabled and register the verified model, serial number, address and port in **仪器管理**. Use **断开仪器** before editing the current endpoint or disabling the registration. A switch waits for the original physical operation and spectrum handoff to settle.
 
@@ -332,7 +325,7 @@ Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site 
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 
-### Workflow formula publication (0020)
+### Workflow formula publication
 
 **Merge Danger — one-way persistence change.** When moving from pre-format-2 Workflow storage, use a fresh, isolated database and apply the full migration chain. Startup rejects databases containing unsupported workflow draft or revision formats, including plans referenced by runs. It does not migrate formula content, discard records, or bypass outstanding instrument responsibilities. Reconcile those responsibilities in the original environment before switching databases.
 
@@ -340,11 +333,11 @@ Published revision plans identify format 2. Custom processing executes from `pro
 
 `plan.sampleFields` is the de-duplicated set for sample preparation, and each snapshot lists the subset needed by that node. Neither contains a sample row or its values. The default Chianti draft uses inline steps and confirms the actual `PathLength` in mm during sample preparation. Publication records `publishedAtUtc`, and records `publishedBy` only when the host supplies an authenticated identity. Production publication authorization remains out of scope.
 
-### Workflow sample preparation (0021)
+### Workflow sample preparation
 
 The first preparation wait exposes `sampleRow` with `analysisScopeId` (`runId`), `rowId` and the frozen field declarations. Its confirmation accepts `sampleInput: { rowId, fields: [{ name, unit, value }] }`; no unit is `null`, and names and units match the declarations exactly. Confirmation locks the Workflow run first. The Server adapter enlists the Samples input store in the same durable transaction as the Workflow wait receipt and run transition, before any device submission. Samples owns the input revision and does not change the physical sample master. The same confirmation key, operator and equivalent field values replay the original receipt.
 
-The stable read contract for calculation admission, replay and registration is `IWorkflowRuns.GetRunAsync(...).Waits` → the preparation `Receipt.SampleInput` (`rowId`, `inputRevisionId`, `fields`). Each node's required subset, including row and revision, is frozen into `CalculationInput` and checked against the receipt before reuse or registration. Confirmation alone does not admit a calculation. Migration 0021 creates storage for new confirmed inputs; it does not backfill older records.
+The stable read contract for calculation admission, replay and registration is `IWorkflowRuns.GetRunAsync(...).Waits` → the preparation `Receipt.SampleInput` (`rowId`, `inputRevisionId`, `fields`). Each node's required subset, including row and revision, is frozen into `CalculationInput` and checked against the receipt before reuse or registration. Confirmation alone does not admit a calculation. Storage for confirmed sample inputs is part of the Server database baseline (`0003_workflow.sql` and `0004_samples.sql`); it does not backfill older records.
 
 `YVal` reads an exact point from the bound formal spectrum. For a managed Phoenix spectrum marked with native binary32 wavelength encoding, a coordinate exactly on the frozen decimal method grid is encoded as binary32 before comparison. Recorded coordinates and signal values are unchanged. Phoenix scan publication supports Abs and %T only; the scientific reader can identify Energy in a saved intensity spectrum, but this does not enable Energy acquisition.
 

@@ -261,6 +261,7 @@ public sealed partial class MethodAcquisitionEndToEndTests : IAsyncLifetime
         });
 
         builder.Services.AddMethodsModule();
+        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
         builder.Services.AddMethodsPersistence(connectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
 

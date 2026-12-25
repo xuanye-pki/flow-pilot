@@ -453,6 +453,8 @@ public sealed class WorkflowMethodProcessingTests
             builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
             builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
             builder.Services.AddWorkflowDefinitions(connectionString);
+            builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+            builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
             builder.Services.AddSingleton<WorkflowScanCoordinator>();
 
             var app = builder.Build();

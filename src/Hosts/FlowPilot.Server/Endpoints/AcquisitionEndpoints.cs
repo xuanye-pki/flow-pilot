@@ -79,8 +79,10 @@ public static class AcquisitionEndpoints
                 body.MethodRevisionId is { } methodRevisionId &&
                 methodRevisionId != Guid.Empty)
             {
-                var methods = sp.GetService<IWavelengthScanMethods>();
-                if (methods is not null)
+                var methods = sp.GetService<IMethodQueries>();
+                var capabilities = sp.GetService<IMethodCapabilities>();
+                var validator = sp.GetService<IMethodValidation>();
+                if (methods is not null && capabilities is not null && validator is not null)
                 {
                     var revision = await methods.GetRevisionAsync(methodRevisionId, ct).ConfigureAwait(false);
                     if (revision is not null)
@@ -89,6 +91,8 @@ public static class AcquisitionEndpoints
                             revision,
                             body.InstrumentId,
                             methods,
+                            capabilities,
+                            validator,
                             sp,
                             ct).ConfigureAwait(false);
                         if (!check.IsCompatible)
@@ -172,8 +176,10 @@ public static class AcquisitionEndpoints
             IServiceProvider sp,
             CancellationToken ct) =>
         {
-            var methods = sp.GetService<IWavelengthScanMethods>();
-            if (methods is null)
+            var methods = sp.GetService<IMethodQueries>();
+            var capabilities = sp.GetService<IMethodCapabilities>();
+            var validator = sp.GetService<IMethodValidation>();
+            if (methods is null || capabilities is null || validator is null)
             {
                 return PersistenceNotConfiguredResult();
             }
@@ -192,7 +198,7 @@ public static class AcquisitionEndpoints
                     : Results.NotFound(new ApiErrorResponse("MethodRevisionNotFound", "未找到已发布的方法修订。"));
             }
 
-            var response = await EvaluateMethodRevisionCheckAsync(revision, instrumentId, methods, sp, ct).ConfigureAwait(false);
+            var response = await EvaluateMethodRevisionCheckAsync(revision, instrumentId, methods, capabilities, validator, sp, ct).ConfigureAwait(false);
             return Results.Ok(response);
         })
         .WithName("CheckMethodRevisionForAcquisition")
@@ -932,7 +938,9 @@ public static class AcquisitionEndpoints
     private static async Task<AcquisitionMethodCheckHttpResponse> EvaluateMethodRevisionCheckAsync(
         WavelengthScanMethodRevision revision,
         string? requestedInstrumentId,
-        IWavelengthScanMethods methods,
+        IMethodQueries methods,
+        IMethodCapabilities methodCapabilities,
+        IMethodValidation validator,
         IServiceProvider sp,
         CancellationToken ct)
     {
@@ -968,7 +976,7 @@ public static class AcquisitionEndpoints
             ? new ArtifactPublicationReadiness(IsReady: true)
             : await scientificDataPort.GetArtifactPublicationReadinessAsync(ct).ConfigureAwait(false);
 
-        var capabilities = methods.GetLambda35PeakCapabilities();
+        var capabilities = methodCapabilities.GetLambda35PeakCapabilities();
         var compatibilityIssues = new List<MethodCompatibilityIssueHttpDto>();
         var blockingReasons = new List<MethodCompatibilityIssueHttpDto>();
 
@@ -1007,7 +1015,7 @@ public static class AcquisitionEndpoints
             }
         }
 
-        EvaluateMethodConfigurationCompatibility(revision, capabilities, methods, compatibilityIssues);
+        EvaluateMethodConfigurationCompatibility(revision, capabilities, validator, compatibilityIssues);
 
         if (workstation is not null &&
             (string.IsNullOrEmpty(targetInstrumentId) || workstation.Selection.ActiveInstrumentId != targetInstrumentId))
@@ -1153,7 +1161,7 @@ public static class AcquisitionEndpoints
     private static void EvaluateMethodConfigurationCompatibility(
         WavelengthScanMethodRevision revision,
         Lambda35PeakCapabilities capabilities,
-        IWavelengthScanMethods methods,
+        IMethodValidation validator,
         List<MethodCompatibilityIssueHttpDto> issues)
     {
         if (revision.MethodType != WavelengthScanMethodConstants.DefaultMethodType)
@@ -1171,12 +1179,12 @@ public static class AcquisitionEndpoints
 
         if (revision.Publication is { } publication)
         {
-            EvaluateFrozenConfigurationCompatibility(revision, publication.Configuration, capabilities, methods, issues);
+            EvaluateFrozenConfigurationCompatibility(revision, publication.Configuration, capabilities, validator, issues);
             return;
         }
 
         // Legacy revisions published before publication provenance was stored retain parameter-only validation.
-        var validation = methods.ValidateDraft(new ValidateMethodDraftRequest(
+        var validation = validator.ValidateDraft(new ValidateMethodDraftRequest(
             revision.MethodName,
             new ScanMethodConfiguration(1, capabilities.TargetModel, revision.Parameters),
             revision.MethodDescription));
@@ -1190,7 +1198,7 @@ public static class AcquisitionEndpoints
         WavelengthScanMethodRevision revision,
         MethodConfiguration? frozen,
         Lambda35PeakCapabilities capabilities,
-        IWavelengthScanMethods methods,
+        IMethodValidation validator,
         List<MethodCompatibilityIssueHttpDto> issues)
     {
         if (frozen is null)
@@ -1337,7 +1345,7 @@ public static class AcquisitionEndpoints
 
         // Allow peak threshold pairs here so ValidateDraft continues checking the rest of the frozen configuration
         // without duplicating or short-circuiting the MethodPeakThresholdsExecutionUnavailable issue above.
-        var frozenValidation = methods.ValidateDraft(
+        var frozenValidation = validator.ValidateDraft(
             new ValidateMethodDraftRequest(revision.MethodName, frozen, revision.MethodDescription),
             allowPeakThresholdPair: true);
         foreach (var issue in frozenValidation.Issues)

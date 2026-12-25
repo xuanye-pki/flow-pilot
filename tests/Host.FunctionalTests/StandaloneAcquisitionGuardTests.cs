@@ -94,12 +94,22 @@ public sealed class StandaloneAcquisitionGuardTests
             _ => throw new NotSupportedException(method.Name),
         });
 
-        var methodsService = StubProxy<IWavelengthScanMethods>.Create((method, args) => method.Name switch
+        var methodQueries = StubProxy<IMethodQueries>.Create((method, args) => method.Name switch
         {
-            nameof(IWavelengthScanMethods.GetRevisionAsync) => Task.FromResult<WavelengthScanMethodRevision?>(revision),
-            nameof(IWavelengthScanMethods.IsMethodArchivedAsync) => Task.FromResult(false),
-            nameof(IWavelengthScanMethods.GetLambda35PeakCapabilities) => BuildCapabilities(),
-            nameof(IWavelengthScanMethods.ValidateDraft) => new MethodValidationResult(true, 201, 340, []),
+            nameof(IMethodQueries.GetRevisionAsync) => Task.FromResult<WavelengthScanMethodRevision?>(revision),
+            nameof(IMethodQueries.IsMethodArchivedAsync) => Task.FromResult(false),
+            _ => throw new NotSupportedException(method.Name),
+        });
+
+        var methodCapabilities = StubProxy<IMethodCapabilities>.Create((method, args) => method.Name switch
+        {
+            nameof(IMethodCapabilities.GetLambda35PeakCapabilities) => BuildCapabilities(),
+            _ => throw new NotSupportedException(method.Name),
+        });
+
+        var methodValidation = StubProxy<IMethodValidation>.Create((method, args) => method.Name switch
+        {
+            nameof(IMethodValidation.ValidateDraft) => new MethodValidationResult(true, 201, 340, []),
             _ => throw new NotSupportedException(method.Name),
         });
 
@@ -121,7 +131,9 @@ public sealed class StandaloneAcquisitionGuardTests
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(acqService);
-        builder.Services.AddSingleton(methodsService);
+        builder.Services.AddSingleton(methodQueries);
+        builder.Services.AddSingleton(methodCapabilities);
+        builder.Services.AddSingleton(methodValidation);
         builder.Services.AddSingleton(registrationService);
         await using var app = builder.Build();
         app.MapAcquisitionApi();

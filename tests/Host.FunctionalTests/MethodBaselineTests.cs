@@ -13,42 +13,44 @@ public sealed partial class MethodApiTests
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
         using var client = fixture.CreateClient();
         var id = await CreateTestFolderMethod(client, null);
-        var methods = fixture.Methods;
+        var queries = fixture.Queries;
+        var drafts = fixture.Drafts;
+        var archive = fixture.Archive;
         var revisions = new List<Guid>();
         for (var number = 1; number <= 6; number++)
         {
-            var current = (await methods.GetMethodAsync(id))!;
+            var current = (await queries.GetMethodAsync(id))!;
             if (number > 1)
             {
                 var basis = number == 6 ? revisions[1] : revisions[^1];
-                Assert.True(await methods.EditRevisionAsync(id, new(current.LibraryVersion!.Value, basis), null, default));
-                current = (await methods.GetMethodAsync(id))!;
-                Assert.False(await methods.EditRevisionAsync(id, new(current.LibraryVersion!.Value, basis), null, default));
+                Assert.True(await drafts.EditRevisionAsync(id, new(current.LibraryVersion!.Value, basis), null, default));
+                current = (await queries.GetMethodAsync(id))!;
+                Assert.False(await drafts.EditRevisionAsync(id, new(current.LibraryVersion!.Value, basis), null, default));
                 if (number == 6)
                 {
                     var discarded = current;
-                    Assert.True(await methods.DiscardDraftAsync(id,
+                    Assert.True(await drafts.DiscardDraftAsync(id,
                         new(current.LibraryVersion.Value, current.DraftVersion), null, default));
-                    var clean = (await methods.GetMethodAsync(id))!;
+                    var clean = (await queries.GetMethodAsync(id))!;
                     Assert.False(clean.HasUnpublishedChanges);
-                    Assert.True(await methods.EditRevisionAsync(id, new(clean.LibraryVersion!.Value, basis), null, default));
-                    current = (await methods.GetMethodAsync(id))!;
+                    Assert.True(await drafts.EditRevisionAsync(id, new(clean.LibraryVersion!.Value, basis), null, default));
+                    current = (await queries.GetMethodAsync(id))!;
                     Assert.True(current.DraftVersion > discarded.DraftVersion);
-                    var stale = await methods.SaveDraftAsync(id, new(discarded.DraftVersion, "Stale", discarded.Configuration));
+                    var stale = await drafts.SaveDraftAsync(id, new(discarded.DraftVersion, "Stale", discarded.Configuration));
                     Assert.NotNull(stale.CurrentMethod);
                 }
             }
             var command = new PublishWavelengthScanMethodRequest(current.DraftVersion, Guid.NewGuid(), current.LibraryVersion);
-            var revision = Assert.IsType<WavelengthScanMethodRevision>((await methods.PublishAsync(id, command)).Revision);
+            var revision = Assert.IsType<WavelengthScanMethodRevision>((await drafts.PublishAsync(id, command)).Revision);
             Assert.Equal(number, revision.RevisionNumber);
-            Assert.Equal(revision.RevisionId, (await methods.PublishAsync(id, command)).Revision!.RevisionId);
-            Assert.True((await methods.PublishAsync(id, command with { ExpectedLibraryVersion = 99 })).RequestConflict);
+            Assert.Equal(revision.RevisionId, (await drafts.PublishAsync(id, command)).Revision!.RevisionId);
+            Assert.True((await drafts.PublishAsync(id, command with { ExpectedLibraryVersion = 99 })).RequestConflict);
             if (number == 6) Assert.Equal(revisions[1], revision.BaseRevisionId);
             revisions.Add(revision.RevisionId);
             Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
         }
-        var published = (await methods.GetMethodAsync(id))!;
-        Assert.False(await methods.DeleteUnpublishedAsync(id, published.LibraryVersion!.Value, default));
+        var published = (await queries.GetMethodAsync(id))!;
+        Assert.False(await archive.DeleteUnpublishedAsync(id, published.LibraryVersion!.Value, default));
     }
 
     [FolderDeleteAcceptanceFact]
@@ -66,10 +68,10 @@ public sealed partial class MethodApiTests
             Assert.Single(replies, r => r.StatusCode == HttpStatusCode.Conflict);
             var id = (await created.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>();
             if (folderId is null) continue;
-            Assert.True(await fixture.Methods.DeleteUnpublishedAsync(id, 1, default));
+            Assert.True(await fixture.Archive.DeleteUnpublishedAsync(id, 1, default));
             using var replay = await client.PostAsJsonAsync(MethodsUrl, created == replies[0] ? first : other);
             Assert.Equal(id, (await replay.Content.ReadFromJsonAsync<JsonObject>())!["methodId"]!.GetValue<Guid>());
-            Assert.Null(await fixture.Methods.GetMethodAsync(id));
+            Assert.Null(await fixture.Queries.GetMethodAsync(id));
         }
     }
 
@@ -78,25 +80,27 @@ public sealed partial class MethodApiTests
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection(), trustedUser: FolderAdmin());
         using var client = fixture.CreateClient();
-        var methods = fixture.Methods;
+        var queries = fixture.Queries;
+        var drafts = fixture.Drafts;
+        var archive = fixture.Archive;
         var source = await CreateTestFolderMethod(client, null);
-        var draft = (await methods.GetMethodAsync(source))!;
-        var copy = (await methods.CreateAsync(new(Guid.NewGuid(), "Copy", draft.Configuration,
+        var draft = (await queries.GetMethodAsync(source))!;
+        var copy = (await drafts.CreateAsync(new(Guid.NewGuid(), "Copy", draft.Configuration,
             Origin: new("Clone", source, draft.DraftVersion)))).Method!;
-        Assert.True(await methods.DeleteUnpublishedAsync(source, 1, default));
-        Assert.Equal(source, (await methods.GetMethodAsync(copy.MethodId))!.Origin!.SourceMethodId);
-        var preview = (await methods.GetArchiveSourceAsync(copy.MethodId)).Value!;
-        Assert.NotNull((await methods.ArchiveMethodAsync(copy.MethodId, preview.Version, "operator")).Value);
-        Assert.NotNull((await methods.CreateAsync(new(Guid.NewGuid(), "Copy", draft.Configuration))).Method);
+        Assert.True(await archive.DeleteUnpublishedAsync(source, 1, default));
+        Assert.Equal(source, (await queries.GetMethodAsync(copy.MethodId))!.Origin!.SourceMethodId);
+        var preview = (await archive.PreviewArchiveAsync(copy.MethodId)).Value!;
+        Assert.NotNull((await archive.ArchiveMethodAsync(copy.MethodId, preview.Version, preview.References, "operator")).Value);
+        Assert.NotNull((await drafts.CreateAsync(new(Guid.NewGuid(), "Copy", draft.Configuration))).Method);
         var archived = new MethodLibraryQuery(null, false, null, null, null, false, "name", false, 0, 25, ArchivedOnly: true);
-        Assert.Single((await methods.BrowseLibraryAsync(archived, null)).Items);
+        Assert.Single((await queries.BrowseLibraryAsync(archived, null)).Items);
         var url = $"{MethodsUrl}/{copy.MethodId}/restore";
         using var conflict = await client.PostAsJsonAsync(url, new RestoreMethodRequest(2, "Copy", null));
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
-        Assert.True(await methods.IsMethodArchivedAsync(copy.MethodId));
-        Assert.True(await methods.RestoreAsync(copy.MethodId, new(2, "Restored", null), "operator", default));
-        Assert.Empty((await methods.BrowseLibraryAsync(archived, null)).Items);
-        Assert.Equal("Restored", (await methods.GetMethodAsync(copy.MethodId))!.Name);
+        Assert.True(await queries.IsMethodArchivedAsync(copy.MethodId));
+        Assert.True(await archive.RestoreAsync(copy.MethodId, new(2, "Restored", null), "operator", default));
+        Assert.Empty((await queries.BrowseLibraryAsync(archived, null)).Items);
+        Assert.Equal("Restored", (await queries.GetMethodAsync(copy.MethodId))!.Name);
     }
 
     [FolderDeleteAcceptanceFact]
@@ -104,16 +108,18 @@ public sealed partial class MethodApiTests
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
         using var client = fixture.CreateClient();
-        var methods = fixture.Methods;
+        var queries = fixture.Queries;
+        var drafts = fixture.Drafts;
+        var library = fixture.Library;
         var folder = await CreateTestFolder(client, "Destination");
         var first = await CreateTestFolderMethod(client, null);
-        var source = (await methods.GetMethodAsync(first))!;
-        var second = (await methods.CreateAsync(new(Guid.NewGuid(), "Second", source.Configuration))).Method!.MethodId;
+        var source = (await queries.GetMethodAsync(first))!;
+        var second = (await drafts.CreateAsync(new(Guid.NewGuid(), "Second", source.Configuration))).Method!.MethodId;
         var ids = new[] { first, second }.Order().ToArray();
-        Assert.False(await methods.MoveManyAsync(new([new(ids[0], 1), new(ids[1], 42)], folder), null, default));
-        foreach (var id in ids) Assert.Null((await methods.GetMethodAsync(id))!.FolderId);
-        Assert.True(await methods.MoveManyAsync(new([new(first, 1), new(second, 1)], folder), null, default));
-        foreach (var id in ids) Assert.Equal(folder, (await methods.GetMethodAsync(id))!.FolderId);
+        Assert.False(await library.MoveManyAsync(new([new(ids[0], 1), new(ids[1], 42)], folder), null, default));
+        foreach (var id in ids) Assert.Null((await queries.GetMethodAsync(id))!.FolderId);
+        Assert.True(await library.MoveManyAsync(new([new(first, 1), new(second, 1)], folder), null, default));
+        foreach (var id in ids) Assert.Equal(folder, (await queries.GetMethodAsync(id))!.FolderId);
     }
 
     [FolderDeleteAcceptanceFact]
@@ -296,15 +302,15 @@ public sealed partial class MethodApiTests
         var methodInArchive = await CreateNamedFolderMethod(client, folderArchive, "ArchivedChild");
 
         // Archiving the method in ArchiveFolder still occupies the folder and blocks deletion.
-        var preview = (await fixture.Methods.GetArchiveSourceAsync(methodInArchive)).Value!;
-        Assert.NotNull((await fixture.Methods.ArchiveMethodAsync(methodInArchive, preview.Version, "operator")).Value);
+        var preview = (await fixture.Archive.PreviewArchiveAsync(methodInArchive)).Value!;
+        Assert.NotNull((await fixture.Archive.ArchiveMethodAsync(methodInArchive, preview.Version, preview.References, "operator")).Value);
         var blockedImpact = await ReadDeleteImpact(client, folderArchive);
         Assert.Contains(methodInArchive, blockedImpact.MethodIds);
         using var blockedDelete = await DeleteFolder(client, folderArchive, new DeleteMethodFolderRequest(null, blockedImpact));
         Assert.Equal(HttpStatusCode.Conflict, blockedDelete.StatusCode);
 
         // Restore, move out to root, then deleting empty ArchiveFolder succeeds.
-        Assert.True(await fixture.Methods.RestoreAsync(methodInArchive, new(2, "ArchivedChild", null), "operator", default));
+        Assert.True(await fixture.Archive.RestoreAsync(methodInArchive, new(2, "ArchivedChild", null), "operator", default));
         var emptyImpact = await ReadDeleteImpact(client, folderArchive);
         Assert.Empty(emptyImpact.MethodIds);
         Assert.Single(emptyImpact.FolderIds);
@@ -335,10 +341,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Created, v1Resp.StatusCode);
         var v1 = (await v1Resp.Content.ReadFromJsonAsync<JsonObject>())!;
         var v1Id = v1["revisionId"]!.GetValue<Guid>();
-        var afterV1 = (await fixture.Methods.GetMethodAsync(renameId))!;
-        Assert.True(await fixture.Methods.EditRevisionAsync(renameId, new(afterV1.LibraryVersion!.Value, v1Id), null, default));
-        var editing = (await fixture.Methods.GetMethodAsync(renameId))!;
-        var renamed = await fixture.Methods.SaveDraftAsync(renameId, new(editing.DraftVersion, "RenamedV2", editing.Configuration));
+        var afterV1 = (await fixture.Queries.GetMethodAsync(renameId))!;
+        Assert.True(await fixture.Drafts.EditRevisionAsync(renameId, new(afterV1.LibraryVersion!.Value, v1Id), null, default));
+        var editing = (await fixture.Queries.GetMethodAsync(renameId))!;
+        var renamed = await fixture.Drafts.SaveDraftAsync(renameId, new(editing.DraftVersion, "RenamedV2", editing.Configuration));
         Assert.NotNull(renamed.Method);
         using var staleLibPub = await client.PostAsJsonAsync($"{MethodsUrl}/{renameId}/revisions",
             new { expectedDraftVersion = renamed.Method!.DraftVersion, requestId = Guid.NewGuid(), expectedLibraryVersion = editing.LibraryVersion });
@@ -358,7 +364,7 @@ public sealed partial class MethodApiTests
         using var delResp = delPubRace[0];
         using var racePubResp = delPubRace[1];
         Assert.NotEqual(delResp.IsSuccessStatusCode, racePubResp.IsSuccessStatusCode);
-        var afterRace = await fixture.Methods.GetMethodAsync(raceId);
+        var afterRace = await fixture.Queries.GetMethodAsync(raceId);
         if (delResp.IsSuccessStatusCode)
         {
             Assert.Null(afterRace);
@@ -448,31 +454,33 @@ public sealed partial class MethodApiTests
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection(), trustedUser: FolderAdmin());
         using var client = fixture.CreateClient();
-        var methods = fixture.Methods;
+        var queries = fixture.Queries;
+        var library = fixture.Library;
+        var archive = fixture.Archive;
         var folderA = await CreateTestFolder(client, "FavFolderA");
         var folderB = await CreateTestFolder(client, "FavFolderB");
         var methodId = await CreateNamedFolderMethod(client, folderA, "FavoriteTarget");
 
         var userA = new MethodVerifiedPrincipal("issuer-fav", "user-a");
         var userB = new MethodVerifiedPrincipal("issuer-fav", "user-b");
-        Assert.True(await methods.SetFavoriteAsync(methodId, userA, true));
-        Assert.True(await methods.SetFavoriteAsync(methodId, userB, false));
+        Assert.True(await library.SetFavoriteAsync(methodId, userA, true));
+        Assert.True(await library.SetFavoriteAsync(methodId, userB, false));
 
         var favQuery = new MethodLibraryQuery(null, false, null, null, null, FavoritesOnly: true, "name", false, 0, 25);
-        Assert.Single((await methods.BrowseLibraryAsync(favQuery, userA)).Items);
-        Assert.Empty((await methods.BrowseLibraryAsync(favQuery, userB)).Items);
+        Assert.Single((await queries.BrowseLibraryAsync(favQuery, userA)).Items);
+        Assert.Empty((await queries.BrowseLibraryAsync(favQuery, userB)).Items);
 
         // Archive hides from User A's active favorites list; create conflicting name in Folder A.
-        var preview = (await methods.GetArchiveSourceAsync(methodId)).Value!;
-        Assert.NotNull((await methods.ArchiveMethodAsync(methodId, preview.Version, "operator")).Value);
-        Assert.Empty((await methods.BrowseLibraryAsync(favQuery, userA)).Items);
+        var preview = (await archive.PreviewArchiveAsync(methodId)).Value!;
+        Assert.NotNull((await archive.ArchiveMethodAsync(methodId, preview.Version, preview.References, "operator")).Value);
+        Assert.Empty((await queries.BrowseLibraryAsync(favQuery, userA)).Items);
         await CreateNamedFolderMethod(client, folderA, "FavoriteTarget");
 
         // Restore to Folder B keeping original name succeeds; User A's favorite reappears while User B remains empty.
-        Assert.True(await methods.RestoreAsync(methodId, new(2, "FavoriteTarget", folderB), "operator", default));
-        Assert.Equal(folderB, (await methods.GetMethodAsync(methodId))!.FolderId);
-        Assert.Single((await methods.BrowseLibraryAsync(favQuery, userA)).Items);
-        Assert.Empty((await methods.BrowseLibraryAsync(favQuery, userB)).Items);
+        Assert.True(await archive.RestoreAsync(methodId, new(2, "FavoriteTarget", folderB), "operator", default));
+        Assert.Equal(folderB, (await queries.GetMethodAsync(methodId))!.FolderId);
+        Assert.Single((await queries.BrowseLibraryAsync(favQuery, userA)).Items);
+        Assert.Empty((await queries.BrowseLibraryAsync(favQuery, userB)).Items);
     }
 
     private static async Task<Guid> CreateNamedFolderMethod(HttpClient client, Guid? folderId, string name)

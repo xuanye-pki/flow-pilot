@@ -967,6 +967,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions { ConnectionString = connectionString, StorageRoot = storageRoot });
         builder.Services.AddMethodsModule();
+        builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
         builder.Services.AddMethodsPersistence(connectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddMeasurementRuntime(

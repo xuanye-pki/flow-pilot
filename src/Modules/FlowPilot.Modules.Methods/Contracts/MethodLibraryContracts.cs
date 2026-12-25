@@ -32,6 +32,8 @@ public enum MethodLibraryError
     MethodNotFound,
     MethodArchived,
     MethodArchiveVersionChanged,
+    MethodArchiveReferencesChanged,
+    InvalidMethodArchivePreview,
     FolderUnchanged,
     InvalidLibraryVersion,
     InvalidFolderDeletePreview,

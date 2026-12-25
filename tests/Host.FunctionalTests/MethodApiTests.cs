@@ -68,9 +68,9 @@ public sealed partial class MethodApiTests
             using var rejected = await client.PutAsJsonAsync(url + "/draft", new { expectedDraftVersion = 2, name = "Blocked", configuration });
             Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
             Assert.Contains("MethodReadOnly", await rejected.Content.ReadAsStringAsync());
-            Assert.Equal(MethodLibraryError.MethodReadOnly, (await fixture.Methods.GetArchiveSourceAsync(id)).Error);
+            Assert.Equal(MethodLibraryError.MethodReadOnly, (await fixture.Archive.PreviewArchiveAsync(id)).Error);
             Assert.Equal(MethodLibraryError.MethodReadOnly,
-                (await fixture.Methods.ArchiveMethodAsync(id, new(2, 1, null, null), "admin")).Error);
+                (await fixture.Archive.ArchiveMethodAsync(id, new(2, 1, null, null), new([], []), "admin")).Error);
             var current = await client.GetFromJsonAsync<WavelengthScanMethodDetail>(url);
             Assert.Equal(status, current!.LifecycleStatus);
             Assert.Equal("Saved", current.Name);
@@ -915,7 +915,7 @@ public sealed partial class MethodApiTests
 
         await fixture.SetReceiptInsertFailureAsync(true);
         var failure = await Assert.ThrowsAsync<PostgresException>(
-            () => fixture.Methods.PublishAsync(methodId, new(command.expectedDraftVersion, command.requestId)));
+            () => fixture.Drafts.PublishAsync(methodId, new(command.expectedDraftVersion, command.requestId)));
         Assert.Equal(PostgresErrorCodes.CheckViolation, failure.SqlState);
         Assert.Equal("test_refuse_receipt", failure.ConstraintName);
 
@@ -1396,7 +1396,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
         await fixture.BlockFolderDeletionAsync(destination);
         var failure = await Assert.ThrowsAsync<PostgresException>(() =>
-            fixture.Methods.DeleteFolderAsync(destination, new(null, new([destination], []))));
+            fixture.Library.DeleteFolderAsync(destination, new(null, new([destination], []))));
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, failure.SqlState);
         Assert.Equal("test_retains_folder_folder_id_fkey", failure.ConstraintName);
 
@@ -1601,7 +1601,7 @@ public sealed partial class MethodApiTests
         await fixture.BlockNewDraftVersionsAsync(true);
         var command = JsonSerializer.Deserialize<CreateMethodDraftRequest>(JsonSerializer.Serialize(candidate, JsonSerializerOptions.Web),
             new JsonSerializerOptions(JsonSerializerDefaults.Web) { AllowOutOfOrderMetadataProperties = true })!;
-        await Assert.ThrowsAsync<PostgresException>(() => fixture.Methods.CreateAsync(command));
+        await Assert.ThrowsAsync<PostgresException>(() => fixture.Drafts.CreateAsync(command));
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
         await fixture.BlockNewDraftVersionsAsync(false);
@@ -1772,7 +1772,10 @@ public sealed partial class MethodApiTests
         private readonly string _connectionString;
         private readonly WebApplication _app;
 
-        public IWavelengthScanMethods Methods => _app.Services.GetRequiredService<IWavelengthScanMethods>();
+        public IMethodQueries Queries => _app.Services.GetRequiredService<IMethodQueries>();
+        public IMethodDrafts Drafts => _app.Services.GetRequiredService<IMethodDrafts>();
+        public IMethodArchive Archive => _app.Services.GetRequiredService<IMethodArchive>();
+        public IMethodLibrary Library => _app.Services.GetRequiredService<IMethodLibrary>();
 
         public async Task SetLifecycleAsync(Guid id, string status, int version)
         {
@@ -1799,6 +1802,8 @@ public sealed partial class MethodApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddMethodsModule();
             builder.Services.AddFlowPilotOpenApi();
+            builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
+            builder.Services.AddSingleton<IMethodInstrumentCatalog, FlowPilot.Server.MethodInstrumentCatalogAdapter>();
             builder.Services.AddMethodsPersistence(settings.ConnectionString);
             _app = builder.Build();
             // Synthetic identity at the test boundary; production continues to use its principal.

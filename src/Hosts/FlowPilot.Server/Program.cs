@@ -142,6 +142,8 @@ using (singleInstanceLock)
         builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
         builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
         builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
+        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
         builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
         builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
