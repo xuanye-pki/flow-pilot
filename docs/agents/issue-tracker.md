@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specs live in GitHub Issues for `xuanye/flow-pilot`.
+Issues and specs live in GitHub Issues for `xuanye-pki/flow-pilot`.
 Use the `gh` CLI from this repository.
 
 ## Conventions
