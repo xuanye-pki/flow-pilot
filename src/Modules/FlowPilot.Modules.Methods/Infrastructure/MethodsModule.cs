@@ -22,6 +22,7 @@ public static class MethodsModule
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<IMethodCapabilities, MethodCapabilitiesService>();
         services.TryAddSingleton<IMethodValidation, MethodValidationService>();
+        services.TryAddSingleton<IMethodAcquisitionCompatibility, MethodAcquisitionCompatibilityService>();
         return services;
     }
 

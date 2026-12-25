@@ -17,6 +17,7 @@ public static class WorkflowModule
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<IWorkflowScanTransitions, WorkflowScanTransitions>();
         services.TryAddSingleton<IWorkflowResultTransitions, WorkflowResultTransitions>();
+        services.TryAddSingleton<IWorkflowRunEvaluation, WorkflowRunEvaluation>();
         return services;
     }
 

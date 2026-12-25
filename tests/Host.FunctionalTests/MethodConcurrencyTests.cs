@@ -30,7 +30,7 @@ public sealed partial class MethodApiTests
         using (staleSave)
         {
             var winner = (await saved.Content.ReadFromJsonAsync<JsonObject>())!;
-            var conflict = (await staleSave.Content.ReadFromJsonAsync<MethodEndpoints.MethodDraftConflict>())!;
+            var conflict = (await staleSave.Content.ReadFromJsonAsync<MethodDraftConflict>())!;
             Assert.Equal("MethodDraftVersionConflict", conflict.Code);
             Assert.Equal(2, conflict.CurrentDraftVersion);
             Assert.Equal(winner["name"]!.GetValue<string>(), conflict.CurrentDraft.Name);
@@ -47,7 +47,7 @@ public sealed partial class MethodApiTests
         {
             var winner = (await moved.Content.ReadFromJsonAsync<JsonObject>())!;
             movedTo = winner["folderId"]!.GetValue<Guid>();
-            var conflict = (await staleMove.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!;
+            var conflict = (await staleMove.Content.ReadFromJsonAsync<MethodLibraryVersionConflict>())!;
             Assert.Equal("MethodLibraryVersionConflict", conflict.Code);
             Assert.Equal(3, conflict.CurrentLibraryVersion);
             Assert.Equal(movedTo, conflict.CurrentMethod!.FolderId);
@@ -70,7 +70,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.BadRequest, invalidVersion.StatusCode);
         using var sameDestinationWithStaleToken = await first.PutAsJsonAsync(url + "/folder", Move(2, differentFolder));
         Assert.Equal(HttpStatusCode.Conflict, sameDestinationWithStaleToken.StatusCode);
-        Assert.Equal(4, (await sameDestinationWithStaleToken.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!.CurrentLibraryVersion);
+        Assert.Equal(4, (await sameDestinationWithStaleToken.Content.ReadFromJsonAsync<MethodLibraryVersionConflict>())!.CurrentLibraryVersion);
 
         await using var restarted = await fixture.ReopenAsync();
         using var reloaded = restarted.CreateClient();
@@ -100,7 +100,7 @@ public sealed partial class MethodApiTests
         using (conflict)
         {
             var saved = (await winner.Content.ReadFromJsonAsync<FlowPilot.Modules.Methods.Contracts.MethodFolderSummary>())!;
-            var stale = (await conflict.Content.ReadFromJsonAsync<MethodEndpoints.MethodLibraryVersionConflict>())!;
+            var stale = (await conflict.Content.ReadFromJsonAsync<MethodLibraryVersionConflict>())!;
             Assert.Equal(2, stale.CurrentLibraryVersion);
             Assert.Equal(saved, stale.CurrentFolder);
             Assert.True(saved.ParentFolderId == target ^ saved.Name == "Renamed source");

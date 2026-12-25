@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text;
-using System.Text.Json.Serialization;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Methods.Contracts;
@@ -14,10 +13,10 @@ public static class MethodEndpoints
 {
     // This role must be mapped by trusted host authentication, never from request data.
     private const string MethodFolderAdministratorRole = "MethodLibraryAdministrator";
-    private const string QuantPreparationHeader = "X-FlowPilot-Quant-Preparation";
-    private const string QuantDilutionHeader = "X-FlowPilot-Quant-Dilution";
-    private const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
-    private const string ManualDormantCopyHeader = "X-FlowPilot-Manual-Dormant-Copy";
+    private const string QuantPreparationHeader = MethodClientCompatibility.QuantPreparationHeader;
+    private const string QuantDilutionHeader = MethodClientCompatibility.QuantDilutionHeader;
+    private const string PreparedSampleSaveAsHeader = MethodClientCompatibility.PreparedSampleSaveAsHeader;
+    private const string ManualDormantCopyHeader = MethodClientCompatibility.ManualDormantCopyHeader;
 
     public static IEndpointRouteBuilder MapMethodApi(this IEndpointRouteBuilder app)
     {
@@ -85,8 +84,9 @@ public static class MethodEndpoints
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
-                ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
-                preparedSampleSaveAsVersion switch { "1" => 1, "2" => 2, "3" => 3, "4" => 4, "5" => 5, "6" => 6, _ => 0 },
+                MethodClientCompatibility.ParsePreparationSupport(preparationVersion, dilutionVersion),
+                IsPeakThresholdVersion(peakThresholdVersion),
+                MethodClientCompatibility.ParsePreparedSampleSaveAsVersion(preparedSampleSaveAsVersion),
                 manualDormantCopyVersion == "1");
             if (result.RequestConflict)
                 return Results.Conflict(new ApiErrorResponse("MethodCreateRequestConflict", "此保存请求已用于不同的内容。"));
@@ -325,16 +325,14 @@ public static class MethodEndpoints
             ? null : PreparationClientRequired(method));
 
     private static MethodPreparationSupport ReadPreparationSupport(string? preparationVersion, string? dilutionVersion) =>
-        preparationVersion != "1" ? MethodPreparationSupport.None
-            : dilutionVersion == "1" ? MethodPreparationSupport.DissolvedAndDilution
-            : MethodPreparationSupport.DissolvedSolid;
+        MethodClientCompatibility.ParsePreparationSupport(preparationVersion, dilutionVersion);
 
     private static bool CanReadPreparation(WavelengthScanMethodDetail detail, MethodPreparationSupport support, HttpContext context)
     {
         var required = detail.Configuration.SampleTemplate?.RequiredPreparationSupport ?? MethodPreparationSupport.None;
         if (required == MethodPreparationSupport.None) return true;
         context.Response.Headers.CacheControl = "private, no-store";
-        return required <= support;
+        return MethodClientCompatibility.IsPreparationSupported(required, support);
     }
 
     private static IResult PreparationClientRequired(WavelengthScanMethodDetail detail) =>
@@ -401,10 +399,6 @@ public static class MethodEndpoints
             return null;
         return new(subject.Issuer, subject.Value);
     }
-
-    private sealed record LibrarySearchParameters(
-        string? Query, bool? FolderOnly, bool? IncludeDescendants, bool? SearchMetadata, Guid? FolderId, string? MethodType, string? Status,
-        bool? FavoritesOnly, string? Sort, bool? Descending, int? Page, int? PageSize, string? LifecycleStatus, bool? ArchivedOnly);
 
     private static void MapDraftOperations(RouteGroupBuilder group)
     {
@@ -495,12 +489,6 @@ public static class MethodEndpoints
         principal.Identities.Any(identity => identity.IsAuthenticated)
             ? Results.Json(new ApiErrorResponse("MethodArchiveAdministratorRequired", "只有已识别的方法库管理员可以归档方法。"), statusCode: StatusCodes.Status403Forbidden)
             : Results.Json(new ApiErrorResponse("MethodArchiveAuthenticationRequired", "请先登录具有方法库管理权限的账号。"), statusCode: StatusCodes.Status401Unauthorized);
-
-    public sealed record MethodArchivePreview(Guid MethodId, string Name, MethodArchiveVersion Version, WorkflowMethodReferences References);
-    public sealed record ArchiveMethodRequest(
-        [property: JsonRequired] Guid ExpectedMethodId,
-        [property: JsonRequired] MethodArchiveVersion ExpectedVersion,
-        [property: JsonRequired] WorkflowMethodReferences ExpectedReferences);
 
     private static void MapLibrary(RouteGroupBuilder group)
     {
@@ -709,39 +697,4 @@ public static class MethodEndpoints
 
     private static IResult RevisionNotFound() =>
         Results.NotFound(new ApiErrorResponse("MethodRevisionNotFound", "未找到已发布的方法修订。"));
-
-    public sealed record MethodValidationError(string Code, IReadOnlyList<MethodValidationIssue> Issues);
-
-    public sealed record MethodPublishConflict(
-        string Code,
-        long? CurrentDraftVersion = null,
-        WavelengthScanMethodDetail? CurrentDraft = null,
-        string? Message = null);
-
-    public sealed record MethodLibraryVersionConflict(
-        string Code,
-        string Message,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        long? CurrentLibraryVersion = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        MethodFolderSummary? CurrentFolder = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        WavelengthScanMethodSummary? CurrentMethod = null);
-
-    public sealed record MethodDraftConflict(
-        string Code,
-        long CurrentDraftVersion,
-        WavelengthScanMethodDetail CurrentDraft);
-
-    public sealed record MethodLifecycleConflict(
-        string Code,
-        string Message,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        int? CurrentMethodVersion = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        long? CurrentDraftVersion = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? CurrentLifecycleStatus = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        WavelengthScanMethodDetail? CurrentMethod = null);
 }

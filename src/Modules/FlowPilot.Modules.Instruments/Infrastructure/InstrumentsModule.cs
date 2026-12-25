@@ -13,6 +13,10 @@ public static class InstrumentsModule
     public static IServiceCollection AddInstrumentsModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+        services.TryAddSingleton<IInstrumentAutoZeroService>(sp => new InstrumentAutoZeroService(
+            sp.GetRequiredService<IDeviceHostGateway>(),
+            sp.GetService<IInstrumentRuntimeService>(),
+            sp.GetService<InstrumentsPersistenceOptions>()));
         return services;
     }
 
