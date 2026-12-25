@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Modules/FlowPilot.Modules.Workflow/FlowPilot.Modules.Workflow.csproj" />
+  </ItemGroup>
+</Project>
