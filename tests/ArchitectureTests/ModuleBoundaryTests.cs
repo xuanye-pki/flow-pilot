@@ -166,6 +166,7 @@ public sealed class ModuleBoundaryTests
         { "Methods", true },
         { "ScientificData", false },
         { "ScientificProcessing", true },
+        { "Workflow", true },
     };
 
     [Theory]

@@ -4,4 +4,7 @@
     <PackageReference Include="Dapper" />
     <PackageReference Include="Npgsql" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Workflow.Tests" />
+  </ItemGroup>
 </Project>

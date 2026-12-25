@@ -5,7 +5,7 @@ using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Modules.Workflow.Domain;
 using Npgsql;
 
-namespace FlowPilot.Modules.Workflow.Infrastructure;
+namespace FlowPilot.Modules.Workflow.Infrastructure.Persistence;
 
 internal static class WorkflowStoredFormat
 {
