@@ -12,6 +12,7 @@ using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Server;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
@@ -1072,7 +1073,10 @@ public sealed class MethodRevisionSelectionApiTests
             builder.Services.AddMethodsModule();
             builder.Services.AddScientificProcessingModule();
             builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
-            builder.Services.AddMethodsPersistence(settings.ConnectionString);
+            builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             _app = builder.Build();
             _app.MapMethodApi();
         }
@@ -1271,9 +1275,15 @@ public sealed class MethodRevisionSelectionApiTests
                 TransportMode = "uds",
             });
             builder.Services.AddMethodsModule();
-            builder.Services.AddMethodsPersistence(connectionString);
+            builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+            {
+                ConnectionString = connectionString,
+            });
             builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
-            builder.Services.AddSamplesPersistence(connectionString);
+            builder.Services.AddSamplesPersistence(new SamplesPersistenceOptions
+            {
+                ConnectionString = connectionString,
+            });
             builder.Services.AddScientificDataModule();
             builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions
             {
@@ -1281,7 +1291,7 @@ public sealed class MethodRevisionSelectionApiTests
                 StorageRoot = storageRoot,
             }, allowDevelopmentUnverifiedWindowsPublication: true);
             builder.Services.AddServerIntegration();
-            builder.Services.AddMeasurementRuntime(
+            builder.Services.AddMeasurementPersistence(
                 new MeasurementPersistenceOptions
                 {
                     ConnectionString = connectionString,
@@ -1291,14 +1301,23 @@ public sealed class MethodRevisionSelectionApiTests
 
             if (includeWorkflow)
             {
-                builder.Services.AddScientificCalculations(connectionString);
-                builder.Services.AddCalculationArtifactStorage(connectionString);
+                builder.Services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+                {
+                    ConnectionString = connectionString,
+                });
+                builder.Services.AddCalculationArtifactStorage(new CalculationArtifactStorageOptions
+                {
+                    ConnectionString = connectionString,
+                });
                 builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
                 builder.Services.AddSingleton<ICalculationArtifactStore, ManagedCalculationArtifactStore>();
                 builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
                 builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
                 builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
-                builder.Services.AddWorkflowDefinitions(connectionString);
+                builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+                {
+                    ConnectionString = connectionString,
+                });
                 builder.Services.AddSingleton<IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
                 builder.Services.AddSingleton<IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
                 builder.Services.AddSingleton<WorkflowScanCoordinator>();

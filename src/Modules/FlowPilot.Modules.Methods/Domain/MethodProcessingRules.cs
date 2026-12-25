@@ -16,6 +16,26 @@ internal static class MethodProcessingRules
         ["Smooth", "Derivative", "Normalize", "Arithmetic", "Difference", "ConvertX", "ConvertY",
             "Interpolate", "PeakTable", "Equation"];
 
+    internal static IEnumerable<MethodCapability> Capabilities(IMethodInstrumentCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return catalog.GetProducts()
+            .SelectMany(product => Capabilities(product.Model, product.Tier, catalog));
+    }
+
+    internal static IEnumerable<MethodCapability> Capabilities(
+        string model,
+        string tier,
+        IMethodInstrumentCatalog catalog)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        return catalog.GetProducts().Any(product =>
+            string.Equals(product.Model, model, StringComparison.Ordinal) &&
+            string.Equals(product.Tier, tier, StringComparison.Ordinal))
+            ? Capabilities(model, tier)
+            : [];
+    }
+
     internal static IEnumerable<MethodCapability> Capabilities(string model, string tier)
     {
         foreach (var type in new[] { "Scan", "ScanningQuant", "WavelengthProgram", "WavelengthQuant", "TimeDrive", "ThermalDenaturation" })

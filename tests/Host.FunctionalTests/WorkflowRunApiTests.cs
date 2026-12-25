@@ -14,6 +14,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -2730,9 +2731,16 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
                 new TestWorkflowDependencyLookup(enableResults ? sp.GetRequiredService<IScientificCalculations>() : null));
             builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.Integration.WorkflowFormulaAdapter>();
-            builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
+            builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             settings.SearchPath = _samplesSchema;
-            builder.Services.AddSamplesPersistence(settings.ConnectionString, _samplesSchema);
+            builder.Services.AddSamplesPersistence(new SamplesPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+                AnalysisSchema = _samplesSchema,
+            });
             builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.Integration.WorkflowSampleInputStoreAdapter>();
             settings.SearchPath = _processingSchema;
             if (executorUnavailable)
@@ -2741,10 +2749,16 @@ public sealed class WorkflowRunApiTests
             }
             else
             {
-                builder.Services.AddScientificCalculations(settings.ConnectionString);
+                builder.Services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+                {
+                    ConnectionString = settings.ConnectionString,
+                });
             }
             settings.SearchPath = _scientificDataSchema;
-            builder.Services.AddCalculationArtifactStorage(settings.ConnectionString);
+            builder.Services.AddCalculationArtifactStorage(new CalculationArtifactStorageOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             builder.Services.AddSingleton<ICalculationArtifactStore>(sp =>
             {
                 var artifacts = new ManagedCalculationArtifactStore(sp.GetRequiredService<ICalculationArtifactStorage>());

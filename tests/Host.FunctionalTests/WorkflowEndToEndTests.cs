@@ -19,7 +19,9 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -711,21 +713,36 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         });
 
         builder.Services.AddMethodsModule();
-        builder.Services.AddMethodsPersistence(connectionString);
+        builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
-        builder.Services.AddSamplesPersistence(connectionString);
+        builder.Services.AddSamplesPersistence(new SamplesPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
         builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
-        builder.Services.AddScientificCalculations(connectionString);
-        builder.Services.AddCalculationArtifactStorage(connectionString);
+        builder.Services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
+        builder.Services.AddCalculationArtifactStorage(new CalculationArtifactStorageOptions
+        {
+            ConnectionString = connectionString,
+        });
         builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
         builder.Services.AddSingleton<ICalculationArtifactStore, ManagedCalculationArtifactStore>();
         builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
         builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
-        builder.Services.AddWorkflowDefinitions(connectionString);
-        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
-        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
+        builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
+        builder.Services.AddSingleton<IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+        builder.Services.AddSingleton<IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,

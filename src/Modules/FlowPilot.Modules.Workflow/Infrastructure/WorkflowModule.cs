@@ -22,16 +22,24 @@ public static class WorkflowModule
 
     public static Task VerifyWorkflowStorageAsync(string connectionString, CancellationToken ct = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
         settings.SearchPath ??= "workflow";
         return WorkflowStoredFormat.VerifyAtStartupAsync(settings.ConnectionString, ct);
     }
 
-    public static IServiceCollection AddWorkflowDefinitions(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddWorkflowPersistence(
+        this IServiceCollection services,
+        WorkflowPersistenceOptions options)
     {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.ConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultSchema);
+
         services.AddWorkflowModule();
-        var settings = new NpgsqlConnectionStringBuilder(connectionString);
-        settings.SearchPath ??= "workflow";
+        var settings = new NpgsqlConnectionStringBuilder(options.ConnectionString);
+        settings.SearchPath ??= options.DefaultSchema;
 
         services.AddSingleton<IWorkflowUnitOfWork>(_ => new PostgresWorkflowUnitOfWork(settings.ConnectionString));
         services.AddSingleton<IWorkflowReadQueries>(_ => new PostgresWorkflowReadQueries(settings.ConnectionString));
