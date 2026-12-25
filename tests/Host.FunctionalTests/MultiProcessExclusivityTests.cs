@@ -123,18 +123,22 @@ public sealed class MultiProcessExclusivityTests : IDisposable
             new Dictionary<string, string?>
             {
                 ["FlowPilot__Runtime__LockDirectory"] = lockDir,
+                ["FlowPilot__DeviceHost__Enabled"] = "false",
                 ["FlowPilot__DeviceHost__JournalPath"] = journalPathA,
                 ["FlowPilot__DeviceHost__Transport"] = "uds",
             });
 
         await WaitForStdoutContainsAsync(host1, "FlowPilot.DeviceHost started", TimeSpan.FromSeconds(10));
 
+        // Even with Enabled=true and incomplete TCP transport settings, the second process
+        // must fail-fast on the single-instance lock BEFORE validating transport configuration.
         var host2 = StartDotNetApp(
             GetDeviceHostDllPath(),
             _tempDir,
             new Dictionary<string, string?>
             {
                 ["FlowPilot__Runtime__LockDirectory"] = lockDir,
+                ["FlowPilot__DeviceHost__Enabled"] = "true",
                 ["FlowPilot__DeviceHost__JournalPath"] = journalPathB,
                 ["FlowPilot__DeviceHost__Transport"] = "tcp",
             });
