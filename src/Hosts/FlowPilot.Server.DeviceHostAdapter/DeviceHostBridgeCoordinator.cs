@@ -334,6 +334,7 @@ public sealed class DeviceHostBridgeCoordinator : Contracts.IDeviceHostGateway, 
             {
                 InstrumentId = target.InstrumentId, Host = target.Host!, Port = target.Port!.Value,
                 Model = target.ProtocolModel!, SerialNumber = target.SerialNumber!,
+                IsSimulator = string.Equals(target.DeviceSource, "simulator", StringComparison.Ordinal),
             };
         }
 

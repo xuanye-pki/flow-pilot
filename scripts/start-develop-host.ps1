@@ -64,18 +64,6 @@ $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
 }
-$sampleNameEnvVar = 'FlowPilot__Instrument__SendSimulatorScanSampleName'
-if ($Simulator) {
-    # DeviceHost forwards the measurement sample name so the simulator can select a sample spectrum.
-    $devEnvironment[$sampleNameEnvVar] = 'true'
-}
-else {
-    $existingSampleName = [Environment]::GetEnvironmentVariable($sampleNameEnvVar)
-    if ($null -ne $existingSampleName -and [string]::IsNullOrWhiteSpace($existingSampleName)) {
-        # Clear empty leftovers written by older versions of this script when restoring $null env vars.
-        [Environment]::SetEnvironmentVariable($sampleNameEnvVar, [NullString]::Value)
-    }
-}
 
 $processes = @()
 $savedEnvironment = @{}
