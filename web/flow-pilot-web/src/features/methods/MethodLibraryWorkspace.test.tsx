@@ -1,4 +1,5 @@
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
+import { createFakeMethodApi } from './methodApiTestHelper';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -45,19 +46,12 @@ const folders: MethodFolder[] = [
 
 function setup(readDetails = details, canFavorite = true, methods = [dna, scan], availableFolders = folders,
   moveMethod?: MethodApiClient['moveMethod']) {
-  const api: MethodApiClient = {
-    getCapabilities: vi.fn(),
+  const api = createFakeMethodApi({
     list: vi.fn(async (query?: string) => methods.filter((item) => !query || (item.name + ' ' + item.methodCode).includes(query))),
     listFolders: vi.fn(async () => availableFolders),
-    moveMethod,
+    ...(moveMethod ? { moveMethod } : {}),
     getMethod: vi.fn(async (id) => readDetails(methods.find(method => method.methodId === id)!)),
-    create: vi.fn(),
-    saveDraft: vi.fn(),
-    validate: vi.fn(),
-    publish: vi.fn(),
-    listRevisions: vi.fn(),
-    getRevision: vi.fn(),
-  };
+  });
   const open = vi.fn();
   const newMethod = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

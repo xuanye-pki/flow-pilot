@@ -1623,7 +1623,7 @@ export function createMethodEditorController(
         (typeof target === 'string' ? undefined : target.configuration?.instrumentModel ?? target.instrumentModel) ?? nativeScanModel;
       const methodType = loaded?.configuration.methodType ?? (typeof target === 'string' ? undefined : target.methodType);
       const referenceProfile = model !== nativeScanModel
-        ? await api.getReferenceScanProfile?.(model) ?? null : null;
+        ? await api.getReferenceScanProfile(model) : null;
       if (methodType === 'Scan' && model !== nativeScanModel && !referenceProfile) throw new UnsupportedMethodEditorError();
       const detail = loaded ? readEditableDetail(loaded) : unsavedDetail(target as NewMethodDraft, capabilities, referenceProfile);
       if (isStagedPreparedClone(detail)) {
@@ -2273,7 +2273,7 @@ export function createMethodEditorController(
     const state = store.getState();
     const methodType = state.detail?.configuration.methodType;
     if (signal.aborted || state.equationText || state.loadState !== 'ready' ||
-        (methodType !== 'Scan' && methodType !== 'ScanningQuant') || !api.previewScan) return;
+        (methodType !== 'Scan' && methodType !== 'ScanningQuant')) return;
     const parsed = parseDraftInputs(state.fields, state.detail!.configuration, true);
     if (!parsed.configuration) {
       if (store.getState().editSeq === state.editSeq) store.setState({ scanPreview: null });
@@ -2299,7 +2299,7 @@ export function createMethodEditorController(
   async function requestCalibrationPreview(signal: AbortSignal) {
     const state = store.getState();
     const configuration = state.detail?.configuration;
-    if (signal.aborted || state.equationText || isStagedPreparedClone(state.detail) || state.loadState !== 'ready' || !api.previewCalibration ||
+    if (signal.aborted || state.equationText || isStagedPreparedClone(state.detail) || state.loadState !== 'ready' ||
         (configuration?.methodType !== 'ScanningQuant' && configuration?.methodType !== 'WavelengthQuant')) return null;
     if (requiresDilutionPreparation(state.fields.sampleTemplate) && !supportsDilutionPreparation(state.capabilities)) return null;
     const setProjection = (result: CalibrationProjection | null) => {
@@ -2812,10 +2812,6 @@ export function createMethodEditorController(
     requestId?: string,
   ): Promise<MethodLifecycleTransitionResponse | null> {
     if (!guardStagedEditors()) return null;
-    if (!api.transitionLifecycle) {
-      store.setState({ actionError: i18n.t('methods:lifecycle.unavailable') });
-      return null;
-    }
     const state = store.getState();
     if (state.loadState !== 'ready' || !state.detail || state.busy !== null) return null;
     if (state.detail.archivedAtUtc) {

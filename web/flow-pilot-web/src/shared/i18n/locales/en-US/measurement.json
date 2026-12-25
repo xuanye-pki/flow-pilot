@@ -328,6 +328,7 @@
     "reconcileError": "Original scan request ({{shortId}}) outcome is unknown; reconciliation failed: {{error}}",
     "submitUnknown": "Scan submission outcome is unknown ({{error}}); reconciling original request with Server…",
     "retryStillPending": "Retry did not complete ({{error}}). Original scan request ({{shortId}}) remains locked for reconciliation.",
+    "stopReason": "Operator requested stop from workbench",
     "stopRequested": "Controlled stop requested; preserving reliable partial spectrum."
   }
 }

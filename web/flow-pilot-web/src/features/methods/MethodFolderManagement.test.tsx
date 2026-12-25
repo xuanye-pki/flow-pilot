@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { MethodLibraryWorkspace } from './MethodLibraryWorkspace';
-import type { MethodApiClient, MethodFolder, MethodFolderDeleteImpact } from './methodApi';
+import { createFakeMethodApi } from './methodApiTestHelper';
+import type { MethodFolder, MethodFolderDeleteImpact } from './methodApi';
 
 const initial = [
   { folderId: 'source', parentFolderId: null, name: 'Source', libraryVersion: 1 },
@@ -15,9 +16,7 @@ const initialImpact = { folderIds: ['source', 'nested'], methodIds: ['published-
 
 function setup(canDelete = true) {
   let folders: MethodFolder[] = initial;
-  const api = {
-    getCapabilities: vi.fn(), list: vi.fn(async () => []), getMethod: vi.fn(),
-    create: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
+  const api = createFakeMethodApi({
     listFolders: vi.fn(async () => folders),
     moveFolder: vi.fn(async (id: string, parentFolderId: string | null, expectedVersion: number) => {
       folders = folders.map((folder) => folder.folderId === id ? { ...folder, parentFolderId, libraryVersion: expectedVersion + 1 } : folder);
@@ -29,7 +28,7 @@ function setup(canDelete = true) {
       folders = folders.filter((item) => !impact.folderIds.includes(item.folderId));
       return impact;
     }),
-  } satisfies MethodApiClient;
+  });
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={query}><MethodLibraryWorkspace api={api} onOpenMethod={vi.fn()} onNewMethod={vi.fn()} /></QueryClientProvider>);
   return api;
@@ -78,7 +77,7 @@ describe('method folder management', () => {
 
   it('uses the current library version only after a second explicit confirmation', async () => {
     const api = setup();
-    api.moveFolder.mockRejectedValueOnce(new ApiError(409, 'MethodLibraryVersionConflict', '库属性已更新。', {
+    vi.mocked(api.moveFolder).mockRejectedValueOnce(new ApiError(409, 'MethodLibraryVersionConflict', '库属性已更新。', {
       extensions: { currentLibraryVersion: 2, currentFolder: { ...initial[0], name: 'Remote name', libraryVersion: 2 } },
     }));
     const source = await treeLabel('Source');
@@ -108,8 +107,8 @@ describe('method folder management', () => {
     const user = userEvent.setup();
     const api = setup();
     const empty = { folderIds: ['source'], methodIds: [] };
-    api.getFolderDeleteImpact.mockResolvedValueOnce(empty).mockResolvedValue(initialImpact);
-    api.deleteFolder.mockRejectedValueOnce(new ApiError(409, 'FolderDeleteImpactChanged', '文件夹内容已变更，请重新核对删除预览。'));
+    vi.mocked(api.getFolderDeleteImpact).mockResolvedValueOnce(empty).mockResolvedValue(initialImpact);
+    vi.mocked(api.deleteFolder).mockRejectedValueOnce(new ApiError(409, 'FolderDeleteImpactChanged', '文件夹内容已变更，请重新核对删除预览。'));
 
     fireEvent.contextMenu(await treeLabel('Source'), { clientX: 10, clientY: 10 });
     await user.click(await screen.findByRole('menuitem', { name: 'Delete folder' }));

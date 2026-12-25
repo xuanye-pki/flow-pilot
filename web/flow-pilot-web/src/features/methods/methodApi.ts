@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { i18n } from '../../shared/i18n';
 import { ApiError, ProtocolError, requireData, TransportError } from '../../infrastructure/http/apiError';
 import { createApiClient, type ApiHttpClient } from '../../infrastructure/http/client';
@@ -42,6 +43,85 @@ export type MethodSopSettings = Schemas['MethodSopSettings'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const methodRevisionSummarySchema = z.looseObject({
+  revisionId: z.string(),
+  methodId: z.string(),
+  methodCode: z.string(),
+  methodName: z.string(),
+  acquisitionType: z.string().nullable(),
+  revisionNumber: z.number().finite(),
+  draftVersion: z.number().finite(),
+  parameters: z.looseObject({}).nullable(),
+  effectiveLampSwitchWavelengthNm: z.number().finite().nullable(),
+  expectedPointCount: z.number().finite().nullable(),
+  scanSpeedNmPerMin: z.number().finite().nullable(),
+  resultUnit: z.string().nullable(),
+  publishedAtUtc: z.string(),
+});
+
+const methodConfigurationBase = {
+  schemaVersion: z.number().finite(),
+  instrumentModel: z.string(),
+};
+
+const methodConfigurationSchema = z.discriminatedUnion('methodType', [
+  z.looseObject({ methodType: z.literal('Scan'), ...methodConfigurationBase }),
+  z.looseObject({
+    methodType: z.literal('ScanningQuant'),
+    ...methodConfigurationBase,
+    acquisition: z.looseObject({}),
+    analyticalWavelengthNm: z.number().finite(),
+  }),
+  z.looseObject({
+    methodType: z.literal('ThermalDenaturation'),
+    ...methodConfigurationBase,
+    wavelengthNm: z.number().finite(),
+    ramp: z.array(z.looseObject({})),
+  }),
+  z.looseObject({
+    methodType: z.literal('TimeDrive'),
+    ...methodConfigurationBase,
+    wavelengthNm: z.number().finite(),
+    durationSeconds: z.number().finite(),
+    intervalSeconds: z.number().finite(),
+    responseSeconds: z.number().finite(),
+  }),
+  z.looseObject({
+    methodType: z.literal('WavelengthProgram'),
+    ...methodConfigurationBase,
+    wavelengths: z.array(z.looseObject({})),
+  }),
+  z.looseObject({
+    methodType: z.literal('WavelengthQuant'),
+    ...methodConfigurationBase,
+    wavelengths: z.array(z.looseObject({})),
+    analyticalWavelengthId: z.string(),
+  }),
+]);
+
+// Runtime envelope validation for 409 conflict drafts and fallback responses.
+// Loose objects preserve nested scientific/decimal-text fields untouched.
+const wavelengthScanMethodDetailSchema = z.looseObject({
+  methodId: z.string(),
+  methodCode: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  acquisitionType: z.string().nullable(),
+  draftVersion: z.number().finite(),
+  configuration: methodConfigurationSchema,
+  effectiveLampSwitchWavelengthNm: z.number().finite().nullable(),
+  hasUnpublishedChanges: z.boolean(),
+  latestPublishedRevision: methodRevisionSummarySchema.nullable(),
+  revisions: z.array(methodRevisionSummarySchema),
+  createdAtUtc: z.string(),
+  updatedAtUtc: z.string(),
+});
+
+function parseConflictDraft(raw: unknown): WavelengthScanMethodDetail | undefined {
+  const parsed = wavelengthScanMethodDetailSchema.safeParse(raw);
+  return parsed.success ? (parsed.data as WavelengthScanMethodDetail) : undefined;
+}
 
 function readIssues(value: unknown): MethodValidationIssue[] {
   if (!Array.isArray(value)) return [];
@@ -98,6 +178,7 @@ function readAcknowledgedMethod(
 async function runMethodCommand<T>(
   request: Promise<{ data?: T; response?: Response }>,
   read: (result: { data?: T; response?: Response }) => T = ({ data }) => requireData(data),
+  loadConflictFallback?: () => Promise<WavelengthScanMethodDetail>,
 ): Promise<T> {
   try {
     return read(await request);
@@ -105,11 +186,15 @@ async function runMethodCommand<T>(
     if (error instanceof ApiError) {
       const extensions = error.problem?.extensions;
       if (error.status === 409 && typeof extensions?.currentDraftVersion === 'number') {
-        const currentDraft = isRecord(extensions.currentDraft)
-          ? (extensions.currentDraft as unknown as WavelengthScanMethodDetail)
-          : isRecord(extensions.currentMethod)
-            ? (extensions.currentMethod as unknown as WavelengthScanMethodDetail)
-            : undefined;
+        const rawDraft = extensions.currentDraft ?? extensions.currentMethod;
+        let currentDraft = rawDraft !== undefined ? parseConflictDraft(rawDraft) : undefined;
+        if (rawDraft !== undefined && !currentDraft && loadConflictFallback) {
+          try {
+            currentDraft = parseConflictDraft(await loadConflictFallback());
+          } catch {
+            currentDraft = undefined;
+          }
+        }
         throw new MethodCommandError(
           error.status,
           error.code,
@@ -172,6 +257,10 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
         'This server cannot save drafts with separate peak thresholds.');
     }
   }
+
+  const getMethod = async (methodId: string): Promise<WavelengthScanMethodDetail> =>
+    runMethodCommand(http.GET('/api/methods/{methodId}', { headers: methodEditorHeaders, params: { path: { methodId } } }),
+      readAcknowledgedMethod);
 
   return {
     getCreateReceipt,
@@ -247,16 +336,14 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
         () => getCreateReceipt(payload.requestId, requiresPair),
       );
     },
-    getMethod: async (methodId: string): Promise<WavelengthScanMethodDetail> =>
-      runMethodCommand(http.GET('/api/methods/{methodId}', { headers: methodEditorHeaders, params: { path: { methodId } } }),
-        readAcknowledgedMethod),
+    getMethod,
     saveDraft: async (methodId: string, payload: SaveMethodDraftPayload, existingPair = false): Promise<WavelengthScanMethodDetail> => {
       const requiresPair = existingPair || processingHasPeakThresholdPair(payload.configuration?.processing);
       if (requiresPair) await requirePeakThresholdCapability();
       return runMethodCommand(http.PUT('/api/methods/{methodId}/draft', {
         headers: methodEditorHeaders, params: { path: { methodId } },
         body: payload, bodySerializer: () => serializeScanningQuantDraft(payload),
-      }), (result) => readAcknowledgedMethod(result, requiresPair));
+      }), (result) => readAcknowledgedMethod(result, requiresPair), () => getMethod(methodId));
     },
     validate: async (methodId: string, payload: ValidateMethodPayload): Promise<MethodValidationResult> => {
       const options = { headers: methodEditorHeaders, body: payload, bodySerializer: () => serializeScanningQuantDraft(payload) };
@@ -278,7 +365,7 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
       withReceipt(
         () => runMethodCommand(http.POST('/api/methods/{methodId}/revisions', {
           headers: methodEditorHeaders, params: { path: { methodId } }, body: { expectedDraftVersion, requestId, expectedLibraryVersion },
-        })),
+        }), undefined, () => getMethod(methodId)),
         () => getPublishReceipt(requestId),
       ),
     listRevisions: async (): Promise<WavelengthScanMethodRevisionSummary[]> => {
@@ -306,6 +393,4 @@ export function createMethodApiClient(http: ApiHttpClient = createApiClient()) {
   };
 }
 
-type FullMethodApiClient = ReturnType<typeof createMethodApiClient>;
-type OptionalMethodCommands = 'restoreMethod' | 'deleteUnpublished' | 'moveMethods' | 'methodCapabilities' | 'editRevision' | 'discardDraft' | 'getCreateReceipt' | 'getPublishReceipt' | 'browseLibrary' | 'setFavorite' | 'listFolders' | 'createFolder' | 'renameFolder' | 'moveFolder' | 'getFolderPermissions' | 'getFolderDeleteImpact' | 'deleteFolder' | 'moveMethod' | 'getReferenceScanProfile' | 'getMethodArchivePreview' | 'archiveMethod' | 'previewScan' | 'previewCalibration' | 'transitionLifecycle' | 'listLifecycleEvents';
-export type MethodApiClient = Omit<FullMethodApiClient, OptionalMethodCommands> & Partial<Pick<FullMethodApiClient, OptionalMethodCommands>>;
+export type MethodApiClient = ReturnType<typeof createMethodApiClient>;

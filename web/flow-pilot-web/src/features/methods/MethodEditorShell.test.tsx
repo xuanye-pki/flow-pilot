@@ -13,6 +13,7 @@ import type {
   WavelengthScanMethodRevision,
 } from './methodApi';
 import { createMethodEditorController, scanConfiguration } from './methodEditorStore';
+import { createFakeMethodApi } from './methodApiTestHelper';
 import { MethodEditorWorkspace } from './MethodEditorWorkspace';
 
 const capabilities: Lambda35PeakCapabilities = {
@@ -83,7 +84,7 @@ function setupWorkspace(options: {
   let current = structuredClone(options.initial ?? makeDetail());
   const events: MethodLifecycleEvent[] = [];
 
-  const api: MethodApiClient = {
+  const api: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilities),
     list: vi.fn(async () => []),
     create: vi.fn(),
@@ -178,9 +179,7 @@ function setupWorkspace(options: {
       return { method: structuredClone(current), event };
     }),
     listLifecycleEvents: vi.fn(async () => structuredClone(events)),
-    listRevisions: vi.fn(async () => []),
-    getRevision: vi.fn(),
-  };
+  });
 
   const controller = createMethodEditorController(current.methodId, api);
   const queryClient = new QueryClient();
@@ -395,17 +394,10 @@ describe('MethodEditorWorkspace Step 4 shell', () => {
       resolveAutoZero = resolve;
     }));
     const detail = makeDetail();
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilities),
-      list: vi.fn(async () => []),
-      create: vi.fn(),
       getMethod: vi.fn(async () => structuredClone(detail)),
-      saveDraft: vi.fn(),
-      validate: vi.fn(),
-      publish: vi.fn(),
-      listRevisions: vi.fn(async () => []),
-      getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(detail.methodId, api);
     const queryClient = new QueryClient();
     const { rerender } = render(

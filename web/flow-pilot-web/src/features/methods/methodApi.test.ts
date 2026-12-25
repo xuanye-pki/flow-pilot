@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../../infrastructure/http/client';
-import { createMethodApiClient, type CreateMethodPayload } from './methodApi';
+import { createMethodApiClient, MethodCommandError, type CreateMethodPayload, type WavelengthScanMethodDetail } from './methodApi';
 
 const requestId = '3dae7fb4-22dc-40fc-8a57-1b0ab4281265';
 const create = { requestId, name: 'New Scan', configuration: { methodType: 'Scan', schemaVersion: 1, instrumentModel: 'Lambda 35 Peak' } } as const satisfies CreateMethodPayload;
@@ -208,5 +208,148 @@ describe('Peak Table threshold compatibility', () => {
     const submitted = fetchImpl.mock.calls[1][0] as Request;
     expect(submitted.headers.get(header)).toBe('1');
     expect(await submitted.json()).toMatchObject({ configuration: pairConfiguration });
+  });
+});
+
+describe('409 conflict draft runtime validation', () => {
+  const validDetail: WavelengthScanMethodDetail = {
+    methodId: 'method-1',
+    methodCode: 'M-001',
+    name: 'Conflict Method',
+    description: null,
+    acquisitionType: 'MpWavelengthScan',
+    draftVersion: 3,
+    configuration: {
+      methodType: 'Scan',
+      schemaVersion: 1,
+      instrumentModel: 'Lambda 35 Peak',
+    },
+    effectiveLampSwitchWavelengthNm: 340,
+    hasUnpublishedChanges: true,
+    latestPublishedRevision: null,
+    revisions: [],
+    createdAtUtc: '2026-12-25T10:00:00Z',
+    updatedAtUtc: '2026-12-25T10:05:00Z',
+  };
+
+  it('returns the validated draft directly from a valid 409 currentDraft payload without extra GET', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json(409, {
+      code: 'MethodDraftVersionConflict',
+      message: 'Conflict at v3',
+      currentDraftVersion: 3,
+      currentDraft: validDetail,
+    }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+
+    let caught: unknown;
+    try {
+      await api.saveDraft('method-1', {
+        expectedDraftVersion: 2,
+        name: 'Local Edit',
+        configuration: create.configuration,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MethodCommandError);
+    expect(caught).toMatchObject({
+      status: 409,
+      code: 'MethodDraftVersionConflict',
+      currentDraftVersion: 3,
+      currentDraft: validDetail,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['saveDraft', 'publish'] as const)('falls back to authoritative getMethod when %s 409 draft payload is malformed', async (operation) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(409, {
+        code: 'MethodDraftVersionConflict',
+        currentDraftVersion: 3,
+        currentDraft: { methodId: 'method-1', draftVersion: 'not-a-number' },
+      }))
+      .mockResolvedValueOnce(json(200, validDetail));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+
+    let caught: unknown;
+    try {
+      if (operation === 'saveDraft') {
+        await api.saveDraft('method-1', {
+          expectedDraftVersion: 2,
+          name: 'Local Edit',
+          configuration: create.configuration,
+        });
+      } else {
+        await api.publish('method-1', 2, requestId);
+      }
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MethodCommandError);
+    expect(caught).toMatchObject({
+      status: 409,
+      code: 'MethodDraftVersionConflict',
+      currentDraftVersion: 3,
+      currentDraft: validDetail,
+    });
+    const requests = fetchImpl.mock.calls.map(([input]) => input as Request);
+    expect(requests.map((r) => r.method)).toEqual([operation === 'saveDraft' ? 'PUT' : 'POST', 'GET']);
+    expect(new URL(requests[1]!.url).pathname).toBe('/api/methods/method-1');
+  });
+
+  it('throws 409 without corrupt currentDraft if malformed 409 payload triggers a failing getMethod fallback', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(409, {
+        code: 'MethodDraftVersionConflict',
+        currentDraftVersion: 3,
+        currentMethod: { bogus: true },
+      }))
+      .mockResolvedValueOnce(json(500, { code: 'ServerError', message: 'Boom' }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+
+    let caught: unknown;
+    try {
+      await api.saveDraft('method-1', {
+        expectedDraftVersion: 2,
+        name: 'Local Edit',
+        configuration: create.configuration,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MethodCommandError);
+    const err = caught as MethodCommandError;
+    expect(err.status).toBe(409);
+    expect(err.currentDraftVersion).toBe(3);
+    expect(err.currentDraft).toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('also rejects a fallback getMethod payload if it fails schema validation', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(409, {
+        code: 'MethodDraftVersionConflict',
+        currentDraftVersion: 3,
+        currentDraft: { methodId: 123 },
+      }))
+      .mockResolvedValueOnce(json(200, { corrupted: true }));
+    const api = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl }));
+
+    let caught: unknown;
+    try {
+      await api.saveDraft('method-1', {
+        expectedDraftVersion: 2,
+        name: 'Local Edit',
+        configuration: create.configuration,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(MethodCommandError);
+    expect((caught as MethodCommandError).currentDraft).toBeUndefined();
   });
 });

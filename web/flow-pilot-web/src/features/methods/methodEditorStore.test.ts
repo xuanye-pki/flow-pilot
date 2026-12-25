@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createFakeMethodApi } from './methodApiTestHelper';
 import {
   createMethodApiClient,
   MethodCommandError,
@@ -117,10 +118,10 @@ describe('prepared Single Standard calibration ownership', () => {
       ...source, draftVersion: 2, configuration: payload.configuration,
     }));
     const validate = vi.fn(async (_: string, _payload: ValidateMethodPayload) => reply);
-    const api: MethodApiClient = { getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
+    const api: MethodApiClient = createFakeMethodApi({ getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
       quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1 })),
     getMethod: vi.fn(async () => source), create: vi.fn(), list: vi.fn(), saveDraft: save, validate,
-    publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(), previewCalibration: preview };
+    publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(), previewCalibration: preview });
     const c = createMethodEditorController(source.methodId, api);
     const state = c.store.getState;
     const fields = () => state().fields.calibration!;
@@ -192,10 +193,10 @@ describe('prepared Single Standard calibration ownership', () => {
 
 it.each(['locked', 'reviewed', 'approved', 'unknown'])('blocks edits and saves for %s methods', async lifecycleStatus => {
   const detail = makeMethodDetail({ lifecycleStatus, methodVersion: 2 });
-  const api: MethodApiClient = {
+  const api: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => detail), create: vi.fn(),
     list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-  };
+  });
   const editor = createMethodEditorController(detail.methodId, api);
   await editor.load();
   expect(editor.store.getState().loadState).toBe('ready');
@@ -216,11 +217,11 @@ async function formulaFixture(operand: EquationOperand = { name: 'Alpha', shape:
   second.dependsOn = [first.id];
   const source = makeMethodDetail({ processingRevision: 'p1-original' });
   source.configuration.processing = { preProcessChain: [first, second], postProcessChain: [] };
-  const api: MethodApiClient = {
+  const api: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
     list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
     previewScan: vi.fn(), previewCalibration: vi.fn(),
-  };
+  });
   const a = createMethodEditorController(source.methodId, api);
   const b = createMethodEditorController('another-method', api);
   await a.load();
@@ -486,10 +487,10 @@ describe('methodEditorStore', () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(detail).mockResolvedValue(precise);
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...detail, draftVersion: 2 }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
       list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const unavailable = createMethodEditorController(detail.methodId, api);
     await unavailable.load();
     expect(unavailable.store.getState()).toMatchObject({
@@ -522,10 +523,10 @@ describe('methodEditorStore', () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(unprojected).mockResolvedValue(detail);
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...unprojected, draftVersion: 2 }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
       list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const unavailable = createMethodEditorController(detail.methodId, api);
     await unavailable.load();
     expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('Sipper') });
@@ -566,10 +567,10 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'new', name: 'Clone' });
     const controller = createMethodEditorController({
       ...cloned!, name: 'Clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
-    }, {
+    }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(create).not.toHaveBeenCalled();
     expect(controller.store.getState().fields.sipperDecimalText).not.toBe(sipperDecimalText);
@@ -614,10 +615,10 @@ describe('methodEditorStore', () => {
       const created = { ...source, methodId: 'new-sipper-method', name: 'Sipper copy', draftVersion: 1, origin };
       const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(created);
       const saveDraft = vi.fn();
-      const controller = createMethodEditorController({ ...draft!, name: created.name, origin }, {
+      const controller = createMethodEditorController({ ...draft!, name: created.name, origin }, createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, saveDraft,
         list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      });
+      }));
       await controller.load();
       const staged = controller.store.getState();
       expect(staged.detail?.configuration).toEqual(configuration);
@@ -648,10 +649,10 @@ describe('methodEditorStore', () => {
       } } })).toBeUndefined();
       const origin = { operation: 'Clone', sourceMethodId: detail.methodId, sourceDraftVersion: detail.draftVersion } as const;
       const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...detail, methodId: 'new', draftVersion: 1, origin });
-      const controller = createMethodEditorController({ ...draft!, name: 'Offline Sipper copy', origin }, {
+      const controller = createMethodEditorController({ ...draft!, name: 'Offline Sipper copy', origin }, createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
         saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      });
+      }));
       await controller.load();
       expect(create).not.toHaveBeenCalled();
       expect(await controller.saveDraft()).toBe(true);
@@ -704,10 +705,10 @@ describe('methodEditorStore', () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(unprojected).mockResolvedValue(source);
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...unprojected, draftVersion: 2 }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(),
       list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const unavailable = createMethodEditorController(source.methodId, api);
     await unavailable.load();
     expect(unavailable.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('autosampler') });
@@ -747,10 +748,10 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'sampler-copy', name: 'Exact clone' });
     const controller = createMethodEditorController({
       ...cloned!, name: 'Exact clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
-    }, {
+    }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(create).not.toHaveBeenCalled();
     expect(controller.store.getState().fields.autoSamplerDecimalText).not.toBe(exact);
@@ -778,10 +779,10 @@ describe('methodEditorStore', () => {
     const getMethod = vi.fn<MethodApiClient['getMethod']>().mockResolvedValueOnce(copiedWithoutProjection).mockResolvedValue(source);
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValue(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, { ...copiedWithoutProjection, draftVersion: 2 }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod, create: vi.fn(), list: vi.fn(), saveDraft,
       validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const old = createMethodEditorController(source.methodId, api);
     await old.load();
     expect(old.store.getState()).toMatchObject({ loadState: 'error', loadError: expect.stringContaining('temperature') });
@@ -822,10 +823,10 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'peltier-copy', name: 'Exact clone' });
     const controller = createMethodEditorController({
       ...cloned!, name: 'Exact clone', origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion },
-    }, {
+    }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
       saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(create).not.toHaveBeenCalled();
     expect(await controller.saveDraft()).toBe(true);
@@ -873,8 +874,8 @@ describe('methodEditorStore', () => {
     const created = { ...source, methodId: 'ptck-new', name: 'Exact PTCK copy', draftVersion: 1 };
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(created);
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>();
-    const api = { getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create,
-      list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const api = createFakeMethodApi({ getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create,
+      list: vi.fn(), saveDraft, validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() });
     const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
     const clone = createMethodEditorController({ ...draft!, name: created.name, origin }, api);
     await clone.load();
@@ -925,10 +926,10 @@ describe('methodEditorStore', () => {
     } } })).toBeUndefined();
     const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'new', draftVersion: 1, origin });
-    const controller = createMethodEditorController({ ...draft!, name: 'Nonprecise PTCK copy', origin }, {
+    const controller = createMethodEditorController({ ...draft!, name: 'Nonprecise PTCK copy', origin }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create, list: vi.fn(),
       saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(create).not.toHaveBeenCalled();
     expect(await controller.saveDraft()).toBe(true);
@@ -985,15 +986,15 @@ describe('methodEditorStore', () => {
       const clone = readMethodLibraryClone(source, diluted ? capabilities : solidClone)!;
       const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 2 } as const;
       const create = vi.fn<MethodApiClient['create']>().mockResolvedValue({ ...source, methodId: 'solid-copy', draftVersion: 1, origin });
-      const api: MethodApiClient = {
+      const api: MethodApiClient = createFakeMethodApi({
         getCapabilities: vi.fn(async () => diluted ? capabilities : solidClone),
         getMethod: vi.fn(), create, list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), previewCalibration: vi.fn(),
         publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      };
-      const target = { ...clone, name: 'Solid copy', origin, newFolder: { name: 'Prepared copies' } };
-      const downgraded = createMethodEditorController(target, {
-        ...api, getCapabilities: vi.fn(async () => diluted ? solidClone : authoring),
       });
+      const target = { ...clone, name: 'Solid copy', origin, newFolder: { name: 'Prepared copies' } };
+      const downgraded = createMethodEditorController(target, createFakeMethodApi({
+        ...api, getCapabilities: vi.fn(async () => diluted ? solidClone : authoring),
+      }));
       await downgraded.load();
       expect(downgraded.store.getState().loadState).toBe('error');
       expect(await downgraded.saveDraft()).toBe(false);
@@ -1027,10 +1028,10 @@ describe('methodEditorStore', () => {
     const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     const existing = { ...template, rows: [{ ...row, factor: '0.0250050000010000' }] };
     source.configuration.sampleTemplate = existing;
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
     expect(controller.openFormatTable()).toBe(true);
@@ -1063,10 +1064,10 @@ describe('methodEditorStore', () => {
     const existing = { ...template, preparationMode: 'DissolvedSolid',
       display: { columns: [{ columnId: 'concentration' }, factor] } };
     source.configuration.sampleTemplate = existing;
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
     expect(controller.openFormatTable()).toBe(true);
@@ -1083,10 +1084,10 @@ describe('methodEditorStore', () => {
     const source = makeMethodDetail();
     const { template } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
     source.configuration.sampleTemplate = { ...template, display: { columns: [{ columnId: 'factor', hidden: true }] } };
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create: vi.fn(),
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
     const issue = { columnId: 'factor', editSeq: controller.store.getState().editSeq };
@@ -1133,10 +1134,10 @@ describe('methodEditorStore', () => {
         ...source, ...payload, methodId: 'copy', name: payload.name, description: payload.description ?? null, draftVersion: 1,
       }));
       const saveDraft = vi.fn<MethodApiClient['saveDraft']>();
-      const controller = createMethodEditorController(source.methodId, {
+      const controller = createMethodEditorController(source.methodId, createFakeMethodApi({
         getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => capabilitiesFixture), create, saveDraft,
         list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      });
+      }));
       await controller.load();
       expect(controller.store.getState().loadState).toBe('ready');
       const original = controller.store.getState().fields.calibration!;
@@ -1197,10 +1198,10 @@ describe('methodEditorStore', () => {
       const draft = readMethodLibraryClone(source);
       expect(draft).toBeDefined();
       const stageClone = async () => {
-        const clone = createMethodEditorController({ ...draft!, name: 'Staged manual clone', origin }, {
+        const clone = createMethodEditorController({ ...draft!, name: 'Staged manual clone', origin }, createFakeMethodApi({
           getMethod: vi.fn(), getCapabilities: vi.fn(async () => capabilitiesFixture), create, saveDraft,
           list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-        });
+        }));
         await clone.load();
         return clone;
       };
@@ -1252,8 +1253,8 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
       ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
     }));
-    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
-      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const api: MethodApiClient = createFakeMethodApi({ getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() });
     const input = { name: 'Independent manual', description: 'Copy note', folderId: null };
     expect(readMethodLibraryClone(source, legacy)).toBeUndefined();
     expect(readMethodLibraryClone(source, { ...current, quantDissolvedAndDilutionPreparationVersion: undefined })).toBeUndefined();
@@ -1269,7 +1270,7 @@ describe('methodEditorStore', () => {
     expect(create.mock.calls[0]?.[0].configuration).toEqual(source.configuration);
 
     create.mockClear();
-    const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+    const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
     await old.load();
     expect(await old.saveMethodCopy(input)).toBeNull();
     const editor = createMethodEditorController(source.methodId, api);
@@ -1331,8 +1332,8 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
       ...source, ...payload, methodId: 'new-copy', draftVersion: 1, description: payload.description ?? null,
     }));
-    const api: MethodApiClient = { getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
-      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() };
+    const api: MethodApiClient = createFakeMethodApi({ getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => current),
+      create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn() });
     const origin = { operation, sourceMethodId: source.methodId, sourceDraftVersion: source.draftVersion } as const;
     const input = { name: 'Tagged manual copy', description: '', newFolder: { name: 'Copy destination' } };
     const withDormant: SampleTemplate = { ...sampleTemplate, rows: [{ ...sampleTemplate.rows[0]!,
@@ -1343,7 +1344,7 @@ describe('methodEditorStore', () => {
       expect(draft).toBeDefined();
       expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration, sampleTemplate: withDormant } }, current)).toBeUndefined();
       const target = { ...draft!, ...input, origin };
-      const old = createMethodEditorController(target, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(target, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await old.load();
       expect(old.store.getState().loadState).toBe('error');
       expect(await old.saveDraft()).toBe(false);
@@ -1357,7 +1358,7 @@ describe('methodEditorStore', () => {
       expect(create).not.toHaveBeenCalled();
       expect(await staged.saveDraft()).toBe(true);
     } else {
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await old.load();
       expect(await old.saveMethodCopy(input)).toBeNull();
       expect(create).not.toHaveBeenCalled();
@@ -1449,12 +1450,12 @@ describe('methodEditorStore', () => {
       const create = vi.fn<MethodApiClient['create']>().mockImplementation(async payload => ({
         ...source, ...payload, methodId: 'separate-copy', name: payload.name, description: payload.description ?? null, draftVersion: 1,
       }));
-      const api: MethodApiClient = {
+      const api: MethodApiClient = createFakeMethodApi({
         getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => ({ ...capabilitiesFixture,
           quantDissolvedSolidPreparationVersion: 1, quantDissolvedAndDilutionPreparationVersion: 1,
           quantPreparedSampleSaveAsVersion: advertised ? 1 : undefined, quantPreparedCalibrationSaveAsVersion: calibrationVersion })),
         create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      };
+      });
       const controller = createMethodEditorController(source.methodId, api);
       function editSample(weightMg: string, preparationVolumeMl = '5.000') {
         controller.setField('sampleTemplate', { ...template, rows: template.rows.map(row => row.id !== sample ? row : {
@@ -1496,7 +1497,7 @@ describe('methodEditorStore', () => {
             wavelengthQuant: { ...fields.wavelengthQuant!, quant: { ...fields.wavelengthQuant!.quant!, componentName: '  Edited analyte  ' } } });
         }
       };
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await old.load();
       change(old);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -1565,7 +1566,7 @@ describe('methodEditorStore', () => {
         if (response) doc.setField('calibration', setStandard(standards, standards.standards[1]!.rowId, { response: '4.12500' }, true));
       };
 
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => previous) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => previous) }));
       await old.load();
       apply(old);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -1624,7 +1625,7 @@ describe('methodEditorStore', () => {
         } : row),
       });
       const working = replace(template, true, includeSample);
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => baseline) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => baseline) }));
       await old.load();
       old.setField('sampleTemplate', working);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -1690,7 +1691,7 @@ describe('methodEditorStore', () => {
           calibration: setStandard({ ...fields.calibration!, curveType: 'Quadratic', forceZero: true },
             model.standards[1]!.rowId, { response: '4.25000' }, true) });
       };
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => older) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => older) }));
       await old.load();
       edit(old);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -1757,7 +1758,7 @@ describe('methodEditorStore', () => {
           calibration.standards[1]!.rowId, { response: '4.5000' }, true);
         doc.setField('calibration', setStandard(setStandard(editedExisting, b, { excluded: true }), a, { response: '009.00000' }));
       };
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => old) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => old) }));
       await previous.load();
       change(previous);
       expect(await previous.saveMethodCopy(input)).toBeNull();
@@ -1805,7 +1806,7 @@ describe('methodEditorStore', () => {
             baselineMode: 'TwoPoint', basePoint1Nm: '250.10000', basePoint2Nm: '340.20000' },
           calibration: { ...fields.calibration!, type: 'Factor', r2Limit: '0.925000' } });
       };
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await previous.load();
       change(previous);
       expect(await previous.saveMethodCopy(input)).toBeNull();
@@ -1885,7 +1886,7 @@ describe('methodEditorStore', () => {
       expect(reason).not.toContain('does not allow changing calibration type');
       expect(controller.store.getState().fields.calibration).toMatchObject({ type: 'Factor', factor: '0' });
 
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await previous.load();
       change(previous);
       expect(await previous.saveMethodCopy(input)).toBeNull();
@@ -1926,7 +1927,7 @@ describe('methodEditorStore', () => {
         : { baselineMode: mode, basePoint1WavelengthId: a, ...(mode === 'TwoPoint' ? { basePoint2WavelengthId: b } : {}) };
       const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantPreparedWorkingCopySettingsVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWaveAnalysisVersion: 1 }));
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await previous.load();
       const previousFields = previous.store.getState().fields.wavelengthQuant!;
       previous.setField('wavelengthQuant', { ...previousFields, quant: { ...previousFields.quant!, ...changed } });
@@ -1981,7 +1982,7 @@ describe('methodEditorStore', () => {
       const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6,
         quantPreparedWorkingCopySettingsVersion: 1, quantPreparedWaveAnalysisVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedWaveAnalysisTransitionsVersion: 1 }));
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await old.load();
       const oldQuant = old.store.getState().fields.wavelengthQuant!;
       old.setField('wavelengthQuant', { ...oldQuant, quant: { ...oldQuant.quant!, ...change } });
@@ -2038,7 +2039,7 @@ describe('methodEditorStore', () => {
           wavelengthRows: [exact[0]!, { ...exact[1]!, input: '650.000000000000000000002' }],
         });
       };
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       await old.load();
       change(old);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -2093,7 +2094,7 @@ describe('methodEditorStore', () => {
         const fields = doc.store.getState().fields.wavelengthQuant!;
         doc.setField('wavelengthQuant', { ...fields, ...(analyticalWavelengthId === undefined ? {} : { analyticalWavelengthId }), quant: { ...fields.quant!, ...patch } });
       };
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: async () => legacy });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: async () => legacy }));
       await old.load();
       edit(old, {}, secondId);
       expect(await old.saveMethodCopy(input)).toBeNull();
@@ -2139,7 +2140,7 @@ describe('methodEditorStore', () => {
       };
       const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantManualDormantCopyVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedSampleDisplayEditsVersion: 1 }));
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       const display = { columns: [{ columnId: 'description', hidden: true }] };
       const apply = (doc: typeof controller) => {
         const saved = doc.store.getState().fields.sampleTemplate!;
@@ -2179,7 +2180,7 @@ describe('methodEditorStore', () => {
       };
       const legacy = { ...await api.getCapabilities(), quantPreparedWorkingCopySaveAsVersion: 6, quantManualDormantCopyVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantPreparedSampleTextEditsVersion: 1 }));
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       const change = (doc: typeof controller, index: number) => {
         const current = doc.store.getState().fields.sampleTemplate!;
         doc.setField('sampleTemplate', { ...current, rows: current.rows.map((row, i) => i === index
@@ -2213,7 +2214,7 @@ describe('methodEditorStore', () => {
       source.configuration = { ...source.configuration, sampleTemplate: { ...template, preparationMode: 'Concentration' } };
       const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantScanSampleSaveAsVersion: 1 }));
-      const old = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const old = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       const change = (doc: typeof controller, index: number) => {
         const { sampleTemplate } = doc.store.getState().fields;
         doc.setField('sampleTemplate', { ...sampleTemplate!, rows: sampleTemplate!.rows.map((row, i) =>
@@ -2250,7 +2251,7 @@ describe('methodEditorStore', () => {
       const saved = source.configuration;
       const legacy = { ...await api.getCapabilities(), quantManualDormantCopyVersion: 1 };
       api.getCapabilities = vi.fn(async () => ({ ...legacy, quantManualDormantAnalyteSaveAsVersion: 1 }));
-      const previous = createMethodEditorController(source.methodId, { ...api, getCapabilities: vi.fn(async () => legacy) });
+      const previous = createMethodEditorController(source.methodId, createFakeMethodApi({ ...api, getCapabilities: vi.fn(async () => legacy) }));
       const change = (doc: typeof controller, name: string) => {
         const fields = doc.store.getState().fields.wavelengthQuant!;
         doc.setField('wavelengthQuant', { ...fields, quant: { ...fields.quant!, componentName: name } });
@@ -2429,10 +2430,10 @@ describe('methodEditorStore', () => {
     const initial = makeMethodDetail();
     const source = { ...initial, configuration: { ...initial.configuration, use100Baseline: true, use0Baseline: true } };
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(source);
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getMethod: vi.fn(async () => source), getCapabilities: vi.fn(async () => capabilitiesFixture), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
     const input = { name: 'Scan copy', description: '' };
@@ -2459,10 +2460,10 @@ describe('methodEditorStore', () => {
     const copy = makeMethodDetail({ methodId: 'created-copy', folderId: 'staged-id', name: 'Copy from initial submission' });
     const create = vi.fn<MethodApiClient['create']>()
       .mockRejectedValueOnce(new Error('response interrupted')).mockResolvedValueOnce(copy);
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => source), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
     controller.setField('startWavelengthInput', '701.25');
@@ -2493,10 +2494,10 @@ describe('methodEditorStore', () => {
         : new MethodCommandError(400, 'InvalidMethodDraft', '目录已消失',
             [{ severity: 'error', field: 'folderId', code, message: '目录已消失' }]);
       const create = vi.fn<MethodApiClient['create']>().mockRejectedValueOnce(failure).mockResolvedValueOnce(saved);
-      const api: MethodApiClient = {
+      const api: MethodApiClient = createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
         list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      };
+      });
       const controller = createMethodEditorController({ name: 'Working draft', methodType: 'Scan',
         newFolder: { name: 'original folder', parentFolderId: null } }, api);
       await controller.load();
@@ -2537,10 +2538,10 @@ describe('methodEditorStore', () => {
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(
       { ...source, methodId: 'new-copy', methodCode: 'M-9007', draftVersion: 1, name: 'Exact copy', origin },
     );
-    const controller = createMethodEditorController({ ...cloned!, origin, name: 'Exact copy' }, {
+    const controller = createMethodEditorController({ ...cloned!, origin, name: 'Exact copy' }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(controller.store.getState()).toMatchObject({ methodId: '', fields: {
       startWavelengthInput: exact.startWavelengthNm, scanningQuant: { speedInput: exact.speedNmPerMin },
@@ -2568,10 +2569,10 @@ describe('methodEditorStore', () => {
     const origin = { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 6 };
     const saved = { ...source, methodId: 'thermal-copy', methodCode: 'M-9010', draftVersion: 1, name: 'Thermal copy', origin };
     const create = vi.fn<MethodApiClient['create']>().mockRejectedValueOnce(new TypeError('Uncertain response')).mockResolvedValue(saved);
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const cloned = readMethodLibraryClone(source);
     expect(cloned).toBeDefined();
     const controller = createMethodEditorController({ ...cloned!, origin, name: 'Thermal copy' }, api);
@@ -2622,10 +2623,10 @@ describe('methodEditorStore', () => {
     expect(readMethodLibraryClone({ ...source, configuration: { ...source.configuration,
       processing: { preProcessChain: [newProcessingStep('Difference', [])], postProcessChain: [] } } })).toBeUndefined();
 
-    const controller = createMethodEditorController({ ...clone!, name: 'Precise Quant Sipper copy', origin }, {
+    const controller = createMethodEditorController({ ...clone!, name: 'Precise Quant Sipper copy', origin }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(controller.store.getState()).toMatchObject({ methodId: '', loadState: 'ready', fields: { sipperDecimalText } });
     expect(controller.store.getState().fields.sipperDecimalText).not.toBe(sipperDecimalText);
@@ -2674,10 +2675,10 @@ describe('methodEditorStore', () => {
         processing: { preProcessChain: [newProcessingStep('Equation', [])], postProcessChain: [] } } },
     ]) expect(readMethodLibraryClone(refused)).toBeUndefined();
 
-    const controller = createMethodEditorController({ ...clone!, name: 'Exact S23 clone', origin }, {
+    const controller = createMethodEditorController({ ...clone!, name: 'Exact S23 clone', origin }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(controller.store.getState()).toMatchObject({ methodId: '', loadState: 'ready',
       fields: { autoSamplerDecimalText, sampleTemplate: { rows: [sample] } } });
@@ -2717,10 +2718,10 @@ describe('methodEditorStore', () => {
       new MethodCommandError(409, 'MethodCloneSourceChanged', '来源已更新'),
     );
     const controller = createMethodEditorController({ name: 'Clone', methodType: 'Scan', configuration: source.configuration,
-      origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 1 } }, {
+      origin: { operation: 'Clone', sourceMethodId: source.methodId, sourceDraftVersion: 1 } }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     controller.setField('startWavelengthInput', '708.25');
     expect(await controller.saveDraft()).toBe(false);
@@ -2740,11 +2741,11 @@ describe('methodEditorStore', () => {
       configuration: scanConfiguration({ ...local.configuration.acquisition!, startWavelengthNm: 720 }) });
     const created = makeMethodDetail({ methodId: 'copy-of-3' });
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(created);
-    const controller = createMethodEditorController(local.methodId, {
+    const controller = createMethodEditorController(local.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => local), create,
       list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
       publish: vi.fn(async () => { throw new MethodCommandError(409, 'MethodDraftVersionConflict', '发布冲突', [], 4, remote); }),
-    });
+    }));
     await controller.load();
     expect(await controller.publish()).toBeNull();
     expect(controller.store.getState().conflict?.operation).toBe('publish');
@@ -2758,11 +2759,11 @@ describe('methodEditorStore', () => {
   it('only submits a staged method folder alongside its first method save', async () => {
     const saved = makeMethodDetail({ folderId: 'staged-id', name: 'Blank draft' });
     const create = vi.fn<MethodApiClient['create']>().mockResolvedValue(saved);
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(), create,
       list: vi.fn(), listFolders: vi.fn(), createFolder: vi.fn(),
       saveDraft: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const newFolder = { name: 'staged', parentFolderId: null };
     const controller = createMethodEditorController({ name: 'Blank draft', methodType: 'Scan', newFolder }, api);
     await controller.load();
@@ -2777,12 +2778,12 @@ describe('methodEditorStore', () => {
   });
 
   it('undoes and redoes one composite working-copy edit without touching the other document', async () => {
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async (methodId) => makeMethodDetail({ methodId })),
       create: vi.fn(), list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(),
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const a = createMethodEditorController('a', api);
     const b = createMethodEditorController('b', api);
     await Promise.all([a.load(), b.load()]);
@@ -2815,12 +2816,12 @@ describe('methodEditorStore', () => {
   it('ignores results from a validation generation superseded by undo', async () => {
     let respond!: (result: MethodValidationResult) => void;
     const pending = new Promise<MethodValidationResult>((resolve) => { respond = resolve; });
-    const controller = createMethodEditorController('generation', {
+    const controller = createMethodEditorController('generation', createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => makeMethodDetail({ methodId: 'generation' })),
       create: vi.fn(), list: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(() => pending),
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     controller.setField('startWavelengthInput', '150');
     const submitted = controller.validate();
@@ -2839,12 +2840,12 @@ describe('methodEditorStore', () => {
     const validate = vi.fn(async () => ({
       isValid: true, expectedPointCount: 213, effectiveLampSwitchWavelengthNm: 340, issues: [],
     }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async (methodId) => makeMethodDetail({ methodId })),
       create: vi.fn(), list: vi.fn(), saveDraft, validate,
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const a = createMethodEditorController('a', api);
     const b = createMethodEditorController('b', api);
     await Promise.all([a.load(), b.load()]);
@@ -2902,12 +2903,12 @@ describe('methodEditorStore', () => {
     };
     const previewScan = vi.fn().mockImplementationOnce(() => deferred).mockResolvedValue(result);
     const saveDraft = vi.fn();
-    const controller = createMethodEditorController('cycles', {
+    const controller = createMethodEditorController('cycles', createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => makeMethodDetail({ methodId: 'cycles' })),
       create: vi.fn(), list: vi.fn(), saveDraft, validate: vi.fn(), previewScan,
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     controller.applyFields({ cycleCountInput: '3', cycleMode: 'Timed' });
     const signal = new AbortController().signal;
@@ -2939,11 +2940,11 @@ describe('methodEditorStore', () => {
     const create = vi.fn()
       .mockRejectedValueOnce(new TypeError('lost response'))
       .mockResolvedValueOnce(persisted);
-    const controller = createMethodEditorController({ methodType: 'Scan', name: '首存草稿' }, {
+    const controller = createMethodEditorController({ methodType: 'Scan', name: '首存草稿' }, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), create,
       list: vi.fn(), getMethod: vi.fn(), saveDraft: vi.fn(), validate: vi.fn(),
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(await controller.saveDraft()).toBe(false);
     controller.setField('startWavelengthInput', '710');
@@ -2960,11 +2961,11 @@ describe('methodEditorStore', () => {
   it('reuses an uncertain Save As request and retains later edits in the original draft', async () => {
     const persisted = makeMethodDetail({ methodId: 'method-copy', name: '副本' });
     const create = vi.fn().mockRejectedValueOnce(new TypeError('lost response')).mockResolvedValueOnce(persisted);
-    const controller = createMethodEditorController('method-1', {
+    const controller = createMethodEditorController('method-1', createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), create,
       list: vi.fn(), getMethod: vi.fn(async () => makeMethodDetail()), saveDraft: vi.fn(), validate: vi.fn(),
       publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(await controller.saveAsNewDraft('副本')).toBeNull();
     controller.setField('startWavelengthInput', '710');
@@ -2992,11 +2993,11 @@ describe('methodEditorStore', () => {
     const saveDraft = vi.fn(async () => {
       throw new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, newerDraft);
     });
-    const controller = createMethodEditorController(draft.methodId, {
+    const controller = createMethodEditorController(draft.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(newerDraft),
       publish, saveDraft, create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     expect(await controller.publish()).toBeNull();
     const replay = controller.publish();
@@ -3039,12 +3040,12 @@ describe('methodEditorStore', () => {
       parameters: draft.configuration.acquisition!, effectiveLampSwitchWavelengthNm: 340, expectedPointCount: 201,
       scanSpeedNmPerMin: 480, resultUnit: 'A', semanticDigest: 'original', publishedAtUtc: '2026-12-07T08:10:00Z',
     };
-    const controller = createMethodEditorController(draft.methodId, {
+    const controller = createMethodEditorController(draft.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(newerDraft),
       publish: vi.fn(async () => revision), previewScan,
       saveDraft: vi.fn(), create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     const signal = new AbortController().signal;
     await controller.requestScanPreview(signal);
@@ -3072,11 +3073,11 @@ describe('methodEditorStore', () => {
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>(async (_, payload) => makeMethodDetail({
       draftVersion: 2, configuration: payload.configuration as ScanMethodDetail['configuration'],
     }));
-    const controller = createMethodEditorController(draft.methodId, {
+    const controller = createMethodEditorController(draft.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => draft), publish: vi.fn(), saveDraft,
       create: vi.fn(), list: vi.fn(), validate: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     const interval = '1000000000000000000000000';
     expect(controller.store.getState().fields.cycleIntervalInput).toBe(interval);
@@ -3129,7 +3130,7 @@ describe('methodEditorStore', () => {
     const onMetaChange = vi.fn();
     const controller = createMethodEditorController(
       'method-1',
-      {
+      createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture),
         list: vi.fn(),
         create: vi.fn(),
@@ -3139,7 +3140,7 @@ describe('methodEditorStore', () => {
         publish,
         listRevisions: vi.fn(),
         getRevision: vi.fn(),
-      },
+      }),
       onMetaChange,
     );
 
@@ -3192,10 +3193,10 @@ describe('methodEditorStore', () => {
       const b = makeMethodDetail({ methodId: 'method-b', name: 'Method B', draftVersion: 3 });
       let deliver!: (detail: ScanMethodDetail) => void;
       const saveDraft = vi.fn<MethodApiClient['saveDraft']>(() => new Promise<ScanMethodDetail>(resolve => { deliver = resolve; }));
-      const api: MethodApiClient = {
+      const api: MethodApiClient = createFakeMethodApi({
         getMethod: vi.fn(async id => id === a.methodId ? a : b), getCapabilities: vi.fn(async () => capabilitiesFixture),
         saveDraft, create: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      };
+      });
       const onMetaChange = vi.fn();
       const current = createMethodEditorController(a.methodId, api, onMetaChange);
       const other = createMethodEditorController(b.methodId, api);
@@ -3276,10 +3277,10 @@ describe('methodEditorStore', () => {
         return new Promise<ScanMethodDetail>(resolve => { deliver = resolve; });
       });
       if (scenario === 'replay') create.mockRejectedValueOnce(new TypeError('lost response and receipt'));
-      const api: MethodApiClient = {
+      const api: MethodApiClient = createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => otherDetail),
         create, saveDraft: vi.fn(), list: vi.fn(), validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-      };
+      });
       const onMeta = vi.fn(), onPersisted = vi.fn();
       const controller = createMethodEditorController({ methodType: 'Scan', name }, api, onMeta, undefined, onPersisted);
       const other = createMethodEditorController(otherDetail.methodId, api);
@@ -3347,7 +3348,7 @@ describe('methodEditorStore', () => {
     const saveDraft = vi.fn(() => new Promise<ScanMethodDetail>((resolve) => {
       resolveSave = resolve;
     }));
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       list: vi.fn(),
       create: vi.fn(),
@@ -3357,7 +3358,7 @@ describe('methodEditorStore', () => {
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController('method-1', api);
     await controller.load();
 
@@ -3399,7 +3400,7 @@ describe('methodEditorStore', () => {
       configuration: scanConfiguration({ ...localBase.configuration.acquisition!, startWavelengthNm: 720 }),
     });
 
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       list: vi.fn(),
       create: vi.fn(async () => createdNew),
@@ -3415,7 +3416,7 @@ describe('methodEditorStore', () => {
       }),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    };
+    });
 
     const controller = createMethodEditorController('method-1', api);
     await controller.load();
@@ -3481,11 +3482,11 @@ describe('reviewed conflict reload', () => {
     const reviewed = remote(2, 610);
     let rejectSave!: (reason: Error) => void;
     const rejectedSave = new Promise<never>((_, reject) => { rejectSave = reject; });
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture), getMethod: vi.fn(async () => base),
       list: vi.fn(), saveDraft: vi.fn(() => rejectedSave), create: vi.fn(),
       validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(), getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(base.methodId, api);
     await controller.load();
     controller.setField('startWavelengthInput', '620');
@@ -3629,7 +3630,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const saveDraft = vi.fn<MethodApiClient['saveDraft']>().mockRejectedValueOnce(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '版本冲突', [], 2, conflictDraft),
     );
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => detail),
       create: vi.fn(),
@@ -3639,7 +3640,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(detail.methodId, api);
     await controller.load();
     controller.setField('name', '保留的本地名称');
@@ -3747,7 +3748,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const publish = vi.fn<MethodApiClient['publish']>().mockRejectedValueOnce(
       new MethodCommandError(409, 'MethodDraftVersionConflict', '发布冲突', [], 2, conflictDraft),
     );
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => detail),
       create: vi.fn(),
@@ -3757,7 +3758,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish,
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(detail.methodId, api);
     await controller.load();
     const fieldsBefore = controller.store.getState().fields;
@@ -3778,7 +3779,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       .mockRejectedValueOnce(new MethodCommandError(409, 'MethodDestinationFolderConflict', '目录冲突'))
       .mockRejectedValueOnce(new MethodCommandError(409, 'MethodCreateRequestConflict', '请求冲突'))
       .mockResolvedValueOnce(created);
-    const api: MethodApiClient = {
+    const api: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => source),
       create,
@@ -3788,7 +3789,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    };
+    });
     const controller = createMethodEditorController(source.methodId, api);
     await controller.load();
 
@@ -3815,7 +3816,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       .mockResolvedValueOnce(savedFirst);
     const firstController = createMethodEditorController(
       { name: '新方法', methodType: 'Scan' },
-      {
+      createFakeMethodApi({
         getCapabilities: vi.fn(async () => capabilitiesFixture),
         getMethod: vi.fn(),
         create: createFirst,
@@ -3825,7 +3826,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
         publish: vi.fn(),
         listRevisions: vi.fn(),
         getRevision: vi.fn(),
-      },
+      }),
     );
     await firstController.load();
     expect(await firstController.saveDraft()).toBe(false);
@@ -3857,7 +3858,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const publish = vi.fn<MethodApiClient['publish']>()
       .mockRejectedValueOnce(unauthorized())
       .mockResolvedValueOnce(published);
-    const publishController = createMethodEditorController(existing.methodId, {
+    const publishController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => existing),
       create: vi.fn(),
@@ -3867,7 +3868,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish,
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await publishController.load();
     expect(await publishController.publish()).toBeNull();
     expect(publishController.store.getState().actionError).toBe('需要重新验证身份');
@@ -3879,7 +3880,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const createCopy = vi.fn<MethodApiClient['create']>()
       .mockRejectedValueOnce(unauthorized())
       .mockResolvedValueOnce(copied);
-    const copyController = createMethodEditorController(existing.methodId, {
+    const copyController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => existing),
       create: createCopy,
@@ -3889,7 +3890,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await copyController.load();
     expect(await copyController.saveMethodCopy({ name: '副本一', description: '' })).toBeNull();
     expect(copyController.store.getState().actionError).toBe('需要重新验证身份');
@@ -3902,7 +3903,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const createSaveAs = vi.fn<MethodApiClient['create']>()
       .mockRejectedValueOnce(unauthorized())
       .mockResolvedValueOnce(savedAs);
-    const saveAsController = createMethodEditorController(existing.methodId, {
+    const saveAsController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => existing),
       create: createSaveAs,
@@ -3912,7 +3913,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await saveAsController.load();
     expect(await saveAsController.saveAsNewDraft('另存一')).toBeNull();
     expect(saveAsController.store.getState().conflictActionError).toBe('需要重新验证身份');
@@ -3941,10 +3942,10 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       return json(201, { ...existing, methodId: 'first-ok', name: body?.name });
     });
     const firstApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: firstFetch }));
-    const firstController = createMethodEditorController({ name: '原始新方法', methodType: 'Scan' }, {
+    const firstController = createMethodEditorController({ name: '原始新方法', methodType: 'Scan' }, createFakeMethodApi({
       ...firstApi,
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-    });
+    }));
     await firstController.load();
     expect(await firstController.saveDraft()).toBe(false);
     firstController.setField('name', '后续编辑不能混入重试');
@@ -3971,10 +3972,10 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       });
     });
     const pubApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: pubFetch }));
-    const pubController = createMethodEditorController(existing.methodId, {
+    const pubController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       ...pubApi,
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-    });
+    }));
     await pubController.load();
     expect(await pubController.publish()).toBeNull();
     expect(await pubController.publish()).not.toBeNull();
@@ -3994,10 +3995,10 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       return json(201, { ...existing, methodId: 'copy-ok', name: body?.name });
     });
     const copyApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: copyFetch }));
-    const copyController = createMethodEditorController(existing.methodId, {
+    const copyController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       ...copyApi,
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-    });
+    }));
     await copyController.load();
     expect(await copyController.saveMethodCopy({ name: '原始副本', description: '' })).toBeNull();
     expect(await copyController.saveMethodCopy({ name: '后续修改', description: '' })).not.toBeNull();
@@ -4018,10 +4019,10 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       return json(201, { ...existing, methodId: 'saveas-ok', name: body?.name });
     });
     const saveAsApi = createMethodApiClient(createApiClient({ baseUrl: 'https://example.test', fetchImpl: saveAsFetch }));
-    const saveAsController = createMethodEditorController(existing.methodId, {
+    const saveAsController = createMethodEditorController(existing.methodId, createFakeMethodApi({
       ...saveAsApi,
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-    });
+    }));
     await saveAsController.load();
     expect(await saveAsController.saveAsNewDraft('原始另存')).toBeNull();
     expect(await saveAsController.saveAsNewDraft('后续另存')).not.toBeNull();
@@ -4039,7 +4040,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     const publish = vi.fn<MethodApiClient['publish']>();
     const validate = vi.fn<MethodApiClient['validate']>();
     const create = vi.fn<MethodApiClient['create']>();
-    const controller = createMethodEditorController(archived.methodId, {
+    const controller = createMethodEditorController(archived.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => archived),
       create,
@@ -4049,7 +4050,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish,
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
 
     controller.setField('name', 'Attempted rename');
@@ -4130,7 +4131,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       configuration: payload.configuration,
       wavelengthDecimalText: payload.wavelengthDecimalText ?? wpDetail.wavelengthDecimalText,
     }));
-    const controller = createMethodEditorController(wpDetail.methodId, {
+    const controller = createMethodEditorController(wpDetail.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => wpDetail),
       create: vi.fn(),
@@ -4140,7 +4141,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     controller.setField('slitBandwidthNm', 2);
     controller.setField('cycleCountInput', '4');
@@ -4202,7 +4203,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       configuration: payload.configuration,
       thermalDecimalText: payload.thermalDecimalText ?? legacyThermal.thermalDecimalText,
     }));
-    const controller = createMethodEditorController(legacyThermal.methodId, {
+    const controller = createMethodEditorController(legacyThermal.methodId, createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
       getMethod: vi.fn(async () => legacyThermal),
       create: vi.fn(),
@@ -4212,7 +4213,7 @@ describe('Slice 20a conflict precision and pending command error handling', () =
       publish: vi.fn(),
       listRevisions: vi.fn(),
       getRevision: vi.fn(),
-    });
+    }));
     await controller.load();
     controller.setField('wavelengthRows', [
       { id: '11111111-1111-4111-8111-111111111111', input: '260' },

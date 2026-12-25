@@ -274,23 +274,20 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const [dragError, setDragError] = useState('');
   const folderPermissions = useQuery({
     queryKey: ['method-folder-permissions'],
-    queryFn: () => api.getFolderPermissions?.() ?? Promise.resolve({ canDelete: false }),
-    enabled: Boolean(api.getFolderPermissions),
+    queryFn: () => api.getFolderPermissions(),
     retry: false,
   });
-  const canDeleteFolder = Boolean(api.deleteFolder && api.getFolderDeleteImpact && folderPermissions.isSuccess && folderPermissions.data?.canDelete);
+  const canDeleteFolder = Boolean(folderPermissions.isSuccess && folderPermissions.data?.canDelete);
   const query = search.trim();
   const filtered = Boolean(query || type || status || favoriteFilter);
   const global = scope !== 'folder';
   const onlyFavorites = scope === 'favorites' || favoriteFilter;
-  const hasFolders = Boolean(api.listFolders);
   const folderQuery = useQuery({
     queryKey: methodFoldersKey,
-    queryFn: () => api.listFolders?.() ?? Promise.resolve(emptyFolders),
-    enabled: hasFolders,
+    queryFn: () => api.listFolders(),
   });
   const folders = folderQuery.data ?? emptyFolders;
-  const ready = !hasFolders || folderQuery.isSuccess;
+  const ready = folderQuery.isSuccess;
   const parentIds = new Set(folders.map((folder) => folder.parentFolderId));
   const initiallyExpanded = [rootTreeId, ...folders.filter((folder) => parentIds.has(folder.folderId)).map((folder) => folder.folderId)];
   const expandedFolders = expanded ?? initiallyExpanded;
@@ -342,7 +339,6 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const listQuery = useQuery({
     queryKey: [...methodsListKey, 'library', browseQuery, onlyFavorites ? tabFavorites : null],
     queryFn: async ({ signal }) => {
-      if (!api.browseLibrary) throw new Error(t('library.serviceUnavailable'));
       const response = await api.browseLibrary(browseQuery);
       if (response.canFavorite || !onlyFavorites || !tabFavorites.length) return response;
 
@@ -364,17 +360,14 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   const byId = new Map(result?.items.map(item => [item.method.methodId, item]));
   const tabOnly = result?.canFavorite === false;
   const isFavorite = (id: string) => tabOnly ? tabFavorites.includes(id) : Boolean(byId.get(id)?.isFavorite);
-  const canFavorite = !archived && (tabOnly || !!(result?.canFavorite && api.setFavorite));
-  const canArchive = !!(result?.canArchive && api.archiveMethod && api.getMethodArchivePreview && checkArchiveSession);
+  const canFavorite = !archived && (tabOnly || Boolean(result?.canFavorite));
+  const canArchive = Boolean(result?.canArchive && checkArchiveSession);
   const pageCount = Math.max(1, Math.ceil((result?.totalCount ?? 0) / pageSize));
   useEffect(() => {
     if (result && page >= pageCount) setPage(pageCount - 1);
   }, [page, pageCount, result]);
   const favoriteMutation = useMutation({
-    mutationFn: ({ id, value }: { id: string; value: boolean }) => {
-      if (!api.setFavorite) throw new Error(t('library.favoriteServiceUnavailable'));
-      return api.setFavorite(id, value);
-    },
+    mutationFn: ({ id, value }: { id: string; value: boolean }) => api.setFavorite(id, value),
     onSuccess: async () => {
       if (onlyFavorites) setPage(0);
       await client.invalidateQueries({ queryKey: methodsListKey });
@@ -493,10 +486,10 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setActionError('');
     try {
       const parent = destination ?? null;
-      if (operation.kind === 'createFolder' && api.createFolder) await api.createFolder(folderName.trim(), parent);
-      else if (operation.kind === 'renameFolder' && api.renameFolder) await api.renameFolder(operation.folder.folderId, folderName.trim(), operation.folder.libraryVersion);
-      else if (operation.kind === 'moveFolder' && api.moveFolder) await api.moveFolder(operation.folder.folderId, parent, operation.folder.libraryVersion);
-      else if (operation.kind === 'moveMethod' && api.moveMethod && typeof operation.method.libraryVersion === 'number')
+      if (operation.kind === 'createFolder') await api.createFolder(folderName.trim(), parent);
+      else if (operation.kind === 'renameFolder') await api.renameFolder(operation.folder.folderId, folderName.trim(), operation.folder.libraryVersion);
+      else if (operation.kind === 'moveFolder') await api.moveFolder(operation.folder.folderId, parent, operation.folder.libraryVersion);
+      else if (operation.kind === 'moveMethod' && typeof operation.method.libraryVersion === 'number')
         await api.moveMethod(operation.method.methodId, parent, operation.method.libraryVersion);
       else { setActionError(t('library.operationUnsupported')); return; }
       if (wantsDestination) rememberFolder(parent);
@@ -540,7 +533,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       !folderChain(folders, id).some((ancestor) => ancestor.folderId === source.folderId);
   };
   const canDragMethod = (row: WavelengthScanMethodSummary) =>
-    !archived && hasFolders && foldersOpen && ready && listQuery.isSuccess && Boolean(api.moveMethod) &&
+    !archived && foldersOpen && ready && listQuery.isSuccess &&
     !working && !menu && !operation && !newOpen && !deletingFolder && !archivingMethod &&
     Number.isSafeInteger(row.libraryVersion) && (row.libraryVersion ?? 0) > 0;
   const canDropMethod = (id: FolderId) => {
@@ -556,7 +549,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     setRootDropOpen(false);
   };
   async function moveDroppedMethod(row: WavelengthScanMethodSummary, target: FolderId, restored = false) {
-    if (!api.moveMethod || working || row.libraryVersion == null) return;
+    if (working || row.libraryVersion == null) return;
     setWorking(true);
     setDragError('');
     try {
@@ -604,7 +597,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     event.stopPropagation();
     const allowed = canDropFolder(id);
     resetDrag();
-    if (!api.moveFolder || !allowed) return;
+    if (!allowed) return;
     setWorking(true);
     setDragError('');
     try {
@@ -635,9 +628,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
         getDropEffect: () => 'move',
       });
     },
-    draggable: Boolean(folder && api.moveFolder && !working),
+    draggable: Boolean(folder && !working),
     onDragStart: (event: DragEvent<HTMLDivElement>) => {
-      if (!folder || !api.moveFolder || working) return;
+      if (!folder || working) return;
       event.stopPropagation();
       draggedMethod.current = undefined;
       draggedFolder.current = folder;
@@ -869,14 +862,14 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
   return (
     <Box ref={workspace} className="wb-workspace" sx={{ height: '100%', overflow: 'hidden', bgcolor: 'background.paper' }}>
       <Group orientation="horizontal" style={{ height: '100%' }}>
-        {hasFolders && foldersOpen && <>
+        {foldersOpen && <>
           <Panel id="method-folders" groupResizeBehavior="preserve-pixel-size" defaultSize={folderWidth.current ?? 244} minSize={200} maxSize={340}
             onResize={({ inPixels }) => { if (inPixels >= 200) folderWidth.current = inPixels; }}>
             <Stack sx={{ height: '100%', minWidth: 0, bgcolor: 'var(--wb-surface)' }}>
               <Stack direction="row" sx={{ ...panelHeader, '& .MuiIconButton-root': { width: 24, height: 24 } }}>
                 <Typography variant="subtitle2" noWrap sx={{ flex: 1, minWidth: 0 }}>{t('library.folderTreeTitle')}</Typography>
-                {api.createFolder && <IconButton size="small" aria-label={t('library.newFolderInTree')} title={t('library.newFolder')} disabled={!ready}
-                  onClick={() => begin({ kind: 'createFolder' })}><FolderPlus size={14} /></IconButton>}
+                <IconButton size="small" aria-label={t('library.newFolderInTree')} title={t('library.newFolder')} disabled={!ready}
+                  onClick={() => begin({ kind: 'createFolder' })}><FolderPlus size={14} /></IconButton>
                 {initiallyExpanded.length > 1 && <IconButton size="small" aria-label={toggleFolderExpansionLabel}
                   title={toggleFolderExpansionLabel} disabled={!ready}
                   onClick={() => setExpanded(allFoldersExpanded ? [rootTreeId] : initiallyExpanded)}>
@@ -945,8 +938,8 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             <Stack ref={toolbar} component="header" direction="row" sx={{ ...toolbarRow, minHeight: 'var(--wb-toolbar)',
               flexShrink: 0, px: 'var(--wb-inset)', py: 0.5, gap: 0.75, borderBottom: '1px solid var(--wb-rule-header)' }}>
               <Typography component="h1" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)' }}>{t('library.title')}</Typography>
-              {hasFolders && <IconButton size="small" aria-label={t(foldersOpen ? 'library.hideFolders' : 'library.showFolders')}
-                aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><PanelLeft size={16} /></IconButton>}
+              <IconButton size="small" aria-label={t(foldersOpen ? 'library.hideFolders' : 'library.showFolders')}
+                aria-expanded={foldersOpen} onClick={() => setFoldersOpen(!foldersOpen)}><PanelLeft size={16} /></IconButton>
               <Stack component="search" direction="row" sx={{ gap: 0.75, alignItems: 'center', flex: '1 1 400px', minWidth: 0,
                 '@container (max-width: 640px)': { flexBasis: 364 }, '@container (max-width: 430px)': { flexBasis: 300 } }}>
                 <FormTextField inputRef={searchInput} slotProps={{ htmlInput: { 'aria-label': t('library.searchLabel'), spellCheck: false },
@@ -972,9 +965,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                 </FormTextField>
               </Stack>
               <Stack direction="row" sx={{ ml: 'auto', alignItems: 'center', gap: 0.75 }}>
-                {api.restoreMethod && <Button size="small" aria-pressed={archived} variant={archived ? 'outlined' : 'text'}
-                  onClick={() => { clearDetail(); openQuickView('all'); setArchived(!archived); setPage(0); }}>{t('library.archivedOnly')}</Button>}
-                {!archived && api.moveMethods && rows.length > 1 && <Button size="small"
+                <Button size="small" aria-pressed={archived} variant={archived ? 'outlined' : 'text'}
+                  onClick={() => { clearDetail(); openQuickView('all'); setArchived(!archived); setPage(0); }}>{t('library.archivedOnly')}</Button>
+                {!archived && rows.length > 1 && <Button size="small"
                   onClick={() => setAction({ kind: 'moveMany', rows })}>{t('library.moveMany')}</Button>}
                 <Button variant="contained" startIcon={<Plus size={14} />} sx={toolbarButton} disabled={!ready} onClick={() => begin()}>{t('library.newMethod')}</Button>
                 <Divider orientation="vertical" flexItem />
@@ -1085,7 +1078,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
                       {feedback?.methodId === detail.methodId && <Typography variant="caption" sx={{ color: 'var(--wb-good)' }}>
                         {t(feedback.restored ? 'library.restored' : 'library.moved')}
                       </Typography>}
-                      {!archived && api.moveMethod && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
+                      {!archived && ready && <IconButton size="small" aria-label={t('common.move')} onClick={() => beginMethodMove(detail)}>
                         <FolderInput size={13} />
                       </IconButton>}
                     </Stack>
@@ -1145,27 +1138,27 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       <Menu anchorEl={menu?.anchor} anchorReference={menu?.position ? 'anchorPosition' : 'anchorEl'}
         anchorPosition={menu?.position} open={Boolean(menu)} onClose={() => setMenu(undefined)}>
         {menuMethod && <MenuItem onClick={() => { setMenu(undefined); selectMethod(menuMethod.methodId); open(menuMethod); }}>{t('library.openMethod')}</MenuItem>}
-        {menuMethod && api.browseLibrary && <MenuItem disabled={Boolean(cloneUnavailableReason)} onClick={() => {
+        {menuMethod && <MenuItem disabled={Boolean(cloneUnavailableReason)} onClick={() => {
           setMenu(undefined); begin(); setCloneSource(menuMethod);
         }}>{cloneUnavailableReason ? t('library.cloneMethodDisabled', { reason: cloneUnavailableReason }) : t('library.cloneMethod')}</MenuItem>}
         {menuMethod && global && (menuMethod.folderId == null || folders.some((item) => item.folderId === menuMethod.folderId)) &&
           <MenuItem onClick={() => { selectMethod(menuMethod.methodId); openFolder(menuMethod.folderId ?? null, true); setMenu(undefined); }}>{t('library.goToFolder')}</MenuItem>}
-        {menuMethod && !archived && api.moveMethod && ready &&
+        {menuMethod && !archived && ready &&
           <MenuItem onClick={() => { setMenu(undefined); beginMethodMove(menuMethod); }}>{t('common.move')}</MenuItem>}
         {menuMethod && canFavorite && <MenuItem disabled={favoriteMutation.isPending}
           onClick={() => { setMenu(undefined); toggleFavorite(menuMethod.methodId); }}>
           {t(isFavorite(menuMethod.methodId) ? 'library.removeFavorite' : 'library.addFavorite')}
         </MenuItem>}
-        {menuMethod && archived && result?.canArchive && api.restoreMethod &&
+        {menuMethod && archived && result?.canArchive &&
           <MenuItem onClick={() => { setMenu(undefined); setAction({ kind: 'restoreMethod', method: menuMethod }); }}>{t('library.restoreMethod')}</MenuItem>}
-        {menuMethod && !archived && menuMethod.latestPublishedRevisionNumber == null && !isControlledMethod(menuMethod) && canArchive && api.deleteUnpublished &&
+        {menuMethod && !archived && menuMethod.latestPublishedRevisionNumber == null && !isControlledMethod(menuMethod) && canArchive &&
           <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setAction({ kind: 'deleteMethod', method: menuMethod }); }}>{t('library.deleteMethod')}</MenuItem>}
         {menuMethod && !archived && !isControlledMethod(menuMethod) && canArchive && <MenuItem sx={{ color: 'error.main' }}
           onClick={() => { setMenu(undefined); setArchivingMethod(menuMethod); }}>{t('library.archiveMethod')}</MenuItem>}
         {menuFolder && <MenuItem onClick={() => { setMenu(undefined); openFolder(menuFolder.folderId); }}>{t('library.openFolder')}</MenuItem>}
-        {menuFolder && api.createFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}
-        {menuFolder && api.renameFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>{t('common.rename')}</MenuItem>}
-        {menuFolder && api.moveFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>{t('common.move')}</MenuItem>}
+        {menuFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'createFolder' }, menuFolder.folderId); }}>{t('library.newSubfolder')}</MenuItem>}
+        {menuFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'renameFolder', folder: menuFolder }); }}>{t('common.rename')}</MenuItem>}
+        {menuFolder && <MenuItem onClick={() => { setMenu(undefined); begin({ kind: 'moveFolder', folder: menuFolder }); }}>{t('common.move')}</MenuItem>}
         {menuFolder && canDeleteFolder && <MenuItem sx={{ color: 'error.main' }} onClick={() => { setMenu(undefined); setDeletingFolder(menuFolder); }}>{t('library.deleteFolder')}</MenuItem>}
       </Menu>
       {action && <MethodLibraryActionDialog action={action} folders={folders} api={api} checkSession={checkArchiveSession}
@@ -1176,7 +1169,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
           void client.invalidateQueries({ queryKey: methodsListKey });
           void client.invalidateQueries({ queryKey: ['methods', 'library-inspector'] });
         }} />}
-      {archivingMethod && api.getMethodArchivePreview && api.archiveMethod && checkArchiveSession &&
+      {archivingMethod && checkArchiveSession &&
         <MethodArchiveDialog method={archivingMethod} getPreview={api.getMethodArchivePreview} archive={api.archiveMethod}
           checkSession={checkArchiveSession} onClose={() => setArchivingMethod(undefined)}
           onOpenMethod={() => { setArchivingMethod(undefined); open(archivingMethod); }}
@@ -1189,7 +1182,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
               client.invalidateQueries({ queryKey: ['methods', 'library-inspector', archivingMethod.methodId] }),
             ]);
           }} />}
-      {deletingFolder && api.getFolderDeleteImpact && api.deleteFolder && <MethodFolderDeleteDialog
+      {deletingFolder && <MethodFolderDeleteDialog
         folder={deletingFolder} folders={folders} getImpact={api.getFolderDeleteImpact} remove={api.deleteFolder}
         onClose={() => setDeletingFolder(undefined)}
         onRemoved={(impact) => {
@@ -1202,7 +1195,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
           ]);
         }} />}
       {newOpen && <NewMethodDialog api={api} initialSource={cloneSource} folders={folders} currentFolder={folderId}
-        hasFolders={hasFolders} onClose={() => setNewOpen(false)}
+        hasFolders onClose={() => setNewOpen(false)}
         onCreate={(draft) => { setNewOpen(false); onNewMethod(draft); }} />}
       {operation && <Dialog open fullWidth maxWidth={wantsDestination ? 'sm' : 'xs'} aria-labelledby="method-library-operation-title"
         onClose={() => { if (!working) setOperation(undefined); }}
