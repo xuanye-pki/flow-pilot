@@ -84,12 +84,12 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
   const [newFolderName, setNewFolderName] = useState(firstSaveDestination?.newFolder?.name ?? '');
   const [attempted, setAttempted] = useState(false);
   const folderQuery = useQuery({
-    queryKey: methodFoldersKey, enabled: !!api.listFolders && open && !recovering, queryFn: () => api.listFolders!(),
+    queryKey: methodFoldersKey, enabled: open && !recovering, queryFn: () => api.listFolders(),
     refetchOnMount: retarget ? 'always' : true,
   });
   const folders = folderQuery.data ?? [];
-  const destinationValid = destination !== undefined && (!api.listFolders || (folderQuery.isSuccess &&
-    (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination))));
+  const destinationValid = destination !== undefined && folderQuery.isSuccess &&
+    (!retarget || !folderQuery.isFetching) && (destination === null || folders.some(folder => folder.folderId === destination));
   const canSave = !busy && (recovering || (sourceReady && (retarget || !!name.trim()) && destinationValid &&
     (!stageFolder || !!newFolderName.trim())));
 
@@ -121,7 +121,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       {recovering ? <Alert severity="info" sx={{ alignSelf: 'flex-start' }}>
         {error || preparedSampleSaveAsRetryNotice}
       </Alert> : <>
-      {api.listFolders && <Stack spacing={1} sx={{ flex: retarget ? 1 : '0 0 39%', minWidth: 0, minHeight: 0 }}>
+      {<Stack spacing={1} sx={{ flex: retarget ? 1 : '0 0 39%', minWidth: 0, minHeight: 0 }}>
         <Typography variant="subtitle2">{t('dialogs.saveCopy.destinationTitle')}</Typography>
         {folderQuery.isPending && <Typography role="status" variant="caption">{t('dialogs.saveCopy.loadingFolders')}</Typography>}
         {folderQuery.isError && <Alert severity="error" action={<Button onClick={() => void folderQuery.refetch()}>{t('common.retry')}</Button>}>{t('dialogs.saveCopy.loadFoldersFailed')}</Alert>}
@@ -199,7 +199,7 @@ export function SaveMethodCopyDialog({ api, detail, open, firstSaveDestination, 
       {!recovering && (stageFolder && newFolderName.trim() && destination !== undefined ? <Typography variant="body2" role="status"
         sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
         {t('dialogs.saveCopy.stagedSaveTo', { parent: folderPath(folders, destination), folder: newFolderName.trim() })}
-      </Typography> : api.listFolders && renderFolderDestination(folders, destination, t('dialogs.saveCopy.saveTo'), showPath, () => setShowPath(!showPath)))}
+      </Typography> : renderFolderDestination(folders, destination, t('dialogs.saveCopy.saveTo'), showPath, () => setShowPath(!showPath)))}
       <Button disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
       <Button type="submit" variant="contained" disabled={!canSave}>{retarget ? t('dialogs.saveCopy.submitRetarget') : busy ? t('dialogs.saveCopy.submitBusy') : recovering ? t('dialogs.saveCopy.submitRetry') : t('dialogs.saveCopy.submitSave')}</Button>
     </DialogActions>

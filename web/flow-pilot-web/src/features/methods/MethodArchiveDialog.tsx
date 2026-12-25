@@ -9,8 +9,8 @@ export type ArchiveSessionState = 'clean' | 'dirty' | 'saving' | 'resolve-edit';
 
 interface Props {
   method: WavelengthScanMethodSummary;
-  getPreview: NonNullable<MethodApiClient['getMethodArchivePreview']>;
-  archive: NonNullable<MethodApiClient['archiveMethod']>;
+  getPreview: MethodApiClient['getMethodArchivePreview'];
+  archive: MethodApiClient['archiveMethod'];
   checkSession: (id: string) => Promise<ArchiveSessionState>;
   onOpenMethod: () => void;
   onClose: () => void;

@@ -9,8 +9,8 @@ import { folderPath } from './methodFolderUi';
 interface Props {
   folder: MethodFolder;
   folders: MethodFolder[];
-  getImpact: NonNullable<MethodApiClient['getFolderDeleteImpact']>;
-  remove: NonNullable<MethodApiClient['deleteFolder']>;
+  getImpact: MethodApiClient['getFolderDeleteImpact'];
+  remove: MethodApiClient['deleteFolder'];
   onClose: () => void;
   onRemoved: (impact: MethodFolderDeleteImpact) => void;
 }

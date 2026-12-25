@@ -168,7 +168,7 @@ export interface MethodEditorWorkspaceProps {
   onStartAcquisition?: (
     payload: components['schemas']['StartAcquisitionHttpRequest'],
   ) => Promise<Pick<components['schemas']['AcquisitionRecord'], 'acquisitionId'>>;
-  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod'> & Partial<Pick<MethodApiClient, 'listLifecycleEvents' | 'editRevision' | 'discardDraft'>>;
+  methodFolderApi?: Pick<MethodApiClient, 'listFolders' | 'getMethod' | 'listLifecycleEvents' | 'editRevision' | 'discardDraft'>;
   onRestartClone?: () => void;
 }
 
@@ -247,7 +247,7 @@ export function MethodEditorWorkspace({
   }, [controller]);
 
   useEffect(() => {
-    if (!visible || section !== 'history' || !state.detail?.methodId || !methodFolderApi?.listLifecycleEvents) return;
+    if (!visible || section !== 'history' || !state.detail?.methodId || !methodFolderApi) return;
     let disposed = false;
     setLifecycleEventsError('');
     void methodFolderApi.listLifecycleEvents(state.detail.methodId)
@@ -713,14 +713,15 @@ export function MethodEditorWorkspace({
     setChangingDraft(true);
     try {
       const expectedLibraryVersion = draftChange.version;
-      if (draftChange.revision && methodFolderApi?.editRevision) {
+      if (!methodFolderApi) return;
+      if (draftChange.revision) {
         await methodFolderApi.editRevision(detail.methodId, {
           expectedLibraryVersion, revisionId: draftChange.revision.revisionId,
           replaceDraftVersion: detail.hasUnpublishedChanges ? detail.draftVersion : null,
         });
-      } else if (!draftChange.revision && methodFolderApi?.discardDraft) {
+      } else {
         await methodFolderApi.discardDraft(detail.methodId, { expectedLibraryVersion, expectedDraftVersion: detail.draftVersion });
-      } else return;
+      }
       await controller.load(true);
       void queryClient.invalidateQueries({ queryKey: methodsListKey });
       setDraftChange(undefined);
@@ -1903,7 +1904,7 @@ export function MethodEditorWorkspace({
               <Stack spacing={1.5}>
                 <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                   <Typography variant="h2">{t('editor.versionHistory')}</Typography>
-                  {methodFolderApi?.discardDraft && !readOnly && detail.hasUnpublishedChanges && detail.revisions.length > 0 && (
+                  {methodFolderApi && !readOnly && detail.hasUnpublishedChanges && detail.revisions.length > 0 && (
                     <Button color="error" disabled={dirty || !!busy || !detail.libraryVersion}
                       onClick={() => { setDraftChangeError(''); setDraftChange({ version: detail.libraryVersion! }); }}>
                       {t('editor.discardDraft')}
@@ -1957,7 +1958,7 @@ export function MethodEditorWorkspace({
                             {formatEditorDate(rev.publishedAtUtc)}
                           </TableCell>
                           <TableCell align="right">
-                            {methodFolderApi?.editRevision && !readOnly && (
+                            {methodFolderApi && !readOnly && (
                               <Button size="small" disabled={dirty || !!busy || !detail.libraryVersion}
                                 onClick={() => { setDraftChangeError(''); setDraftChange({ revision: rev, version: detail.libraryVersion! }); }}>
                                 {t('editor.editRevision')}
@@ -2154,7 +2155,7 @@ export function MethodEditorWorkspace({
           const result = await controller.transitionLifecycle(eSignRequest.action, actorName, reason, requestId);
           if (result) {
             void queryClient.invalidateQueries({ queryKey: methodsListKey });
-            if (section === 'history' && methodFolderApi?.listLifecycleEvents) {
+            if (section === 'history' && methodFolderApi) {
               setLifecycleEvents((prev) => [result.event, ...(prev ?? [])]);
             }
           }

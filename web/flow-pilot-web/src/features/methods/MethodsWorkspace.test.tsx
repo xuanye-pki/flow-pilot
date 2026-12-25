@@ -1,6 +1,7 @@
 import { changePeltier, defaultPeltier, peltierTextForSettings } from './methodTemperature';
 import { i18n } from '../../shared/i18n';
 import { mockPagedMethodLibrary } from './methodLibraryTestFixture';
+import { createFakeMethodApi } from './methodApiTestHelper';
 import { defaultScanningQuant } from './scanningQuantDraft';
 import { scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -113,7 +114,7 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
     };
   };
 
-  const api: MethodApiClient = {
+  const api: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilitiesFixture),
     list: vi.fn(async (query?: string) => {
       const all = [...methods.values()].map(toSummary);
@@ -246,7 +247,7 @@ function createFakeMethodServer(initialMethods: ScanMethodDetail[] = []): {
     }),
     listRevisions: vi.fn(async () => []),
     getRevision: vi.fn(async (revisionId) => structuredClone(revisions.get(revisionId)!)),
-  };
+  });
 
   mockPagedMethodLibrary(api, row => methods.get(row.methodId)?.configuration.instrumentModel ?? 'Lambda 35 Peak');
   return { api, methods, revisions };

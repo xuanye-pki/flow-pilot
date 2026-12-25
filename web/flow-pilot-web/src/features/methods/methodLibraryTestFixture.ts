@@ -10,7 +10,7 @@ export function mockPagedMethodLibrary(api: MethodApiClient, modelFor: (row: Wav
     const queriedRows = query.Query ? await api.list(query.Query) : allRows;
     const scope = new Set([query.FolderId ?? null]);
     if (query.IncludeDescendants) {
-      const folders = await api.listFolders?.() ?? [];
+      const folders = await api.listFolders();
       for (const id of scope) {
         for (const folder of folders) if (folder.parentFolderId === id) scope.add(folder.folderId);
       }

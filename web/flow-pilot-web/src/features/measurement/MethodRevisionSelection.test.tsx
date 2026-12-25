@@ -9,6 +9,7 @@ import type {
   WavelengthScanMethodRevision,
   WavelengthScanMethodRevisionSummary,
 } from '../methods/methodApi';
+import { createFakeMethodApi } from '../methods/methodApiTestHelper';
 import type { FlowPilotApiClient } from './acquisitionApi';
 import type { AcquisitionRealtimeClient } from './acquisitionRealtime';
 import type { AcquisitionMethodCheckResult, AcquisitionRecord } from './acquisitionTypes';
@@ -193,21 +194,15 @@ function createClients(options?: {
   const revMap = new Map(revList.map((r) => [r.revisionId, r]));
   const status = options?.status ?? makeOpenStatus();
 
-  const methods: MethodApiClient = {
+  const methods: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilitiesFixture),
-    list: vi.fn(async () => []),
-    create: vi.fn(),
-    getMethod: vi.fn(),
-    saveDraft: vi.fn(),
-    validate: vi.fn(),
-    publish: vi.fn(),
     listRevisions: vi.fn(async () => revList.map(toSummary)),
     getRevision: vi.fn(async (id: string) => {
       const found = revMap.get(id);
       if (!found) throw new Error(`Missing revision ${id}`);
       return found;
     }),
-  };
+  });
 
   const startAcquisition = vi.fn(async () => ({
     acquisitionId: 'acq-1',
