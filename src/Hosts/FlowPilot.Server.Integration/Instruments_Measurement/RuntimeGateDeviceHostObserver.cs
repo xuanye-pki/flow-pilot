@@ -1,12 +1,15 @@
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
-using FlowPilot.Server.Hubs;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace FlowPilot.Server.Integration;
 
 internal sealed class RuntimeGateDeviceHostObserver(
     RuntimeGateState gateState,
     string defaultInstrumentId,
-    IServiceProvider serviceProvider) : IDeviceHostGateObserver
+    IServiceProvider serviceProvider,
+    Func<DeviceHostSessionSnapshot, object?>? telemetryMapper = null) : IDeviceHostGateObserver
 {
     private readonly Lock _queueSync = new();
     private Task _notificationChain = Task.CompletedTask;
@@ -84,7 +87,7 @@ internal sealed class RuntimeGateDeviceHostObserver(
         }
 
         var targetVerified = workstation is null || snapshot.SelectedInstrumentId == instrumentId;
-        var telemetry = targetVerified ? InstrumentTelemetryMapper.Map(snapshot) : null;
+        var telemetry = targetVerified && telemetryMapper is not null ? telemetryMapper(snapshot) : null;
         _ = publisher.PublishInstrumentTelemetryUpdatedAsync(instrumentId, telemetry).AsTask();
     }
 

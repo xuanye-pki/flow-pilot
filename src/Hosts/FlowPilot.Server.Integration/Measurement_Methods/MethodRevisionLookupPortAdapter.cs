@@ -1,7 +1,7 @@
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods.Contracts;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class MethodRevisionLookupPortAdapter(
     IMethodQueries queries,

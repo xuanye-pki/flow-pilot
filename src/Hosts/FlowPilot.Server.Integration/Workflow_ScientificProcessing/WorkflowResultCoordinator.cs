@@ -1,12 +1,15 @@
 using System.Text.Json;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class WorkflowResultCoordinator(
     IWorkflowRuns runs,
     IScientificCalculations calculations,
+    IWorkflowResultTransitions transitions,
     ILogger<WorkflowResultCoordinator> logger) : BackgroundService
 {
     private const int MaxAdvancesPerRun = 32;
@@ -90,23 +93,23 @@ internal sealed class WorkflowResultCoordinator(
                 ? await calculations.ResumeAsync(accepted.CalculationId, ct)
                 : accepted;
 
-            if (calculation.Status == "Accepted")
-            {
-                if (calculation.Recovery is not { State: "Attention" or "Blocked", Diagnostic: var recovery })
-                {
-                    return false;
-                }
+            var decision = transitions.EvaluateCalculationOutcome(new WorkflowCalculationObservation(
+                calculation.CalculationId,
+                calculation.Status,
+                calculation.Recovery?.State,
+                calculation.Recovery?.Diagnostic.Code,
+                calculation.Recovery?.Diagnostic.Message,
+                calculation.Diagnostic?.Code,
+                calculation.Diagnostic?.Message,
+                calculation.Result is not null,
+                calculation.ArtifactState.ToString()));
 
-                outcome = new(calculation.CalculationId, recovery.Code, recovery.Message);
-            }
-            else if (calculation.Diagnostic is { } diagnostic)
+            if (decision.ShouldWait)
             {
-                outcome = new(calculation.CalculationId, diagnostic.Code, diagnostic.Message);
+                return false;
             }
-            else
-            {
-                outcome = ArtifactIssue(calculation) ?? new(calculation.CalculationId);
-            }
+
+            outcome = decision.Outcome!;
         }
         catch (CalculationRequestConflictException ex)
         {
@@ -121,13 +124,7 @@ internal sealed class WorkflowResultCoordinator(
             outcome = new(null, ex.Code, ex.Message);
         }
 
-        var existing = input.Execution;
-        var unchanged = existing is not null &&
-            existing.CalculationId == outcome.CalculationId &&
-            existing.FailureCode == outcome.FailureCode &&
-            existing.Reason == outcome.Reason &&
-            outcome.FailureCode is not null;
-        if (!unchanged)
+        if (transitions.ShouldSaveCalculationOutcome(input.Execution, outcome))
         {
             await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId, outcome, ct);
         }
@@ -161,34 +158,32 @@ internal sealed class WorkflowResultCoordinator(
         var steps = new List<WorkflowRegisteredStep>();
         foreach (var input in inputs)
         {
-            if (input.Execution is not { CalculationId: { } calculationId, FailureCode: null })
+            WorkflowRegistrationObservation? observation = null;
+            CalculationExecution? calculation = null;
+            if (input.Execution is { CalculationId: { } calculationId, FailureCode: null })
             {
-                await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
-                    new(input.Execution?.CalculationId, "CalculationRegistrationInputMismatch",
-                        "登记所需的正式科学计算尚未完成。"), ct);
-                return;
+                calculation = await calculations.GetAsync(calculationId, ct);
+                if (calculation is not null && input.Snapshot is { } snapshot)
+                {
+                    observation = new WorkflowRegistrationObservation(
+                        calculationId,
+                        calculation.Status,
+                        Matches(calculation, Origin(work.RunId, input), input, WorkflowFormulaAdapter.MapSnapshot(snapshot)),
+                        await MatchesConfirmedInputAsync(calculation, work.RunId, snapshot, ct),
+                        calculation.Result is not null,
+                        calculation.ArtifactState.ToString());
+                }
             }
 
-            var calculation = await calculations.GetAsync(calculationId, ct);
-            if (calculation is not { Status: "Completed" } || input.Snapshot is not { } snapshot ||
-                !Matches(calculation, Origin(work.RunId, input), input, WorkflowFormulaAdapter.MapSnapshot(snapshot)) ||
-                !await MatchesConfirmedInputAsync(calculation, work.RunId, snapshot, ct))
-            {
-                await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId,
-                    new(calculationId, "CalculationRegistrationInputMismatch",
-                        "保存的科学计算与冻结的登记输入不一致。"), ct);
-                return;
-            }
-
-            if (ArtifactIssue(calculation) is { } issue)
+            if (transitions.EvaluateRegistrationInput(input, observation) is { } issue)
             {
                 await runs.SaveCalculationOutcomeAsync(work, input.CalculationNodeId, issue, ct);
                 return;
             }
 
-            calculationIds.Add(calculationId);
+            calculationIds.Add(calculation!.CalculationId);
             if (calculation.Result?.Outputs is { } outputs)
-                steps.AddRange(outputs.Select(output => new WorkflowRegisteredStep(calculationId,
+                steps.AddRange(outputs.Select(output => new WorkflowRegisteredStep(calculation.CalculationId,
                     input.CalculationNodeId, output.StepNumber, output.VariableName)));
         }
 
@@ -214,16 +209,6 @@ internal sealed class WorkflowResultCoordinator(
         calculation.Workflow == origin && calculation.Input.ArtifactId == input.ScanOutput.ArtifactId &&
         calculation.Input.PathLengthMm == input.PathLengthMm && calculation.Config.ConfigId == input.ConfigId &&
         JsonSerializer.Serialize(calculation.Config) == JsonSerializer.Serialize(config);
-
-    private static WorkflowResultExecution? ArtifactIssue(CalculationExecution calculation) => calculation switch
-    {
-        { Result: not null } => null,
-        { ArtifactState: CalculationArtifactState.Missing } =>
-            new(calculation.CalculationId, "CalculationArtifactMissing", "已提交的正式产物当前丢失。"),
-        { ArtifactState: CalculationArtifactState.Corrupt } =>
-            new(calculation.CalculationId, "CalculationArtifactCorrupt", "正式产物未通过完整性校验。"),
-        _ => new(calculation.CalculationId, "CalculationArtifactNotFound", "此计算尚无可用正式产物。"),
-    };
 
     private static WorkflowCalculationOrigin Origin(Guid runId, WorkflowBoundCalculationInput input) =>
         new(runId, input.CalculationNodeId, input.ScanOutput.AcquisitionId,

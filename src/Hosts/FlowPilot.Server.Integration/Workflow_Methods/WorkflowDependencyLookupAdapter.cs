@@ -1,8 +1,9 @@
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
+using Microsoft.Extensions.Logging;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class WorkflowDependencyLookupAdapter(
     IMethodQueries methods,

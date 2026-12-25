@@ -1,7 +1,7 @@
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class WorkflowMethodReferenceReaderAdapter(IWorkflowRevisions workflows)
     : IWorkflowMethodReferenceReader
