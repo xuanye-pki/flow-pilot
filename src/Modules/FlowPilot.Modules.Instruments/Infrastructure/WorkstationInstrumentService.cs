@@ -1,13 +1,11 @@
+using FlowPilot.Modules.Instruments.Application;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Instruments.Domain;
 
 namespace FlowPilot.Modules.Instruments.Infrastructure;
 
-internal sealed record InstrumentProbeEvidence(
-    InstrumentConnectionTest Target, DeviceHardwareIdentity Identity, DateTime VerifiedAtUtc);
-
 internal sealed class WorkstationInstrumentService(
-    PostgresInstrumentRegistrationService registrations,
+    InstrumentRegistrationService registrations,
     IInstrumentRuntimeService runtime,
     IDeviceHostGateway host,
     IDeviceHostInstrumentTarget targetControl) : IWorkstationInstrumentService
@@ -130,9 +128,7 @@ internal sealed class WorkstationInstrumentService(
     public Task<InstrumentConnectionTestResult> TestConnectionAsync(InstrumentConnectionTest input, CancellationToken ct) =>
         WithSelectionAsync<InstrumentConnectionTestResult>(async current =>
         {
-            if (!PostgresInstrumentRegistrationService.ValidHost(input.Host) ||
-                input.Model is not (null or InstrumentRegistrationModels.Lambda35Peak) ||
-                input.Port is not (>= 1 and <= 65535) || input.DeviceSource is not ("physical" or "simulator"))
+            if (!InstrumentRegistrationPolicy.ValidateConnectionTest(input))
             {
                 return new(Code: "InvalidInstrumentDetails", Message: "Choose a device source and enter a valid host and TCP port.");
             }
@@ -165,13 +161,13 @@ internal sealed class WorkstationInstrumentService(
             ct.ThrowIfCancellationRequested();
             var target = input with { Host = input.Host!.Trim(), Model = input.Model ?? registered?.Model };
             var (identity, detail) = await targetControl.TestConnectionAsync(target.Host!, target.Port!.Value, CancellationToken.None);
-            if (identity is null || !PostgresInstrumentRegistrationService.ValidText(identity.Model) ||
-                !PostgresInstrumentRegistrationService.ValidText(identity.SerialNumber))
+            if (identity is null || !InstrumentRegistrationPolicy.ValidText(identity.Model) ||
+                !InstrumentRegistrationPolicy.ValidText(identity.SerialNumber))
             {
                 return new(Code: "InstrumentConnectionFailed", Message: detail ?? "DeviceHost did not return a valid instrument identity.");
             }
 
-            if (!MatchesRegisteredIdentity(registered, identity))
+            if (!InstrumentRegistrationPolicy.MatchesRegisteredIdentity(registered, identity))
             {
                 return new(Code: "InstrumentIdentityMismatch", Message: "The device does not match the registered protocol identity or serial number.");
             }
@@ -201,7 +197,7 @@ internal sealed class WorkstationInstrumentService(
             if (input.VerificationId is not null && (evidence is null || input.SerialNumber is not null ||
                 input.Model is not (InstrumentRegistrationModels.Lambda35Peak or InstrumentRegistrationModels.LegacyUnverified)))
             {
-                return VerificationRequired();
+                return InstrumentRegistrationPolicy.VerificationRequired();
             }
 
             var result = await registrations.RegisterAsync(input, evidence, ct);
@@ -256,7 +252,7 @@ internal sealed class WorkstationInstrumentService(
         {
             if (await registrations.FindAsync(instrumentId, ct) is not { ArchivedAtUtc: null } instrument)
             {
-                return new InstrumentRegistrationResult(null, "InstrumentNotFound", "The instrument registration does not exist.");
+                return InstrumentRegistrationPolicy.NotFound();
             }
 
             if (instrument.Model == InstrumentRegistrationModels.Lambda35Peak &&
@@ -265,14 +261,8 @@ internal sealed class WorkstationInstrumentService(
                 return new InstrumentRegistrationResult(null, "InvalidInstrumentDetails", "Lambda 35 Peak is a mid-range instrument.");
             }
 
-            if (current.ActiveInstrumentId == instrumentId &&
-                ((input.Host is not null && input.Host.Trim() != instrument.Host &&
-                  (instrument.Host is not null || host.GetSessionSnapshot().SelectedInstrumentId is not null)) ||
-                 (input.Port is not null && input.Port != instrument.Port &&
-                  (instrument.Port is not null || host.GetSessionSnapshot().SelectedInstrumentId is not null)) ||
-                 (input.IsEnabled == false && instrument.IsEnabled) ||
-                 (input.DeviceSource is not null && input.DeviceSource != instrument.DeviceSource) ||
-                 input.VerificationId is not null))
+            if (InstrumentRegistrationPolicy.RequiresDisconnectBeforeUpdate(
+                current, instrument, input, host.GetSessionSnapshot()))
             {
                 return new InstrumentRegistrationResult(null, "DisconnectInstrumentFirst",
                     "Disconnect the current instrument before changing its endpoint or disabling it.");
@@ -281,9 +271,10 @@ internal sealed class WorkstationInstrumentService(
             var evidence = FindEvidence(input.VerificationId,
                 new(input.Host?.Trim() ?? instrument.Host, input.Port ?? instrument.Port,
                     input.DeviceSource ?? instrument.DeviceSource, instrumentId, instrument.Model));
-            if (input.VerificationId is not null && (evidence is null || !MatchesRegisteredIdentity(instrument, evidence.Identity)))
+            if (input.VerificationId is not null &&
+                (evidence is null || !InstrumentRegistrationPolicy.MatchesRegisteredIdentity(instrument, evidence.Identity)))
             {
-                return VerificationRequired();
+                return InstrumentRegistrationPolicy.VerificationRequired();
             }
 
             var updated = await registrations.UpdateAsync(instrumentId, input, evidence, ct);
@@ -301,12 +292,6 @@ internal sealed class WorkstationInstrumentService(
         verificationId is { } id && _probeEvidence.TryGetValue(id, out var evidence) &&
         evidence.Target == target && DateTime.UtcNow - evidence.VerifiedAtUtc < ProbeValidity ? evidence : null;
 
-    private static bool MatchesRegisteredIdentity(RegisteredInstrument? registered, DeviceHardwareIdentity identity) =>
-        registered is null ||
-        registered is { SerialNumber: null, ProtocolModel: null or InstrumentRegistrationModels.LegacyUnverified } ||
-        (registered.ProtocolModel == identity.Model &&
-         (registered.SerialNumber is null || registered.SerialNumber == identity.SerialNumber));
-
     private void ConsumeEvidence(Guid? verificationId, InstrumentRegistrationResult result)
     {
         if (verificationId is { } id && result.Instrument is not null)
@@ -314,9 +299,6 @@ internal sealed class WorkstationInstrumentService(
             _probeEvidence.Remove(id);
         }
     }
-
-    private static InstrumentRegistrationResult VerificationRequired() =>
-        new(null, "InstrumentVerificationExpired", "Connection details have changed or verification has expired. Test the connection again.");
 
     public async Task<TResult> WithSelectionAsync<TResult>(
         Func<WorkstationInstrumentSelection, Task<TResult>> action, CancellationToken ct)
@@ -349,9 +331,7 @@ internal sealed class WorkstationInstrumentService(
         if (current.ActiveInstrumentId is { } currentId)
         {
             var currentRuntime = await runtime.GetRuntimeAsync(currentId, ct);
-            var hostHasResponsibility = session.ActiveOperationId is not null || session.PendingSpoolChunks > 0 ||
-                session.BlockingReasons?.Any(r => r.Code is HostBlockingReasonCode.UnconfirmedUnknownOperation or
-                    HostBlockingReasonCode.RecoveryConfirmationRequired) == true;
+            var hostHasResponsibility = InstrumentRegistrationPolicy.HostHasRecoveryResponsibility(session);
             if (currentRuntime is null || (hostHasResponsibility && session.SelectedInstrumentId is { } reportedId &&
                 reportedId != currentId))
             {
@@ -398,18 +378,13 @@ internal sealed class WorkstationInstrumentService(
     private async Task<InstrumentSelectionResult?> GetReleaseBlockAsync(string instrumentId, CancellationToken ct)
     {
         var current = await runtime.GetRuntimeAsync(instrumentId, ct);
-        if (current?.ActiveOperationId is { } active)
+        Guid? pendingOperationId = null;
+        if (current is null || (current.ActiveOperationId is null && (current.HasUnknownOperation || current.RequiresOperatorConfirmation)))
         {
-            return new("InstrumentReleaseBlocked", $"Operation '{active}' must settle before releasing the instrument.", active);
+            pendingOperationId = (await runtime.GetPendingConfirmationOperationsAsync(instrumentId, ct)).FirstOrDefault()?.OperationId;
         }
 
-        if (current is null || current.HasUnknownOperation || current.RequiresOperatorConfirmation)
-        {
-            var pending = (await runtime.GetPendingConfirmationOperationsAsync(instrumentId, ct)).FirstOrDefault();
-            return new("InstrumentReleaseBlocked", "Finish recovery for the current instrument before releasing it.", pending?.OperationId);
-        }
-
-        return null;
+        return InstrumentRegistrationPolicy.EvaluateReleaseBlock(current, pendingOperationId);
     }
 
     private async Task SaveAsync(WorkstationInstrumentSelection selection, CancellationToken ct)

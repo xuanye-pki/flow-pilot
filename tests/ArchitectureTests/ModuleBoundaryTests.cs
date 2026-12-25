@@ -163,6 +163,7 @@ public sealed class ModuleBoundaryTests
 
     public static TheoryData<string, bool> LayeredModules => new()
     {
+        { "Instruments", true },
         { "Methods", true },
         { "ScientificData", false },
         { "ScientificProcessing", true },
