@@ -13,7 +13,6 @@ import {
 import {
   isActiveAcquisitionState,
   isTerminalAcquisitionState,
-  normalizeAcquisitionState,
   type AcquisitionListResult,
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
@@ -459,7 +458,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     let disposed = false;
 
     const unsubAcq = realtime.onAcquisitionUpdated((evt) => {
-      const nextState = normalizeAcquisitionState(evt.stateName ?? evt.state);
+      const nextState = evt.state;
       const isSelected = selectedIdRef.current === evt.acquisitionId;
 
       if (isTerminalAcquisitionState(nextState)) {

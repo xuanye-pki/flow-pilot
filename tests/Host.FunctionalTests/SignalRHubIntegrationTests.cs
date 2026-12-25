@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 using FlowPilot.DeviceHost.Grpc;
 using FlowPilot.DeviceHost.Instrument;
@@ -39,7 +40,10 @@ namespace FlowPilot.Tests.Host;
 [Collection("Postgres")]
 public sealed class SignalRHubIntegrationTests : IAsyncLifetime
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private readonly string _tempDir = CreateTempDir();
     private readonly List<IAsyncDisposable> _asyncDisposables = [];
@@ -150,7 +154,8 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
         gateState.MarkStartupReconciled(requiresOperatorConfirmation: false);
 
         builder.Services.AddHealthChecks();
-        builder.Services.AddSignalR();
+        builder.Services.AddFlowPilotOpenApi();
+        builder.Services.AddFlowPilotSignalR();
         builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
         builder.Services.AddSingleton(gateState);
         builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(gateState, "inst-phoenix-1", sp, InstrumentTelemetryMapper.Map));
@@ -254,6 +259,10 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
             .WithUrl(new Uri(baseUri, "/hubs/acquisitions"), options =>
             {
                 options.Transports = HttpTransportType.WebSockets;
+            })
+            .AddJsonProtocol(options =>
+            {
+                options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
             })
             .Build();
         _asyncDisposables.Add(hubConnection);

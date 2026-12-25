@@ -463,9 +463,9 @@ describe('Workbench acquisition', () => {
       realtime.emitAcquisitionUpdated({
         acquisitionId: runningAcq.acquisitionId,
         instrumentId: 'inst-phoenix-1',
-        state: 2, // Running
+        state: 'Running',
         stateName: 'Running',
-        coverageState: 1, // Partial
+        coverageState: 'Partial',
         coverageStateName: 'Partial',
         receivedPointCount: 3,
         expectedPointCount: 26,
@@ -503,9 +503,9 @@ describe('Workbench acquisition', () => {
       realtime.emitAcquisitionUpdated({
         acquisitionId: interruptedAcq.acquisitionId,
         instrumentId: 'inst-phoenix-1',
-        state: 5, // Interrupted
+        state: 'Interrupted',
         stateName: 'Interrupted',
-        coverageState: 1,
+        coverageState: 'Partial',
         coverageStateName: 'Partial',
         receivedPointCount: 3,
         expectedPointCount: 26,
