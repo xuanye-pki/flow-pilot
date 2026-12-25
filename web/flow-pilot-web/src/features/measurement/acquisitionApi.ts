@@ -6,14 +6,11 @@ import {
 } from '../../infrastructure/http/client';
 import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments';
 import {
-  normalizeAcquisitionState,
-  normalizeCoverageState,
   type AcquisitionListResult,
   type AcquisitionMethodCheckResult,
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
-  type RawAcquisitionRecord,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
 import type {
@@ -36,14 +33,6 @@ export interface FlowPilotApiClient {
   checkMethodRevision?(methodRevisionId: string, instrumentId?: string): Promise<AcquisitionMethodCheckResult>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
   rebuildInstrumentSession(payload?: RebuildInstrumentSessionPayload): Promise<RebuildInstrumentSessionResult>;
-}
-
-function mapAcquisitionRecord(raw: RawAcquisitionRecord): AcquisitionRecord {
-  return {
-    ...raw,
-    state: normalizeAcquisitionState(raw.state),
-    coverageState: normalizeCoverageState(raw.coverageState),
-  };
 }
 
 export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch): FlowPilotApiClient {
@@ -73,7 +62,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       const raw = requireData(data);
       return {
         totalCount: raw.totalCount,
-        items: raw.items.map(mapAcquisitionRecord),
+        items: raw.items,
       };
     },
 
@@ -81,7 +70,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       const { data } = await http.GET('/api/acquisitions/{id}', {
         params: { path: { id } },
       });
-      return mapAcquisitionRecord(requireData(data));
+      return requireData(data);
     },
 
     async getAcquisitionByIdempotencyKey(idempotencyKey: string): Promise<AcquisitionRecord | null> {
@@ -89,7 +78,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
         const { data } = await http.GET('/api/acquisitions/by-idempotency-key', {
           params: { query: { idempotencyKey } },
         });
-        return mapAcquisitionRecord(requireData(data));
+        return requireData(data);
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           return null;
@@ -121,7 +110,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
 
     async startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord> {
       const { data } = await http.POST('/api/acquisitions', { body: payload });
-      return mapAcquisitionRecord(requireData(data));
+      return requireData(data);
     },
 
     async checkMethodRevision(

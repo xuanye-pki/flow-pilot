@@ -112,7 +112,7 @@ using (singleInstanceLock)
 
     builder.Services.AddHealthChecks();
     builder.Services.AddFlowPilotOpenApi();
-    builder.Services.AddSignalR();
+    builder.Services.AddFlowPilotSignalR();
     builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
     builder.Services.AddMeasurementModule();
     builder.Services.AddMethodsModule();
