@@ -19,7 +19,6 @@ using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
-using FlowPilot.Modules.ScientificProcessing.Infrastructure;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server;
@@ -2736,13 +2735,13 @@ public sealed class WorkflowRunApiTests
             builder.Services.AddSamplesPersistence(settings.ConnectionString, _samplesSchema);
             builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.Integration.WorkflowSampleInputStoreAdapter>();
             settings.SearchPath = _processingSchema;
-            builder.Services.AddScientificCalculations(settings.ConnectionString);
             if (executorUnavailable)
             {
-                var processing = settings.ConnectionString;
-                builder.Services.AddSingleton<IScientificCalculations>(sp => new PostgresScientificCalculations(processing,
-                    sp.GetRequiredService<ICalculationSpectrumSource>(), sp.GetRequiredService<ICalculationArtifactStore>(),
-                    new SequentialPipeline([])));
+                builder.Services.AddScientificCalculationsWithoutProcessors(settings.ConnectionString);
+            }
+            else
+            {
+                builder.Services.AddScientificCalculations(settings.ConnectionString);
             }
             settings.SearchPath = _scientificDataSchema;
             builder.Services.AddCalculationArtifactStorage(settings.ConnectionString);

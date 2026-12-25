@@ -2,8 +2,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 
-namespace FlowPilot.Tests.Architecture;
-
+namespace FlowPilot.Tests.Architecture
+{
 public sealed class IntegrationBoundaryTests
 {
     private static readonly string[] AllBusinessModules =
@@ -112,6 +112,74 @@ public sealed class IntegrationBoundaryTests
 
         AssertAdapterOnlyUsesPublicModuleContracts("FlowPilot.Server.Integration");
     }
+
+    [Fact]
+    public void R7_ServerIntegrationIlMethodBodiesOnlyUsePublicModuleContractsAndNoDatabaseOrAspNetCore()
+    {
+        var integrationAssembly = Assembly.Load("FlowPilot.Server.Integration");
+        var violations = EndpointIsolationTests.FindForbiddenTypeReferences(
+            integrationAssembly,
+            namespacePrefix: null,
+            GetServerIntegrationViolationReason,
+            requireTargetTypes: true);
+
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void R7_Negative_DetectsForbiddenDatabaseAspNetCoreAndNonContractCallsInServerIntegration()
+    {
+        var violations = EndpointIsolationTests.FindForbiddenTypeReferences(
+            typeof(IntegrationBoundaryTests).Assembly,
+            "FlowPilot.Tests.Architecture.Fixtures.BadIntegration",
+            GetServerIntegrationViolationReason,
+            requireTargetTypes: true);
+
+        Assert.Contains(violations, v => v.Contains("CallsNpgsql", StringComparison.Ordinal) && v.Contains("Npgsql.", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("CallsDapper", StringComparison.Ordinal) && v.Contains("Dapper.", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("CallsAspNetCore", StringComparison.Ordinal) && v.Contains("Microsoft.AspNetCore.", StringComparison.Ordinal));
+
+        var nonContractType = Assembly.Load("FlowPilot.Modules.Workflow")
+            .GetType("FlowPilot.Modules.Workflow.Domain.WorkflowScanTransitions", throwOnError: true)!;
+        var contractType = typeof(FlowPilot.Modules.Workflow.Contracts.IWorkflowScanTransitions);
+        var moduleType = typeof(FlowPilot.Modules.Workflow.WorkflowModule);
+
+        Assert.NotNull(GetServerIntegrationViolationReason(nonContractType));
+        Assert.Null(GetServerIntegrationViolationReason(contractType));
+        Assert.Null(GetServerIntegrationViolationReason(moduleType));
+    }
+
+    private static string? GetServerIntegrationViolationReason(Type type)
+    {
+        if (type.Namespace is not null &&
+            (IsInNamespace(type.Namespace, "Npgsql") ||
+             IsInNamespace(type.Namespace, "Dapper") ||
+             IsInNamespace(type.Namespace, "Microsoft.AspNetCore")))
+        {
+            return $"forbidden infrastructure namespace '{type.Namespace}'";
+        }
+
+        var assemblyName = type.Assembly.GetName().Name;
+        if (assemblyName is null || !assemblyName.StartsWith("FlowPilot.Modules.", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var moduleShortName = assemblyName["FlowPilot.Modules.".Length..];
+        var normalizedNs = type.Namespace ?? string.Empty;
+        var isContract = normalizedNs == $"{assemblyName}.Contracts" ||
+                         normalizedNs.StartsWith($"{assemblyName}.Contracts.", StringComparison.Ordinal);
+        var isRegistration = normalizedNs == assemblyName &&
+                             string.Equals(type.Name, $"{moduleShortName}Module", StringComparison.Ordinal);
+
+        return type.IsPublic && (isContract || isRegistration)
+            ? null
+            : $"non-contract module type in '{assemblyName}'";
+    }
+
+    private static bool IsInNamespace(string actualNamespace, string targetNamespace) =>
+        string.Equals(actualNamespace, targetNamespace, StringComparison.Ordinal) ||
+        actualNamespace.StartsWith(targetNamespace + ".", StringComparison.Ordinal);
 
     [Fact]
     public void ServerIntegrationUsesModulePairSubdirectoriesAndServerRootHasNoAdaptersOrCoordinators()
@@ -260,7 +328,7 @@ public sealed class IntegrationBoundaryTests
         "Reporting",
     };
 
-    private static string FindRepositoryRoot()
+    internal static string FindRepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
@@ -276,7 +344,7 @@ public sealed class IntegrationBoundaryTests
         throw new InvalidOperationException("Unable to locate repository root containing FlowPilot.sln.");
     }
 
-    private static bool IsBuildArtifactPath(string path)
+    internal static bool IsBuildArtifactPath(string path)
     {
         var normalized = path.Replace('\\', '/');
         return normalized.Contains("/bin/", StringComparison.OrdinalIgnoreCase) ||
@@ -431,5 +499,24 @@ public sealed class IntegrationBoundaryTests
             violations.Add(
                 $"{adapterAssemblyName} must only reference public Contracts or {{Module}}Module registration types from {assemblyName}, but referenced '{fullName}'.");
         }
+    }
+}
+}
+
+namespace FlowPilot.Tests.Architecture.Fixtures.BadIntegration
+{
+    internal sealed class CallsNpgsql
+    {
+        public string Create() => new Npgsql.NpgsqlConnectionStringBuilder().ConnectionString;
+    }
+
+    internal sealed class CallsDapper
+    {
+        public object Create() => new Dapper.DynamicParameters();
+    }
+
+    internal sealed class CallsAspNetCore
+    {
+        public int Status() => new Microsoft.AspNetCore.Http.DefaultHttpContext().Response.StatusCode;
     }
 }

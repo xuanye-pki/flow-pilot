@@ -50,13 +50,38 @@ public sealed class EndpointIsolationTests
     internal static List<string> FindForbiddenTypeReferences(
         Assembly assembly,
         string namespacePrefix,
-        string[] forbiddenNamespacePrefixes)
-    {
-        var targetTypes = assembly.GetTypes()
-            .Where(type => IsInNamespace(GetEnclosingRootType(type).Namespace, namespacePrefix))
-            .ToArray();
+        string[] forbiddenNamespacePrefixes) =>
+        FindForbiddenTypeReferences(
+            assembly,
+            namespacePrefix,
+            type =>
+            {
+                if (type.Namespace is null)
+                {
+                    return null;
+                }
 
-        Assert.NotEmpty(targetTypes);
+                var forbidden = forbiddenNamespacePrefixes.FirstOrDefault(ns => IsInNamespace(type.Namespace, ns));
+                return forbidden is null ? null : $"forbidden namespace '{forbidden}'";
+            },
+            requireTargetTypes: true);
+
+    internal static List<string> FindForbiddenTypeReferences(
+        Assembly assembly,
+        string? namespacePrefix,
+        Func<Type, string?> getViolationReason,
+        bool requireTargetTypes)
+    {
+        var targetTypes = namespacePrefix is null
+            ? assembly.GetTypes()
+            : assembly.GetTypes()
+                .Where(type => IsInNamespace(GetEnclosingRootType(type).Namespace, namespacePrefix))
+                .ToArray();
+
+        if (requireTargetTypes)
+        {
+            Assert.NotEmpty(targetTypes);
+        }
 
         var violations = new List<string>();
         const BindingFlags DeclaredMembers = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static |
@@ -96,15 +121,10 @@ public sealed class EndpointIsolationTests
 
             void RecordIfForbidden(Type candidate, string memberName)
             {
-                if (candidate.Namespace is null)
+                var reason = getViolationReason(candidate);
+                if (reason is not null)
                 {
-                    return;
-                }
-
-                var forbidden = forbiddenNamespacePrefixes.FirstOrDefault(ns => IsInNamespace(candidate.Namespace, ns));
-                if (forbidden is not null)
-                {
-                    violations.Add($"{rootType.FullName} ({type.FullName}.{memberName}) -> {candidate.FullName} (forbidden namespace '{forbidden}')");
+                    violations.Add($"{rootType.FullName} ({type.FullName}.{memberName}) -> {candidate.FullName} ({reason})");
                 }
             }
 
