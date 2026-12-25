@@ -108,7 +108,8 @@ using (singleInstanceLock)
     builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
         gateState,
         defaultInstrumentId,
-        sp));
+        sp,
+        InstrumentTelemetryMapper.Map));
 
     builder.Services.AddHealthChecks();
     builder.Services.AddFlowPilotOpenApi();

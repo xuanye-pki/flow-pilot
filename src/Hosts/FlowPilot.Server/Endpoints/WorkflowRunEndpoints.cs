@@ -3,6 +3,7 @@ using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
+using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Mvc;
 using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 

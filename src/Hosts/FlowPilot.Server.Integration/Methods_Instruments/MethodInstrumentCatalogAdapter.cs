@@ -1,7 +1,7 @@
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Methods.Contracts;
 
-namespace FlowPilot.Server;
+namespace FlowPilot.Server.Integration;
 
 internal sealed class MethodInstrumentCatalogAdapter : IMethodInstrumentCatalog
 {

@@ -24,6 +24,7 @@ using FlowPilot.Modules.Workflow;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server;
 using FlowPilot.Server.Endpoints;
+using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -2729,11 +2730,11 @@ public sealed class WorkflowRunApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
                 new TestWorkflowDependencyLookup(enableResults ? sp.GetRequiredService<IScientificCalculations>() : null));
-            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.Integration.WorkflowFormulaAdapter>();
             builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
             settings.SearchPath = _samplesSchema;
             builder.Services.AddSamplesPersistence(settings.ConnectionString, _samplesSchema);
-            builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.WorkflowSampleInputStoreAdapter>();
+            builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.Integration.WorkflowSampleInputStoreAdapter>();
             settings.SearchPath = _processingSchema;
             builder.Services.AddScientificCalculations(settings.ConnectionString);
             if (executorUnavailable)
@@ -2767,7 +2768,9 @@ public sealed class WorkflowRunApiTests
                 }, allowDevelopmentUnverifiedWindowsPublication: true);
                 builder.Services.AddHostedService(sp => new WorkflowResultCoordinator(
                     sp.GetRequiredService<FlowPilot.Modules.Workflow.Contracts.IWorkflowRuns>(),
-                    sp.GetRequiredService<IScientificCalculations>(), sp.GetRequiredService<ILogger<WorkflowResultCoordinator>>()));
+                    sp.GetRequiredService<IScientificCalculations>(),
+                    sp.GetRequiredService<IWorkflowResultTransitions>(),
+                    sp.GetRequiredService<ILogger<WorkflowResultCoordinator>>()));
                 if (enableRecovery)
                 {
                     builder.Services.AddHostedService<ScientificCalculationRecovery>();
