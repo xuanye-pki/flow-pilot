@@ -59,7 +59,7 @@ internal static partial class SpectralFilters
         var signalUnit = PreviewSignalUnit(yUnit);
         if (xUnit != "nm" || reference.XUnit != xUnit || signalUnit is null || PreviewSignalUnit(reference.YUnit) != signalUnit)
             throw new PreviewParameterException("PreviewReferenceUnitMismatch", "The reference must have the same wavelength and signal units as the current spectrum.");
-        if (input.Count < 2 || reference.Points.Count is < 2 or > SpectralFilterPreview.MaxInputPoints ||
+        if (input.Count < 2 || reference.Points.Count is < 2 or > ISpectralFilterPreview.MaxInputPoints ||
             reference.Points.Any(p => !double.IsFinite(p.X) || p.Y is not { } y || !double.IsFinite(y)) ||
             !Monotonic(input) || !Monotonic(reference.Points))
             throw new PreviewParameterException("PreviewReferenceCoordinates", "Both spectra require at least two finite, unique, ordered coordinates.");

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
+using FlowPilot.Modules.ScientificData.Infrastructure.SpFormat;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FlowPilot.Tests.ScientificData;

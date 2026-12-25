@@ -117,6 +117,7 @@ using (singleInstanceLock)
     builder.Services.AddMeasurementModule();
     builder.Services.AddMethodsModule();
     builder.Services.AddScientificDataModule();
+    builder.Services.AddScientificProcessingModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
     var storageOptions = string.IsNullOrWhiteSpace(connectionString)

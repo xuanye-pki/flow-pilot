@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using FlowPilot.Modules.ScientificProcessing.Domain;
 
 namespace FlowPilot.Modules.ScientificProcessing.Contracts;
 
@@ -29,23 +28,21 @@ public sealed record SpectralPreviewPeakTable(Guid StepId, SpectralPreviewOutput
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? YSignificantFigures = null);
 
 /// <summary>Non-persisting method-editor preview, not a formal calculation or an acquisition.</summary>
-public static class SpectralFilterPreview
+public interface ISpectralFilterPreview
 {
-    public const int MaxInputPoints = 20_000;
+    const int MaxInputPoints = 20_000;
 
-    public static bool IsTransformStep(string type) => type is "ConvertX" or "ConvertY" or "Interpolate" or "PeakTable";
-    public static int MaxParameters(string type) => type == "PeakTable" ? 13 : 8;
-    public static SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
+    static bool IsTransformStep(string type) => type is "ConvertX" or "ConvertY" or "Interpolate" or "PeakTable";
+    static int MaxParameters(string type) => type == "PeakTable" ? 13 : 8;
+
+    SpectralPreviewResult Calculate(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId = null, CancellationToken ct = default,
         string? xUnit = null, string? yUnit = null,
-        IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null, string? verifiedDatasetName = null) =>
-        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
+        IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput>? references = null, string? verifiedDatasetName = null);
 
     /// <summary>Version 1 opt-in for a recorded-spectrum editor preview only.</summary>
-    public static SpectralPreviewResult CalculateWithPeakThresholdPair(IReadOnlyList<SpectralPreviewPoint> input,
+    SpectralPreviewResult CalculateWithPeakThresholdPair(IReadOnlyList<SpectralPreviewPoint> input,
         IReadOnlyList<SpectralPreviewStep> steps, Guid? throughStepId, CancellationToken ct,
         string xUnit, string yUnit, IReadOnlyDictionary<Guid, SpectralPreviewReferenceInput> references,
-        string? verifiedDatasetName) =>
-        SpectralFilters.Preview(input, steps, throughStepId, ct, xUnit, yUnit, references, verifiedDatasetName,
-            allowPeakThresholdPair: true);
+        string? verifiedDatasetName);
 }

@@ -80,42 +80,71 @@ public sealed class ModuleBoundaryTests
             path.Contains("FlowPilot.S0Probe", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Theory]
-    [InlineData(
-        "FlowPilot.Modules.Methods.Domain",
-        new[]
-        {
-            "FlowPilot.Modules.Methods.Application",
-            "FlowPilot.Modules.Methods.Infrastructure",
-            "Dapper",
-            "Npgsql",
-            "Microsoft.AspNetCore",
-        })]
-    [InlineData(
-        "FlowPilot.Modules.Methods.Application",
-        new[]
-        {
-            "FlowPilot.Modules.Methods.Infrastructure",
-            "Dapper",
-            "Npgsql",
-            "Microsoft.AspNetCore",
-        })]
-    [InlineData(
-        "FlowPilot.Modules.Methods.Contracts",
-        new[]
-        {
-            "FlowPilot.Modules.Methods.Domain",
-            "FlowPilot.Modules.Methods.Application",
-            "FlowPilot.Modules.Methods.Infrastructure",
-        })]
-    public void MethodsLayersEnforceInwardStructuralDependencies(string layerNamespace, string[] forbiddenNamespaces)
+    public static TheoryData<string, bool> LayeredModules => new()
     {
-        var assembly = Assembly.Load("FlowPilot.Modules.Methods");
+        { "Methods", true },
+        { "ScientificData", false },
+        { "ScientificProcessing", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(LayeredModules))]
+    public void LayeredModulesEnforceInwardStructuralDependencies(string moduleName, bool requireApplicationLayer)
+    {
+        var moduleNamespace = $"FlowPilot.Modules.{moduleName}";
+        var assembly = Assembly.Load(moduleNamespace);
+
+        AssertLayerDependencies(
+            assembly,
+            $"{moduleNamespace}.Contracts",
+            [
+                $"{moduleNamespace}.Domain",
+                $"{moduleNamespace}.Application",
+                $"{moduleNamespace}.Infrastructure",
+                "Dapper",
+                "Npgsql",
+                "Microsoft.AspNetCore",
+            ],
+            requireTypes: true);
+
+        AssertLayerDependencies(
+            assembly,
+            $"{moduleNamespace}.Domain",
+            [
+                $"{moduleNamespace}.Application",
+                $"{moduleNamespace}.Infrastructure",
+                "Dapper",
+                "Npgsql",
+                "Microsoft.AspNetCore",
+            ],
+            requireTypes: true);
+
+        AssertLayerDependencies(
+            assembly,
+            $"{moduleNamespace}.Application",
+            [
+                $"{moduleNamespace}.Infrastructure",
+                "Dapper",
+                "Npgsql",
+                "Microsoft.AspNetCore",
+            ],
+            requireTypes: requireApplicationLayer);
+    }
+
+    private static void AssertLayerDependencies(
+        Assembly assembly,
+        string layerNamespace,
+        string[] forbiddenNamespaces,
+        bool requireTypes)
+    {
         var layerTypes = assembly.GetTypes()
             .Where(type => IsInNamespace(type.Namespace, layerNamespace))
             .ToArray();
 
-        Assert.NotEmpty(layerTypes);
+        if (requireTypes)
+        {
+            Assert.NotEmpty(layerTypes);
+        }
 
         // Structural/signature reflection intentionally does not scan IL method bodies for static calls.
         var violations = new List<string>();

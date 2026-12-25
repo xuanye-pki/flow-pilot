@@ -10,6 +10,7 @@ using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Server;
 using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
@@ -967,6 +968,7 @@ public sealed partial class MethodAcquisitionEndToEndTests
         builder.Services.AddSingleton<IWindowsDurabilityProbe, TestVerifiedWindowsDurabilityProbe>();
         builder.Services.AddScientificDataManagedStorage(new ManagedStorageOptions { ConnectionString = connectionString, StorageRoot = storageRoot });
         builder.Services.AddMethodsModule();
+        builder.Services.AddScientificProcessingModule();
         builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
         builder.Services.AddMethodsPersistence(connectionString);
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();

@@ -1,9 +1,11 @@
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class FormulaValidationTests
 {
+    private static readonly IFormulaValidationService FormulaValidation = new FormulaValidationService();
     [Theory]
     [InlineData("YVal(419)", "NotSampled", "419")]
     [InlineData("YVal([S], 420 + 1)", "NotSampled", "420 + 1")]

@@ -1,9 +1,11 @@
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationTrigPreviewTests
 {
+    private static readonly IMethodEquationPreview MethodEquationPreview = new MethodEquationPreviewService();
     // Spectrum UV 95cca4f equationEngine.ts maps these names to JS Math; these are independent known numeric vectors.
     [Theory]
     [InlineData("Sin(Pi()/2)", 1d)]

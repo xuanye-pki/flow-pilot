@@ -1,9 +1,11 @@
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationPreviewTests
 {
+    private static readonly IMethodEquationPreview MethodEquationPreview = new MethodEquationPreviewService();
     [Theory]
     [InlineData("2 + 3 * -4", -10d)]
     [InlineData("(2+3)*4/2", 10d)]

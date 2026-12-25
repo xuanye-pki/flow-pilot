@@ -6,8 +6,10 @@ using Npgsql;
 namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class PostgresScientificCalculations(string connectionString, ICalculationSpectrumSource spectra,
-    ICalculationArtifactStore artifacts, SequentialPipeline pipeline) : IScientificCalculations
+    ICalculationArtifactStore artifacts, SequentialPipeline pipeline,
+    ICalculationEvidenceVerifier? evidenceVerifier = null) : IScientificCalculations
 {
+    private readonly ICalculationEvidenceVerifier _evidenceVerifier = evidenceVerifier ?? new CalculationEvidenceVerifier();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int RetryBudget = 5;
     private readonly string claimConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
@@ -274,13 +276,13 @@ internal sealed class PostgresScientificCalculations(string connectionString, IC
             FROM calculation_executions WHERE request_key = @Key;
             """, new { Key = key }, cancellationToken: ct)));
 
-    private static CalculationResult DecodeResult(CalculationExecution execution, byte[] content)
+    private CalculationResult DecodeResult(CalculationExecution execution, byte[] content)
     {
         var result = JsonSerializer.Deserialize<CalculationResult>(content, Json);
         if (result is not { Readings: not null, ScalarValues: not null } ||
             (execution.Provenance is { } recorded && (result.Provenance?.AttemptId != recorded.AttemptId ||
-                !CalculationEvidence.MatchesVersionBasis(execution, recorded))) ||
-            (result.Provenance is { } provenance && !CalculationEvidence.MatchesVersionBasis(execution, provenance)) ||
+                !_evidenceVerifier.MatchesVersionBasis(execution, recorded))) ||
+            (result.Provenance is { } provenance && !_evidenceVerifier.MatchesVersionBasis(execution, provenance)) ||
             (execution.Config.Spectrum is null ? result.Unit is null : !MatchesOutputs(execution.Config, result)))
         {
             throw new InvalidDataException("已提交的科学计算产物无法读取。");

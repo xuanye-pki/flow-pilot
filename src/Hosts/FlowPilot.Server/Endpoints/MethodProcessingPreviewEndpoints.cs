@@ -23,7 +23,7 @@ internal static class MethodProcessingPreviewEndpoints
     private static async Task<IResult> CalculateAsync(
         MethodProcessingPreviewRequest request,
         [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
-        HttpContext context, IServiceProvider services, CancellationToken ct)
+        HttpContext context, IServiceProvider services, [FromServices] ISpectralFilterPreview spectralFilterPreview, CancellationToken ct)
     {
         var hasPeakThresholdPair = request.Steps?.Any(step => step?.Parameters is { } parameters &&
             (parameters.ContainsKey(MethodPeakThresholdPair.AbsorbanceKey) ||
@@ -38,7 +38,7 @@ internal static class MethodProcessingPreviewEndpoints
         if (request.AcquisitionId == Guid.Empty || request.Steps is null || request.Steps.Count is 0 or > 64 ||
             request.Steps.Any(step => step?.Type is null || step.Type.Length is 0 or > 32 ||
                 step.DependsOn is null || step.DependsOn.Count > 64 || step.Parameters is null || step.Parameters.Count >
-                    (hasPeakThresholdPair && step.Type == "PeakTable" ? 15 : SpectralFilterPreview.MaxParameters(step.Type)) ||
+                    (hasPeakThresholdPair && step.Type == "PeakTable" ? 15 : ISpectralFilterPreview.MaxParameters(step.Type)) ||
                 step.Parameters.Any(pair => pair.Key.Length > 32 || pair.Value is null || pair.Value.Length > 100)))
             return Results.BadRequest(new ApiErrorResponse("PreviewRequestInvalid", "Select a recorded spectrum and a valid processing chain."));
 
@@ -48,7 +48,7 @@ internal static class MethodProcessingPreviewEndpoints
         if (recorded is null)
             return Results.NotFound(new ApiErrorResponse("PreviewSpectrumNotFound", "The recorded spectrum was not found."));
         if (recorded.State != AcquisitionState.Completed || recorded.CoverageState != SpectrumCoverageState.Full ||
-            recorded.ArtifactId is not { } artifact || recorded.ReceivedPointCount is 0 or > SpectralFilterPreview.MaxInputPoints)
+            recorded.ArtifactId is not { } artifact || recorded.ReceivedPointCount is 0 or > ISpectralFilterPreview.MaxInputPoints)
             return IncompleteSpectrum();
 
         var steps = request.Steps.Select(step => new SpectralPreviewStep(step.Id, step.Type, step.Enabled,
@@ -57,7 +57,7 @@ internal static class MethodProcessingPreviewEndpoints
         if (request.ThroughStepId is null || steps.Any(step => step.Id == request.ThroughStepId))
             foreach (var step in steps)
             {
-                if (step.Enabled && SpectralFilterPreview.IsTransformStep(step.Type)) usesTransforms = true;
+                if (step.Enabled && ISpectralFilterPreview.IsTransformStep(step.Type)) usesTransforms = true;
                 if (step.Id == request.ThroughStepId) break;
             }
 
@@ -131,9 +131,9 @@ internal static class MethodProcessingPreviewEndpoints
         }
         var verifiedDatasetName = usesTransforms ? SpDSetNames.Spectrum : null;
         var result = hasPeakThresholdPair
-            ? SpectralFilterPreview.CalculateWithPeakThresholdPair(raw, steps, request.ThroughStepId, ct,
+            ? spectralFilterPreview.CalculateWithPeakThresholdPair(raw, steps, request.ThroughStepId, ct,
                 xUnit, yUnit, references, verifiedDatasetName)
-            : SpectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
+            : spectralFilterPreview.Calculate(raw, steps, request.ThroughStepId, ct, xUnit, yUnit, references, verifiedDatasetName);
         if (hasPeakThresholdPair)
         {
             context.Response.Headers[MethodPeakThresholdPair.HeaderName] = MethodPeakThresholdPair.VersionToken;
@@ -162,7 +162,7 @@ internal static class MethodProcessingPreviewEndpoints
         if (recorded.ArtifactId != pin.ArtifactId)
             return ReferenceIssue("PreviewReferenceChanged", "The pinned acquisition no longer identifies this artifact.");
         if (recorded.State != AcquisitionState.Completed || recorded.CoverageState != SpectrumCoverageState.Full ||
-            recorded.OperationId is null || recorded.ReceivedPointCount is < 2 or > SpectralFilterPreview.MaxInputPoints)
+            recorded.OperationId is null || recorded.ReceivedPointCount is < 2 or > ISpectralFilterPreview.MaxInputPoints)
             return ReferenceIssue("PreviewReferenceIncomplete", "The reference must be a complete saved spectrum of 2–20,000 points.");
 
         var artifact = await storage.GetArtifactAsync(pin.ArtifactId, ct);

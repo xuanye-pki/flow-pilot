@@ -15,20 +15,18 @@ public sealed record EquationFunctionCapability(
 }
 
 /// <summary>Versioned offline numeric method preview; never a Workflow V1 or runtime result.</summary>
-public static class MethodEquationPreview
+public interface IMethodEquationPreview
 {
-    public const string Version = "equation-numeric-preview/4";
-    public const int MaxRowsPerOperand = 128;
+    const string Version = "equation-numeric-preview/4";
+    const int MaxRowsPerOperand = 128;
 
-    public static IReadOnlyList<EquationFunctionCapability> Functions => Domain.NumericEquationCatalog.Functions;
+    IReadOnlyList<EquationFunctionCapability> Functions { get; }
 
-    public static bool IsValidSyntax(string formula) => Domain.NumericMethodEquation.IsValidSyntax(formula);
+    bool IsValidSyntax(string formula);
 
-    public static EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs) =>
-        Domain.NumericMethodEquation.Evaluate(formula, inputs);
+    EquationPreviewResult Evaluate(string formula, IReadOnlyList<EquationPreviewInput> inputs);
 
     /// <summary>Calculates from one caller-supplied test spectrum. No acquisition or persistence.</summary>
-    public static EquationPreviewResult EvaluateSpectrum(string formula, string operandName, string yUnit,
-        IReadOnlyList<SpectralPreviewPoint> points, bool preferDiscreteWavelengths = false) =>
-        Domain.NumericMethodEquation.EvaluateGeometry(formula, operandName, "Spectrum", new("nm", yUnit, points), preferDiscreteWavelengths);
+    EquationPreviewResult EvaluateSpectrum(string formula, string operandName, string yUnit,
+        IReadOnlyList<SpectralPreviewPoint> points, bool preferDiscreteWavelengths = false);
 }

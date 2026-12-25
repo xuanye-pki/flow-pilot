@@ -5,6 +5,7 @@ namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class SequentialPipelineTests
 {
+    private static readonly ICalculationEvidenceVerifier EvidenceVerifier = new CalculationEvidenceVerifier();
     private readonly SequentialPipeline pipeline = new([new ExpressionProcessor(new FunctionRegistry([]))]);
 
     [Fact]
@@ -35,8 +36,8 @@ public sealed class SequentialPipelineTests
         var id = Guid.NewGuid();
         var execution = new CalculationExecution(id, null, null, spectrum.Input, config, "Completed");
         var evidence = SequentialPipeline.Current.Prepare(id, config)(spectrum).Provenance!;
-        Assert.True(CalculationEvidence.MatchesVersionBasis(execution, evidence));
-        Assert.False(CalculationEvidence.MatchesVersionBasis(execution,
+        Assert.True(EvidenceVerifier.MatchesVersionBasis(execution, evidence));
+        Assert.False(EvidenceVerifier.MatchesVersionBasis(execution,
             evidence with { Steps = [evidence.Steps[1], evidence.Steps[0]] }));
     }
 

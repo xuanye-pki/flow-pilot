@@ -1,9 +1,11 @@
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class MethodEquationSeriesPreviewTests
 {
+    private static readonly IMethodEquationPreview MethodEquationPreview = new MethodEquationPreviewService();
     [Fact]
     public void YvalReturnsTheTypedNumericPositionInFrozenEq703()
     {

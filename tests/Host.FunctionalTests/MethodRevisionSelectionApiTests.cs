@@ -1070,6 +1070,7 @@ public sealed class MethodRevisionSelectionApiTests
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Services.AddMethodsModule();
+            builder.Services.AddScientificProcessingModule();
             builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
             builder.Services.AddMethodsPersistence(settings.ConnectionString);
             _app = builder.Build();

@@ -158,13 +158,13 @@ internal sealed class WorkflowDependencyLookupAdapter(
     }
 }
 
-internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
+internal sealed class WorkflowFormulaAdapter(IFormulaValidationService formulaValidation) : IWorkflowFormulaValidator
 {
     public void RequireExecutable(WorkflowProcessingConfigSnapshot snapshot)
     {
         try
         {
-            FormulaValidation.RequireSupportedSnapshot(MapSnapshot(snapshot));
+            formulaValidation.RequireSupportedSnapshot(MapSnapshot(snapshot));
         }
         catch (CalculationRequestException ex)
         {
@@ -217,7 +217,7 @@ internal sealed class WorkflowFormulaAdapter : IWorkflowFormulaValidator
     {
         var spectrum = scan is null ? null : new FormulaSpectrum(scan.StartNm, scan.EndNm, scan.IntervalNm,
             scan.MeasurementMode == WavelengthScanMethodConstants.AbsorbanceMode ? "Abs" : scan.ResultUnit);
-        var analysis = FormulaValidation.Analyze(formula.SpectrumName,
+        var analysis = formulaValidation.Analyze(formula.SpectrumName,
             formula.NumericVariables.Select(v => v.Name).ToArray(),
             formula.Steps.Select(s => new FormulaStep(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(), spectrum);
         var issues = analysis.Issues.Select(i => new WorkflowIssue(i.Code, i.Message, nodeId, StepNumber: i.StepNumber,

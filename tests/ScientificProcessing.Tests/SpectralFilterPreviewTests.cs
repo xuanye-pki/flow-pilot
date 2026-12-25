@@ -1,10 +1,12 @@
 using System.Text.Json;
+using FlowPilot.Modules.ScientificProcessing.Application;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 
 namespace FlowPilot.Tests.ScientificProcessing;
 
 public sealed class SpectralFilterPreviewTests
 {
+    private static readonly ISpectralFilterPreview SpectralFilterPreview = new SpectralFilterPreviewService();
     private static readonly Fixture Cases = JsonSerializer.Deserialize<Fixture>(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "spectral-filter-preview.json")),
         new JsonSerializerOptions(JsonSerializerDefaults.Web))!;

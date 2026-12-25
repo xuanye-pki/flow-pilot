@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.ScientificProcessing;
 using System.Text.Json.Serialization.Metadata;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Methods.Contracts;
@@ -156,6 +157,7 @@ public static class OpenApiSetup
         builder.Logging.ClearProviders();
         configureWebHost?.Invoke(builder.WebHost);
         builder.Services.AddSingleton<RuntimeGateState>();
+        builder.Services.AddScientificProcessingModule();
         builder.Services.AddServerDeviceHostAdapter();
         builder.Services.AddFlowPilotOpenApi();
 

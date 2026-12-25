@@ -66,17 +66,19 @@ internal static class WorkflowFormulaTraceEndpoints
 
     private static async Task<IResult> GetRunAsync(Guid runId, string nodeId, [FromServices] IWorkflowRuns runs,
         [FromServices] IWorkflowRevisions revisions, [FromServices] IScientificCalculations calculations,
+        [FromServices] ICalculationEvidenceVerifier evidenceVerifier,
         CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         return run is null
             ? NotFound("WorkflowRunNotFound", "未找到工作流运行。")
-            : await ReadRunTraceAsync(run, nodeId, revisions, calculations, ct);
+            : await ReadRunTraceAsync(run, nodeId, revisions, calculations, evidenceVerifier, ct);
     }
 
     private static async Task<IResult> GetResultAsync(Guid runId, Guid calculationId, int stepNumber,
         [FromServices] IWorkflowRuns runs, [FromServices] IWorkflowRevisions revisions,
-        [FromServices] IScientificCalculations calculations, CancellationToken ct)
+        [FromServices] IScientificCalculations calculations,
+        [FromServices] ICalculationEvidenceVerifier evidenceVerifier, CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is not { Status: WorkflowRunStatus.Completed })
@@ -92,14 +94,15 @@ internal static class WorkflowFormulaTraceEndpoints
         var matches = steps.Where(step => step.CalculationId == calculationId && step.StepNumber == stepNumber).ToArray();
         return matches switch
         {
-            [var registered] => await ReadRunTraceAsync(run, registered.CalculationNodeId, revisions, calculations, ct, registered),
+            [var registered] => await ReadRunTraceAsync(run, registered.CalculationNodeId, revisions, calculations, evidenceVerifier, ct, registered),
             [] => ResultNotFound(),
             _ => MissingEvidence(),
         };
     }
 
     private static async Task<IResult> ReadRunTraceAsync(WorkflowRun run, string nodeId, IWorkflowRevisions revisions,
-        IScientificCalculations calculations, CancellationToken ct, WorkflowRegisteredStep? registered = null)
+        IScientificCalculations calculations, ICalculationEvidenceVerifier evidenceVerifier, CancellationToken ct,
+        WorkflowRegisteredStep? registered = null)
     {
         var revision = await revisions.GetRevisionAsync(run.Revision.RevisionId, ct);
         if (revision is null)
@@ -133,7 +136,7 @@ internal static class WorkflowFormulaTraceEndpoints
             return MissingEvidence();
         var provenance = calculation.Provenance;
         if ((calculation.Status == "Completed" || node?.Status == "Completed") && provenance is null ||
-            provenance is not null && !CalculationEvidence.MatchesVersionBasis(calculation, provenance))
+            provenance is not null && !evidenceVerifier.MatchesVersionBasis(calculation, provenance))
             return MissingEvidence();
 
         return Results.Ok(new WorkflowExecutionFormulaTrace(trace, node?.Status ?? calculation.Status, actualInputs,

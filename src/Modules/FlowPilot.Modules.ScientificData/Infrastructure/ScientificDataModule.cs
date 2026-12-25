@@ -1,5 +1,6 @@
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
+using FlowPilot.Modules.ScientificData.Infrastructure.SpFormat;
 using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -9,6 +10,8 @@ namespace FlowPilot.Modules.ScientificData;
 
 public static class ScientificDataModule
 {
+    public static ISpSpectrumCodec CreateSpSpectrumCodec() => new SpSpectrumCodec();
+
     public static IServiceCollection AddScientificDataModule(this IServiceCollection services)
     {
         services.TryAddSingleton<ISpSpectrumCodec, SpSpectrumCodec>();

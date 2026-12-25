@@ -235,7 +235,7 @@ internal static class SpectralTransforms
     {
         if (!Enum.IsDefined(input.XUnit) || !Enum.IsDefined(input.YUnit))
             return new("PreviewUnsupportedTransformUnit", "Preview requires supported wavelength and ordinate units.");
-        if (input.Points.Count < minPoints || input.Points.Count > SpectralFilterPreview.MaxInputPoints ||
+        if (input.Points.Count < minPoints || input.Points.Count > ISpectralFilterPreview.MaxInputPoints ||
             input.Points.Any(p => !double.IsFinite(p.X) || p.X <= 0 || p.Y is not { } y || !double.IsFinite(y)))
             return new("PreviewInvalidTransformInput", $"Preview requires {minPoints}–20000 complete, finite points at positive coordinates.");
         var ascending = input.Points[0].X < input.Points[^1].X;
