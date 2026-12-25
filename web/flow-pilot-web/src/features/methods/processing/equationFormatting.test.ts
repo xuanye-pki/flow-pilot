@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { colors } from '../../../shared/tokens/designTokens';
+import { EQUATION_OPERATORS } from './equationCatalogMeta';
 import {
   defaultEquationCondition,
   defaultEquationResult,
@@ -102,5 +103,13 @@ describe('equationFormatting', () => {
       color: 'default',
       decimalSetting: { mode: 'DecimalPlace', significantFigure: 4, decimalPlace: 4 },
     });
+  });
+
+  it('marks all 16 Equation operators as publish-supported without numeric-preview-only labels', () => {
+    expect(EQUATION_OPERATORS).toHaveLength(16);
+    for (const op of EQUATION_OPERATORS) {
+      expect(op.publishSupported).toBe(true);
+      expect(op.description).not.toMatch(/numeric preview only/i);
+    }
   });
 });

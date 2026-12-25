@@ -9,9 +9,11 @@ import { FormField, FormInput } from '../../../shared/ui/form';
 import type { RecordedSpectrumPreviewPorts, ReferencePin } from './RecordedSpectrumPreview';
 import { ReferenceSpectrumDialog } from './ReferenceSpectrumDialog';
 
+import { isUnaryArithmeticOperator } from './processingChains';
+
 export const referenceFields = ['referenceAcquisitionId', 'referenceArtifactId', 'referenceFormatId', 'referenceSha256'] as const;
 export const referenceRequired = (type: string, parameters: Record<string, string>) =>
-  type === 'Difference' || (type === 'Arithmetic' && parameters.operand === 'Reference');
+  type === 'Difference' || (type === 'Arithmetic' && !isUnaryArithmeticOperator(parameters.operator) && parameters.operand === 'Reference');
 
 export function ProcessingReferenceField({ params, ports, onPin, error }: {
   params: Record<string, string>;

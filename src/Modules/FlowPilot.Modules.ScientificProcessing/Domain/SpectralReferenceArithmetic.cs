@@ -8,6 +8,33 @@ internal static partial class SpectralFilters
     // and equationEngine.ts (reference interpolation). These are preview rules only.
     private const double ReferenceEndpointEpsilon = 0.000001;
 
+    private static bool IsUnaryArithmeticOperator(IReadOnlyDictionary<string, string> parameters) =>
+        parameters.GetValueOrDefault("operator") is "log" or "ln" or "sqr" or "sqrt";
+
+    private static double[] ArithmeticUnary(double[] values, IReadOnlyDictionary<string, string> parameters)
+    {
+        var op = parameters.GetValueOrDefault("operator");
+        return values.Select(y =>
+        {
+            var result = op switch
+            {
+                "log" when y > 0 => Math.Log10(y),
+                "log" => throw new PreviewParameterException("PreviewInvalidArithmeticDomain",
+                    "log requires strictly positive input values; values are not clipped."),
+                "ln" when y > 0 => Math.Log(y),
+                "ln" => throw new PreviewParameterException("PreviewInvalidArithmeticDomain",
+                    "ln requires strictly positive input values; values are not clipped."),
+                "sqr" => y * y,
+                "sqrt" when y >= 0 => Math.Sqrt(y),
+                "sqrt" => throw new PreviewParameterException("PreviewInvalidArithmeticDomain",
+                    "sqrt requires non-negative input values; values are not clipped."),
+                _ => throw new PreviewParameterException("PreviewUnsupportedOperator",
+                    "This operation has no verified preview output units."),
+            };
+            return PreviewRound(result, 5);
+        }).ToArray();
+    }
+
     private static double[] ArithmeticConstant(double[] values, IReadOnlyDictionary<string, string> parameters)
     {
         var op = ArithmeticOperator(parameters, reference: false);

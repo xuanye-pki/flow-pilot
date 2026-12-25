@@ -29,6 +29,7 @@ import {
   CONVERT_Y_TARGETS,
   DISCRETE_FILTER_WIDTHS,
   ORDINATE_UNIT_LABELS,
+  isUnaryArithmeticOperator,
   type ProcessingAxisRange,
   type ProcessingStep,
 } from './processingChains';
@@ -55,6 +56,10 @@ const arithmeticOperators = [
   { value: '-', label: '− (Subtract)' },
   { value: '*', label: '× (Multiply)' },
   { value: '/', label: '÷ (Divide)' },
+  { value: 'log', label: 'log₁₀(x)' },
+  { value: 'ln', label: 'ln(x)' },
+  { value: 'sqr', label: 'x² (Square)' },
+  { value: 'sqrt', label: '√x (Square Root)' },
 ];
 
 const peakPrecisionDigits = Array.from({ length: 16 }, (_, index) => ({ value: String(index), label: String(index) }));
@@ -296,18 +301,34 @@ export function ProcessingStepParams({
   }
 
   if (step.type === 'Arithmetic') {
-    const operand = params.operand ?? 'Constant';
-    const operators = operand === 'Reference'
-      ? arithmeticOperators.filter((item) => item.value === '+' || item.value === '-')
-      : arithmeticOperators;
     const currentOp = params.operator ?? '+';
+    const isUnary = isUnaryArithmeticOperator(currentOp);
+    const operand = params.operand ?? 'Constant';
+    const operators = !isUnary && operand === 'Reference'
+      ? arithmeticOperators.filter((item) => item.value === '+' || item.value === '-' || isUnaryArithmeticOperator(item.value))
+      : arithmeticOperators;
+    const handleOperatorChange = (val: string) => {
+      if (isUnaryArithmeticOperator(val)) {
+        const next: Record<string, string> = { ...params, operator: val };
+        delete next.operand;
+        delete next.value;
+        for (const key of referenceFields) delete next[key];
+        onEdit({ parameters: next });
+        return;
+      }
+      if (isUnary) {
+        onEdit({ parameters: { ...params, operator: val, operand: 'Constant', value: params.value || '0.1' } });
+        return;
+      }
+      setParam('operator', val);
+    };
     return (
       <Stack spacing={1.25}>
         <FormSelect
           label="Operator"
           value={currentOp}
           error={errorFor('operator')}
-          onChange={(val) => setParam('operator', val)}
+          onChange={handleOperatorChange}
           selectDisplayProps={{ 'data-processing-field': 'parameters.operator' }}
         >
           {operators.map((op) => <MenuItem key={op.value} value={op.value}>{op.label}</MenuItem>)}
@@ -315,37 +336,41 @@ export function ProcessingStepParams({
             <MenuItem value={currentOp} disabled>{currentOp} (unsupported)</MenuItem>
           )}
         </FormSelect>
-        <FormSegmented
-          label="Operand source"
-          value={operand}
-          error={errorFor('operand')}
-          options={[
-            { value: 'Constant', label: 'Constant' },
-            { value: 'Reference', label: 'Reference' },
-          ]}
-          onChange={(val) => setParam('operand', val)}
-        />
-        {operand !== 'Reference' ? (
-          <FormNumberInput
-            label="Constant"
-            value={params.value ?? '0.1'}
-            error={errorFor('value')}
-            onValueChange={(val) => setParam('value', val)}
-            htmlInputProps={{ maxLength: 100, 'data-processing-field': 'parameters.value' }}
-          />
-        ) : previewPorts ? (
-          <ProcessingReferenceField
-            key={step.id}
-            params={params}
-            ports={previewPorts}
-            error={fieldErrors[`${activePath}.parameters.referenceAcquisitionId`]}
-            onPin={(pin) => {
-              const next = { ...params };
-              for (const key of referenceFields) delete next[key];
-              onEdit({ parameters: { ...next, ...pin } });
-            }}
-          />
-        ) : null}
+        {!isUnary && (
+          <>
+            <FormSegmented
+              label="Operand source"
+              value={operand}
+              error={errorFor('operand')}
+              options={[
+                { value: 'Constant', label: 'Constant' },
+                { value: 'Reference', label: 'Reference' },
+              ]}
+              onChange={(val) => setParam('operand', val)}
+            />
+            {operand !== 'Reference' ? (
+              <FormNumberInput
+                label="Constant"
+                value={params.value ?? '0.1'}
+                error={errorFor('value')}
+                onValueChange={(val) => setParam('value', val)}
+                htmlInputProps={{ maxLength: 100, 'data-processing-field': 'parameters.value' }}
+              />
+            ) : previewPorts ? (
+              <ProcessingReferenceField
+                key={step.id}
+                params={params}
+                ports={previewPorts}
+                error={fieldErrors[`${activePath}.parameters.referenceAcquisitionId`]}
+                onPin={(pin) => {
+                  const next = { ...params };
+                  for (const key of referenceFields) delete next[key];
+                  onEdit({ parameters: { ...next, ...pin } });
+                }}
+              />
+            ) : null}
+          </>
+        )}
       </Stack>
     );
   }
@@ -437,7 +462,7 @@ export function ProcessingStepParams({
           <Typography variant="caption" color="text.secondary">
             Upstream ordinate: <strong>{ORDINATE_UNIT_LABELS[upstream.yUnit] ?? upstream.yUnit}</strong>
           </Typography>
-          <Tooltip title="Absorbance (A) and Transmittance (%T) convert between each other; Reflectance (%R) and log(1/R) convert between each other.">
+          <Tooltip title="Allowed target units depend on the physical ordinate entering this step (A/%T or %R/Kubelka-Munk (K-M)/log(1/R)).">
             <IconButton size="small" aria-label="About ordinate conversion compatibility" sx={{ p: 0.25, color: 'var(--wb-muted)' }}>
               <HelpCircle size={13} />
             </IconButton>

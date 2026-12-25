@@ -202,4 +202,81 @@ public sealed class MethodProcessingEquationContractTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<MethodEquationCondition>(
             """{"TargetVariable":"X","Operator":"=","Value1":"1","Value2":null,"TrueAction":{"ActionType":"None"},"FalseAction":{"ActionType":"None"},"Unexpected":1}"""));
     }
+
+    private static ScanMethodConfiguration ScanWithStep(MethodProcessingStep step) => new(
+        SchemaVersion: 1,
+        InstrumentModel: "Lambda 35 Peak",
+        Acquisition: new MpWavelengthScanParameters(
+            StartWavelengthNm: 600,
+            EndWavelengthNm: 400,
+            IntervalNm: 1.0,
+            ScanSpeedCode: 7,
+            MeasurementMode: "Absorbance",
+            SlitBandwidthNm: 2.0,
+            UvLampEnabled: true,
+            VisibleLampEnabled: true,
+            LampSwitchWavelengthNm: 340))
+    {
+        Processing = new MethodProcessingConfiguration(PreProcessChain: [step], PostProcessChain: []),
+    };
+
+    [Theory]
+    [InlineData("log")]
+    [InlineData("ln")]
+    [InlineData("sqr")]
+    [InlineData("sqrt")]
+    public void AcceptsUnaryArithmeticOperatorsWithoutRequiringReference(string op)
+    {
+        var step = new MethodProcessingStep(
+            Id: Guid.NewGuid(),
+            Type: "Arithmetic",
+            Enabled: true,
+            DependsOn: [],
+            Parameters: new Dictionary<string, string> { ["operator"] = op });
+
+        var issues = new List<MethodValidationIssue>();
+        MethodProcessingRules.Validate(ScanWithStep(step), issues);
+        Assert.Empty(issues);
+        Assert.False(MethodSpectrumReference.RequiresReference("Arithmetic",
+            new Dictionary<string, string> { ["operator"] = op, ["operand"] = "Reference" }));
+    }
+
+    [Fact]
+    public void RejectsUnknownArithmeticOperatorAndKeepsBinaryReferenceRequirement()
+    {
+        var step = new MethodProcessingStep(
+            Id: Guid.NewGuid(),
+            Type: "Arithmetic",
+            Enabled: true,
+            DependsOn: [],
+            Parameters: new Dictionary<string, string> { ["operator"] = "pow" });
+
+        var issues = new List<MethodValidationIssue>();
+        MethodProcessingRules.Validate(ScanWithStep(step), issues);
+        Assert.Contains(issues, i => i.Code == "InvalidProcessingParameters");
+
+        Assert.True(MethodSpectrumReference.RequiresReference("Arithmetic",
+            new Dictionary<string, string> { ["operator"] = "+", ["operand"] = "Reference" }));
+        Assert.True(MethodSpectrumReference.RequiresReference("Difference",
+            new Dictionary<string, string> { ["autoFactor"] = "true" }));
+    }
+
+    [Fact]
+    public void AcceptsKubelkaMunkConvertYAndRejectsUnknownUnit()
+    {
+        var kmStep = new MethodProcessingStep(
+            Id: Guid.NewGuid(),
+            Type: "ConvertY",
+            Enabled: true,
+            DependsOn: [],
+            Parameters: new Dictionary<string, string> { ["unit"] = "K-M" });
+        var kmIssues = new List<MethodValidationIssue>();
+        MethodProcessingRules.Validate(ScanWithStep(kmStep), kmIssues);
+        Assert.Empty(kmIssues);
+
+        var badStep = kmStep with { Parameters = new Dictionary<string, string> { ["unit"] = "Energy" } };
+        var badIssues = new List<MethodValidationIssue>();
+        MethodProcessingRules.Validate(ScanWithStep(badStep), badIssues);
+        Assert.Contains(badIssues, i => i.Code == "InvalidProcessingParameters");
+    }
 }

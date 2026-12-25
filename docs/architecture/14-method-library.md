@@ -45,6 +45,10 @@ Server 按型号和方法类型提供可用分区、参数定义、处理操作�
 
 表中处理能力来自当前 [MethodProcessingRules](../../src/Modules/FlowPilot.Modules.Methods/Domain/MethodProcessingRules.cs)，用于迁移回归，不代表硬件执行已验证。十种操作为 Smooth、Derivative、Normalize、Arithmetic、Difference、ConvertX、ConvertY、Interpolate、PeakTable、Equation。每链 0–64 步，保留顺序和步骤引用，不能把界面上的 “Processing” 一律解释为前处理。
 
+- `Arithmetic` 支持二元运算（`+`、`−`、`×`、`÷`，参考谱限 `+`/`−`）与一元运算（`log`、`ln`、`sqr`、`sqrt`）；一元运算无需操作数或参考谱，对超定义域输入直接拒绝而不静默裁切，且不与原始纵坐标叠加。
+- `ConvertY` 支持 `A ↔ %T` 与反射率族（`%R ↔ K-M`、`%R ↔ log(1/R)`）转换，严禁跨族转换或超定义域裁切；已记录采集预览入口仍仅接纳 `A` / `%T`。
+- `Equation` 发布语法门禁（`MethodEquationPreview.IsValidSyntax`）接纳全部 16 个运算符（含 `^`、比较与逻辑运算符 `And`/`Or`/`Not`）及引号参数；离线 CSV 几何预览仍保留其独立的语法与作用域边界。
+
 ### 配置组合
 
 | 分区 | 内容与边界 |

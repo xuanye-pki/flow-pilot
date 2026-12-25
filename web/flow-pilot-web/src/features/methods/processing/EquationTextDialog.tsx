@@ -343,8 +343,8 @@ export function EquationTextDialog({
               <Divider orientation="vertical" flexItem sx={{ mx: 0.25 }} />
               <Stack role="group" aria-label="Formula operators" direction="row" spacing={0.5}>
                 {operators.map(([token, label, opName]) => <Button key={token} variant="outlined" color="inherit" size="small"
-                  aria-label={opName} title={token === '^' ? 'Power (numeric preview only)' : opName} disabled={!available}
-                  sx={{ px: 0.5, minWidth: 25, fontFamily: 'var(--wb-mono-font)', borderStyle: token === '^' ? 'dashed' : 'solid' }}
+                  aria-label={opName} title={opName} disabled={!available}
+                  sx={{ px: 0.5, minWidth: 25, fontFamily: 'var(--wb-mono-font)' }}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => insertToken(token)}>{label}</Button>)}
               </Stack>
             </Stack>

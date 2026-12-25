@@ -5,8 +5,7 @@ export type EquationOperatorDef = {
   publishSupported: boolean;
 };
 
-// Matches NumericMethodEquation.Parser(formula, geometry: true) used by MethodEquationPreview.IsValidSyntax.
-// Operators with publishSupported: false are accepted only by offline numeric preview (geometry: false).
+// Matches MethodEquationPreview.IsValidSyntax (all 16 operators accepted by publish syntax gate).
 export const EQUATION_OPERATORS: readonly EquationOperatorDef[] = [
   { token: '(', display: '(', description: 'Open parenthesis', publishSupported: true },
   { token: ')', display: ')', description: 'Close parenthesis', publishSupported: true },
@@ -14,16 +13,16 @@ export const EQUATION_OPERATORS: readonly EquationOperatorDef[] = [
   { token: '-', display: '−', description: 'Subtraction', publishSupported: true },
   { token: '*', display: '×', description: 'Multiplication', publishSupported: true },
   { token: '/', display: '÷', description: 'Division', publishSupported: true },
-  { token: '^', display: '^', description: 'Exponentiation (numeric preview only)', publishSupported: false },
-  { token: '<>', display: '<>', description: 'Not equal to (numeric preview only)', publishSupported: false },
-  { token: '<=', display: '<=', description: 'Less than or equal to (numeric preview only)', publishSupported: false },
-  { token: '>=', display: '>=', description: 'Greater than or equal to (numeric preview only)', publishSupported: false },
-  { token: '<', display: '<', description: 'Less than (numeric preview only)', publishSupported: false },
-  { token: '>', display: '>', description: 'Greater than (numeric preview only)', publishSupported: false },
-  { token: '=', display: '=', description: 'Equal to (numeric preview only)', publishSupported: false },
-  { token: 'And', display: 'And', description: 'Logical AND (numeric preview only)', publishSupported: false },
-  { token: 'Or', display: 'Or', description: 'Logical OR (numeric preview only)', publishSupported: false },
-  { token: 'Not', display: 'Not', description: 'Logical NOT (numeric preview only)', publishSupported: false },
+  { token: '^', display: '^', description: 'Exponentiation', publishSupported: true },
+  { token: '<>', display: '<>', description: 'Not equal to', publishSupported: true },
+  { token: '<=', display: '<=', description: 'Less than or equal to', publishSupported: true },
+  { token: '>=', display: '>=', description: 'Greater than or equal to', publishSupported: true },
+  { token: '<', display: '<', description: 'Less than', publishSupported: true },
+  { token: '>', display: '>', description: 'Greater than', publishSupported: true },
+  { token: '=', display: '=', description: 'Equal to', publishSupported: true },
+  { token: 'And', display: 'And', description: 'Logical AND', publishSupported: true },
+  { token: 'Or', display: 'Or', description: 'Logical OR', publishSupported: true },
+  { token: 'Not', display: 'Not', description: 'Logical NOT', publishSupported: true },
 ];
 
 export type EquationFunctionMeta = {

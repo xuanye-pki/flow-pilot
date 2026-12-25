@@ -59,6 +59,7 @@ import {
   downstreamSteps,
   emptyProcessing,
   findDownstreamEquationReferences,
+  isUnaryArithmeticOperator,
   maxStepsPerChain,
   newProcessingStep,
   processingInputRange,
@@ -267,7 +268,11 @@ function stepSummary(step: ProcessingStep): string {
     return `${summary} · ${topCount ? `Top ${topCount}` : 'All features'}`;
   }
   if (step.type === 'Equation' && variableName) return variableName;
-  if (step.type === 'Arithmetic') return `Sample ${step.parameters.operator ?? '+'} ${step.parameters.operand === 'Reference' ? 'Reference' : value ?? '0.1'}`;
+  if (step.type === 'Arithmetic') {
+    const op = step.parameters.operator ?? '+';
+    if (isUnaryArithmeticOperator(op)) return `${op}(Sample)`;
+    return `Sample ${op} ${step.parameters.operand === 'Reference' ? 'Reference' : value ?? '0.1'}`;
+  }
   if (step.type === 'Difference') return `Reference · ${step.parameters.autoFactor === 'true' ? 'Auto factor' : `Scale ${step.parameters.factor ?? '1'}`}`;
   return Object.values(step.parameters).filter(Boolean).join(' · ') || (stepTypes[step.type as StepType]?.label ?? step.type);
 }

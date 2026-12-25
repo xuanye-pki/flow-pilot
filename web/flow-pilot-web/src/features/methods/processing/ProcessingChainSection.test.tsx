@@ -852,6 +852,7 @@ describe('synced processing and equation UI behaviors', () => {
     await user.click(screen.getByRole('combobox', { name: 'Y unit' }));
     expect(screen.getByRole('option', { name: 'Absorbance (A)' })).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('option', { name: 'Transmittance (%T)' })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: 'Kubelka-Munk (K-M)' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('option', { name: 'Reflectance (%R)' })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('option', { name: 'log(1/R)' })).toHaveAttribute('aria-disabled', 'true');
   });
@@ -884,5 +885,34 @@ describe('synced processing and equation UI behaviors', () => {
     await user.click(within(screen.getByRole('option', { name: /^1\. Equation/ })).getByRole('button', { name: /Actions for/ }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     expect(await screen.findByRole('dialog', { name: 'Delete referenced step?' })).toBeVisible();
+  });
+
+  it('supports unary Arithmetic operators (hiding operand/constant) and restores binary defaults', async () => {
+    const user = userEvent.setup();
+    const arith = newProcessingStep('Arithmetic', []);
+    const onChange = vi.fn<(val: ProcessingConfiguration) => void>();
+    function View() {
+      const [value, setValue] = useState<ProcessingConfiguration>({ preProcessChain: [arith], postProcessChain: [] });
+      return <ProcessingChainSection methodType="Scan" chain="preProcessChain" label="Processing"
+        value={value} onChange={(next) => { setValue(next); onChange(next); }} fieldErrors={{}} />;
+    }
+    render(<View />);
+    expect(screen.getByRole('group', { name: 'Operand source' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Constant' })).toBeVisible();
+
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: '√x (Square Root)' }));
+    expect(screen.queryByRole('group', { name: 'Operand source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Constant' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /^1\. Arithmetic/ })).toHaveTextContent('sqrt(Sample)');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual({ operator: 'sqrt' });
+
+    await user.click(screen.getByRole('combobox', { name: 'Operator' }));
+    await user.click(screen.getByRole('option', { name: '+ (Add)' }));
+    expect(screen.getByRole('group', { name: 'Operand source' })).toBeVisible();
+    expect(screen.getByRole('textbox', { name: 'Constant' })).toHaveValue('0.1');
+    expect(onChange.mock.lastCall?.[0].preProcessChain[0].parameters).toEqual({
+      operator: '+', operand: 'Constant', value: '0.1',
+    });
   });
 });

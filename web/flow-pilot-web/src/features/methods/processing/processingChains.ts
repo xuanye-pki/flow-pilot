@@ -66,14 +66,22 @@ export const ORDINATE_UNIT_LABELS: Readonly<Record<string, string>> = {
   A: 'Absorbance (A)',
   '%T': 'Transmittance (%T)',
   '%R': 'Reflectance (%R)',
+  'K-M': 'Kubelka-Munk (K-M)',
   'log(1/R)': 'log(1/R)',
 };
 
-export const CONVERT_Y_TARGETS = ['A', '%T', '%R', 'log(1/R)'] as const;
+export const UNARY_ARITHMETIC_OPERATORS = ['log', 'ln', 'sqr', 'sqrt'] as const;
+
+export function isUnaryArithmeticOperator(op?: string): boolean {
+  return op === 'log' || op === 'ln' || op === 'sqr' || op === 'sqrt';
+}
+
+export const CONVERT_Y_TARGETS = ['A', '%T', 'K-M', '%R', 'log(1/R)'] as const;
 export const CONVERT_Y_ALLOWED_FROM: Readonly<Record<string, readonly string[]>> = {
   A: ['A', '%T'],
   '%T': ['A', '%T'],
-  '%R': ['%R', 'log(1/R)'],
+  '%R': ['K-M', '%R', 'log(1/R)'],
+  'K-M': ['K-M', '%R'],
   'log(1/R)': ['%R', 'log(1/R)'],
 };
 
@@ -179,9 +187,11 @@ export const stepTypes = {
     { key: 'manualVal', label: 'Manual zero position', initial: '', visible: (params: Record<string, string>) => params.zeroPoint === 'Manualzero' },
   ] },
   Arithmetic: { label: 'Arithmetic', group: 'Spectral Transforms', parameters: [
-    { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/'] },
-    { key: 'operand', label: 'Operand source', initial: 'Constant', options: ['Constant', 'Reference'] },
-    { key: 'value', label: 'Constant', initial: '0.1', visible: params => params.operand !== 'Reference' },
+    { key: 'operator', label: 'Operator', initial: '+', options: ['+', '-', '*', '/', 'log', 'ln', 'sqr', 'sqrt'] },
+    { key: 'operand', label: 'Operand source', initial: 'Constant', options: ['Constant', 'Reference'],
+      visible: params => !isUnaryArithmeticOperator(params.operator) },
+    { key: 'value', label: 'Constant', initial: '0.1',
+      visible: params => !isUnaryArithmeticOperator(params.operator) && params.operand !== 'Reference' },
   ] },
   Difference: { label: 'Difference', group: 'Spectral Transforms', parameters: [
     { key: 'autoFactor', label: 'Auto factor', initial: 'false', options: ['false', 'true'] },
@@ -192,7 +202,7 @@ export const stepTypes = {
     { ...delta, label: 'Target unit interval', initial: '100' },
   ] },
   ConvertY: { label: 'Convert Y', group: 'Spectral Transforms', parameters: [
-    { key: 'unit', label: 'Y unit', initial: '%T', options: ['A', '%T', '%R', 'log(1/R)'] },
+    { key: 'unit', label: 'Y unit', initial: '%T', options: ['A', '%T', 'K-M', '%R', 'log(1/R)'] },
   ] },
   Interpolate: { label: 'Interpolate', group: 'Spectral Transforms', parameters: [
     { key: 'start', label: 'Start', initial: '' },

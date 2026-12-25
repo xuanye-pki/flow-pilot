@@ -129,6 +129,14 @@ internal static partial class SpectralFilters
                             yValues = Normalize(input, yValues, parameters, xMin, xMax);
                             break;
                         case "Arithmetic" or "Difference":
+                            if (step.Type == "Arithmetic" && IsUnaryArithmeticOperator(parameters))
+                            {
+                                CheckKeys(parameters, "operator", "operand", "value", "referenceAcquisitionId", "referenceArtifactId",
+                                    "referenceFormatId", "referenceSha256");
+                                yValues = ArithmeticUnary(yValues, parameters);
+                                canOverlay = false;
+                                break;
+                            }
                             if (step.Type == "Arithmetic" && Choice(parameters, "operand", "Constant", "Reference") == "Constant")
                             {
                                 CheckKeys(parameters, "operator", "operand", "value", "referenceAcquisitionId", "referenceArtifactId",
