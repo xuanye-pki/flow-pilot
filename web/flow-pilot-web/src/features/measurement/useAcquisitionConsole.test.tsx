@@ -490,4 +490,87 @@ describe('useAcquisitionConsole TanStack Query boundary', () => {
       totalCount: 1,
     });
   });
+
+  it('uses authoritative instrumentId without hardcoded fallback and sends localized stop reason', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+    const rebuildInstrumentSession = vi.fn(async () => ({
+      accepted: true,
+      succeeded: true,
+      connectionSessionId: 'cs-2',
+      connectionGeneration: 2,
+      instrumentLinkState: 'CONNECTED',
+      detail: null,
+    }));
+    const stopAcquisition = vi.fn(async (_id: string, _reason?: string) => undefined);
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeStatus('inst-lab-42')),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(),
+      getSpectrum: vi.fn(),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(),
+      stopAcquisition,
+      rebuildInstrumentSession,
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.systemStatus?.instrumentId).toBe('inst-lab-42');
+    });
+
+    await act(async () => {
+      await result.current.handleRebuildInstrumentSession('Check');
+      await result.current.handleStopScan('acq-9');
+    });
+
+    expect(rebuildInstrumentSession).toHaveBeenCalledWith({
+      instrumentId: 'inst-lab-42',
+      reason: 'Check',
+    });
+    expect(stopAcquisition).toHaveBeenCalledWith('acq-9', expect.any(String));
+    expect(stopAcquisition.mock.calls[0]?.[1]).not.toBe('Operator clicked Stop in Workbench');
+  });
+
+  it('omits instrumentId on rebuild when system status has not loaded yet', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+    const rebuildInstrumentSession = vi.fn(async () => ({
+      accepted: true,
+      succeeded: true,
+      connectionSessionId: 'cs-2',
+      connectionGeneration: 2,
+      instrumentLinkState: 'CONNECTED',
+      detail: null,
+    }));
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [], totalCount: 0 })),
+      getAcquisition: vi.fn(),
+      getSpectrum: vi.fn(),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession,
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await act(async () => {
+      await result.current.handleRebuildInstrumentSession('Recover');
+    });
+
+    expect(rebuildInstrumentSession).toHaveBeenCalledWith({ reason: 'Recover' });
+  });
 });

@@ -36,17 +36,17 @@ export function MethodLibraryActionDialog({ action, api, folders, checkSession, 
           if (m.libraryVersion == null) throw new Error(t('library.commandError'));
           return { methodId: m.methodId, expectedLibraryVersion: m.libraryVersion };
         });
-        if (!api.moveMethods || !targets.length) throw new Error(t('library.commandError'));
+        if (!targets.length) throw new Error(t('library.commandError'));
         await api.moveMethods({ targets, folderId });
       } else {
         const { methodId, libraryVersion } = action.method;
         if (libraryVersion == null) throw new Error(t('library.commandError'));
-        if (deleting && api.deleteUnpublished) {
+        if (deleting) {
           if (await checkSession?.(methodId) !== 'clean') throw new Error(t('library.finishEdit'));
           await api.deleteUnpublished(methodId, libraryVersion);
-        } else if (!deleting && api.restoreMethod) {
+        } else {
           await api.restoreMethod(methodId, { name: name.trim(), folderId, expectedLibraryVersion: libraryVersion });
-        } else throw new Error(t('library.commandError'));
+        }
       }
       onDone();
     } catch (failure) {

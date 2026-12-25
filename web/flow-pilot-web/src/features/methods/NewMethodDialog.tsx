@@ -40,13 +40,11 @@ export function NewMethodDialog({
   const [model, setModel] = useState<typeof newMethodModels[number]>(nativeScanModel);
   const capabilityQuery = useQuery({
     queryKey: ['methods', 'capabilities'],
-    queryFn: () => api.methodCapabilities!(),
-    enabled: Boolean(api.methodCapabilities),
+    queryFn: () => api.methodCapabilities(),
     staleTime: Infinity,
   });
-  const supports = (type: string, target: string = model) => api.methodCapabilities
-    ? Boolean(capabilityQuery.data?.some(item => item.instrumentModel === target && item.methodType === type))
-    : type !== 'ThermalDenaturation' || supportsOfflineThermal(target);
+  const supports = (type: string, target: string = model) =>
+    Boolean(capabilityQuery.data?.some(item => item.instrumentModel === target && item.methodType === type));
   const [source, setSource] = useState<WavelengthScanMethodSummary | undefined>(initialSource);
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourcePage, setSourcePage] = useState(0);
@@ -68,8 +66,8 @@ export function NewMethodDialog({
 
   const cloneList = useQuery({
     queryKey: ['methods', 'list', 'clone-sources', queryText, sourcePage],
-    queryFn: () => api.browseLibrary!({ Query: queryText || undefined, Page: sourcePage, PageSize: cloneSourcePageSize }),
-    enabled: mode === 'clone' && !!api.browseLibrary,
+    queryFn: () => api.browseLibrary({ Query: queryText || undefined, Page: sourcePage, PageSize: cloneSourcePageSize }),
+    enabled: mode === 'clone',
   });
   const sourceTotal = cloneList.isSuccess ? cloneList.data.totalCount : undefined;
   const lastSourcePage = sourceTotal === undefined ? undefined : Math.max(0, Math.ceil(sourceTotal / cloneSourcePageSize) - 1);
