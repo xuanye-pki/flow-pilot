@@ -1,5 +1,4 @@
 using System.Data.Common;
-using FlowPilot.Modules.Instruments.Domain;
 
 namespace FlowPilot.Modules.Instruments.Contracts;
 
@@ -62,8 +61,38 @@ public sealed record InstrumentRuntimeSnapshot(
 
     public bool CanSubmitConfirmation(
         DeviceHostSessionSnapshot hostSession,
-        bool processRequiresOperatorConfirmation = false) =>
-        InstrumentGatePolicy.CanSubmitConfirmation(this, hostSession, processRequiresOperatorConfirmation);
+        bool processRequiresOperatorConfirmation = false)
+    {
+        ArgumentNullException.ThrowIfNull(hostSession);
+
+        var requiresConfirmation = RequiresOperatorConfirmation || processRequiresOperatorConfirmation;
+        var hasUnknownOp = HasUnknownOperation;
+        var dualStreamConnected = hostSession.ControlStreamConnected && hostSession.SpectrumStreamConnected;
+        var hostConnectedAndIdle =
+            hostSession.InstrumentLinkState == InstrumentLinkState.Connected &&
+            string.Equals(hostSession.InstrumentState, "Idle", StringComparison.OrdinalIgnoreCase);
+        var needsConfirmation =
+            !string.Equals(GateState, InstrumentGateStates.Open, StringComparison.Ordinal) ||
+            requiresConfirmation ||
+            hasUnknownOp;
+
+        return dualStreamConnected &&
+               hostConnectedAndIdle &&
+               !hostSession.RecoveryRevocationPending &&
+               hostSession.BlockingReasons?.Any(reason => !reason.AllowsRecoveryConfirmation) != true &&
+               !hostSession.RequiresReconciliation &&
+               hostSession.PendingSpoolChunks == 0 &&
+               string.IsNullOrWhiteSpace(hostSession.ActiveOperationId) &&
+               !string.Equals(GateState, InstrumentGateStates.BlockedCommunication, StringComparison.Ordinal) &&
+               !string.Equals(GateState, InstrumentGateStates.BlockedReconciling, StringComparison.Ordinal) &&
+               ActiveOperationId is null &&
+               needsConfirmation &&
+               (requiresConfirmation ||
+                hasUnknownOp ||
+                hostSession.RequiresOperatorConfirmation ||
+                string.Equals(GateState, InstrumentGateStates.BlockedOperatorConfirmation, StringComparison.Ordinal) ||
+                string.Equals(GateState, InstrumentGateStates.BlockedUnknownOperation, StringComparison.Ordinal));
+    }
 }
 
 public sealed record InstrumentOperationRecord(
