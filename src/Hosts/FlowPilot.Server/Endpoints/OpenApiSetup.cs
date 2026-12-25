@@ -2,11 +2,13 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlowPilot.Modules.ScientificProcessing;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using FlowPilot.HostRuntime;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
+using FlowPilot.Server.Hubs;
 using Microsoft.OpenApi;
 
 namespace FlowPilot.Server.Endpoints;
@@ -24,6 +26,10 @@ public static class OpenApiSetup
         {
             var json = options.SerializerOptions;
             json.AllowOutOfOrderMetadataProperties = true;
+            if (!json.Converters.OfType<JsonStringEnumConverter>().Any())
+            {
+                json.Converters.Add(new JsonStringEnumConverter());
+            }
             var resolver = json.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver();
             json.TypeInfoResolver = resolver.WithAddedModifier(typeInfo =>
             {
@@ -35,11 +41,59 @@ public static class OpenApiSetup
         });
         services.AddOpenApi(options =>
         {
-            options.AddDocumentTransformer((document, _, _) =>
+            options.AddDocumentTransformer(async (document, context, ct) =>
             {
                 document.Info.Title = "Flow Pilot Application API";
                 document.Info.Version = "v1";
                 document.Servers?.Clear();
+
+                document.Components ??= new OpenApiComponents();
+                document.Components.Schemas ??= new Dictionary<string, IOpenApiSchema>(StringComparer.Ordinal);
+                Type[] hubEventTypes =
+                [
+                    typeof(AcquisitionUpdatedHubEvent),
+                    typeof(SpectrumChunkStagedHubEvent),
+                    typeof(SystemStatusChangedHubEvent),
+                    typeof(InstrumentTelemetryUpdatedHubEvent),
+                ];
+                foreach (var eventType in hubEventTypes)
+                {
+                    document.Components.Schemas[eventType.Name] = await context.GetOrCreateSchemaAsync(eventType, null, ct);
+                }
+
+                // Document transformers run after component-reference hoisting; link nested Hub event fields
+                // to the shared component schemas and preserve nullable telemetry on the generated contract.
+                if (document.Components.Schemas.TryGetValue(nameof(AcquisitionUpdatedHubEvent), out var updatedSchema) &&
+                    updatedSchema.Properties is { } updatedProps)
+                {
+                    if (document.Components.Schemas.ContainsKey(nameof(FlowPilot.Modules.Measurement.Contracts.AcquisitionState)))
+                        updatedProps["state"] = new OpenApiSchemaReference(nameof(FlowPilot.Modules.Measurement.Contracts.AcquisitionState), document);
+                    if (document.Components.Schemas.ContainsKey(nameof(FlowPilot.Modules.Measurement.Contracts.SpectrumCoverageState)))
+                        updatedProps["coverageState"] = new OpenApiSchemaReference(nameof(FlowPilot.Modules.Measurement.Contracts.SpectrumCoverageState), document);
+                }
+
+                if (document.Components.Schemas.TryGetValue(nameof(SpectrumChunkStagedHubEvent), out var chunkSchema) &&
+                    chunkSchema.Properties?.TryGetValue("points", out var pointsSchema) == true &&
+                    pointsSchema is OpenApiSchema pointsArray &&
+                    document.Components.Schemas.ContainsKey(nameof(SpectrumPointJsonDto)))
+                {
+                    pointsArray.Items = new OpenApiSchemaReference(nameof(SpectrumPointJsonDto), document);
+                }
+
+                if (document.Components.Schemas.TryGetValue(nameof(InstrumentTelemetryUpdatedHubEvent), out var telemetryEventSchema) &&
+                    telemetryEventSchema.Properties is { } telemetryEventProps &&
+                    document.Components.Schemas.ContainsKey(nameof(InstrumentTelemetryDto)))
+                {
+                    telemetryEventProps["telemetry"] = new OpenApiSchema
+                    {
+                        OneOf =
+                        [
+                            new OpenApiSchema { Type = JsonSchemaType.Null },
+                            new OpenApiSchemaReference(nameof(InstrumentTelemetryDto), document),
+                        ],
+                    };
+                }
+
                 if (document.Paths is not null)
                 {
                     foreach (var pathItem in document.Paths.Values)
@@ -76,7 +130,6 @@ public static class OpenApiSetup
                         }
                     }
                 }
-                return Task.CompletedTask;
             });
 
             options.AddSchemaTransformer(async (schema, context, ct) =>

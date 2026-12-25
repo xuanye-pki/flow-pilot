@@ -357,9 +357,9 @@ describe('useAcquisitionConsole TanStack Query boundary', () => {
       realtime.emitAcquisitionUpdated({
         acquisitionId: 'acq-unselected',
         instrumentId: 'inst-phoenix-1',
-        state: 4, // Completed (contradicts HTTP Failed!)
+        state: 'Completed', // contradicts HTTP Failed!
         stateName: 'Completed',
-        coverageState: 2, // Full (contradicts HTTP Partial!)
+        coverageState: 'Full', // contradicts HTTP Partial!
         coverageStateName: 'Full',
         receivedPointCount: 10,
         expectedPointCount: 10,

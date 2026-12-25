@@ -1,7 +1,20 @@
+using System.Text.Json.Serialization;
 using FlowPilot.Modules.Measurement.Contracts;
 using Microsoft.AspNetCore.SignalR;
 
 namespace FlowPilot.Server.Hubs;
+
+public static class AcquisitionHubServiceCollectionExtensions
+{
+    public static ISignalRServerBuilder AddFlowPilotSignalR(this IServiceCollection services) =>
+        services.AddSignalR().AddJsonProtocol(options =>
+        {
+            if (!options.PayloadSerializerOptions.Converters.OfType<JsonStringEnumConverter>().Any())
+            {
+                options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+            }
+        });
+}
 
 public static class AcquisitionHubGroups
 {

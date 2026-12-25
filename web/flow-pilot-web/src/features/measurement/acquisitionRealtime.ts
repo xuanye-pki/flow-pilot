@@ -1,43 +1,17 @@
 import { createSignalRConnection } from '../../infrastructure/realtime/signalRConnection';
-import type { SpectrumPoint } from './acquisitionTypes';
-import type { InstrumentTelemetry } from './recoveryTypes';
+import type {
+  AcquisitionUpdatedHubEvent,
+  InstrumentTelemetryUpdatedHubEvent,
+  SpectrumChunkStagedHubEvent,
+  SystemStatusChangedHubEvent,
+} from './acquisitionTypes';
 
-export interface AcquisitionUpdatedHubEvent {
-  acquisitionId: string;
-  instrumentId: string;
-  state: number | string;
-  stateName?: string;
-  coverageState: number | string;
-  coverageStateName?: string;
-  receivedPointCount: number;
-  expectedPointCount: number;
-  artifactId: string | null;
-  failureReason: string | null;
-  sampleLabel: string | null;
-  version: number;
-  updatedAtUtc: string;
-}
-
-export interface SpectrumChunkStagedHubEvent {
-  acquisitionId: string;
-  startIndex: number;
-  points: SpectrumPoint[];
-  totalReceivedPoints: number;
-  yUnit?: string | null;
-}
-
-export interface SystemStatusChangedHubEvent {
-  instrumentId: string;
-  gateState: string;
-  reason: string | null;
-  timestampUtc: string;
-}
-
-export interface InstrumentTelemetryUpdatedHubEvent {
-  instrumentId: string;
-  telemetry: InstrumentTelemetry | null;
-  timestampUtc: string;
-}
+export type {
+  AcquisitionUpdatedHubEvent,
+  InstrumentTelemetryUpdatedHubEvent,
+  SpectrumChunkStagedHubEvent,
+  SystemStatusChangedHubEvent,
+};
 
 export interface AcquisitionRealtimeClient {
   start(): Promise<void>;

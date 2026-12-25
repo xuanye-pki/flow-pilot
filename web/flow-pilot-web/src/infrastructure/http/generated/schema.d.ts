@@ -774,7 +774,22 @@ export interface components {
       yUnit: string;
       points: components["schemas"]["SpectrumPointJsonDto"][];
     };
-    AcquisitionState: number;
+    AcquisitionState: "Accepted" | "Armed" | "Running" | "Completing" | "Completed" | "Interrupted" | "Failed" | "Unknown" | "Rejected";
+    AcquisitionUpdatedHubEvent: {
+      acquisitionId: string;
+      instrumentId: string;
+      state: components["schemas"]["AcquisitionState"];
+      stateName: string;
+      coverageState: components["schemas"]["SpectrumCoverageState"];
+      coverageStateName: string;
+      receivedPointCount: number;
+      expectedPointCount: number;
+      artifactId: null | string;
+      failureReason: null | string;
+      sampleLabel: null | string;
+      version: number;
+      updatedAtUtc: string;
+    };
     ApiErrorResponse: {
       code: string;
       message: string;
@@ -1213,6 +1228,11 @@ export interface components {
       visibleLampOn: null | boolean;
       accessories?: null | components["schemas"]["InstrumentTelemetryAccessoriesDto"];
       observedAtUtc?: null | string;
+    };
+    InstrumentTelemetryUpdatedHubEvent: {
+      instrumentId: string;
+      telemetry: null | components["schemas"]["InstrumentTelemetryDto"];
+      timestampUtc: string;
     };
     Lambda35PeakCapabilities: {
       targetModel: string;
@@ -2356,7 +2376,14 @@ export interface components {
       x: number;
       y: null | number;
     };
-    SpectrumCoverageState: number;
+    SpectrumChunkStagedHubEvent: {
+      acquisitionId: string;
+      startIndex: number;
+      points: components["schemas"]["SpectrumPointJsonDto"][];
+      totalReceivedPoints: number;
+      yUnit?: null | string;
+    };
+    SpectrumCoverageState: "None" | "Partial" | "Full";
     SpectrumPointJsonDto: {
       wavelengthNm: number;
       signalValue: null | number;
@@ -2382,6 +2409,12 @@ export interface components {
       status: string;
       detail: null | string;
       acquisition: null | components["schemas"]["AcquisitionRecord"];
+    };
+    SystemStatusChangedHubEvent: {
+      instrumentId: string;
+      gateState: string;
+      reason: null | string;
+      timestampUtc: string;
     };
     SystemStatusHttpResponse: {
       instrumentId: string;
