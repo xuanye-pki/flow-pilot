@@ -1,8 +1,8 @@
-import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { lazy, useCallback, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { Cpu, FlaskConical, History, LineChart, PlayCircle, ShieldCheck, Workflow } from 'lucide-react';
-import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
+import type { QueryClient } from '@tanstack/react-query';
 import { i18n } from '../shared/i18n';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
@@ -154,9 +154,9 @@ export const liveDocuments = {
 
 function createWorkbenchComposition(
   offlineWorkflow: boolean,
+  query: QueryClient,
   methodApiClient?: MethodApiClient,
 ) {
-  const query = createWorkbenchQueryClient();
   const methodsClient = methodApiClient ?? createMethodApiClient();
 
   function openRevision(revision: MethodRevisionLinkRef) {
@@ -378,7 +378,6 @@ function createWorkbenchComposition(
         },
       ];
   return {
-    query,
     documents,
     workflowDesigner,
     navigationGroups,
@@ -394,19 +393,10 @@ export type WorkbenchProps = AcquisitionClients & {
 export function useWorkbenchComposition(
   offlineWorkflow: boolean,
   clients: AcquisitionClients & { methods?: MethodApiClient },
+  query: QueryClient,
 ) {
-  const [composition] = useState(() => createWorkbenchComposition(offlineWorkflow, clients.methods));
+  const [composition] = useState(() => createWorkbenchComposition(offlineWorkflow, query, clients.methods));
   const runtime = useAcquisitionConsole(clients, { enabled: !offlineWorkflow });
-  const { api, setRegisteredInstruments } = runtime;
-
-  useEffect(() => {
-    if (offlineWorkflow || !api.instruments) return;
-    let disposed = false;
-    void api.instruments.list().then((items) => { if (!disposed) setRegisteredInstruments(items); }).catch(() => {
-      // The instrument workspace reports the GET error when the user opens it.
-    });
-    return () => { disposed = true; };
-  }, [api, setRegisteredInstruments, offlineWorkflow]);
 
   return { ...composition, runtime };
 }

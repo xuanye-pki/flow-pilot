@@ -14,6 +14,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
+import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { SystemSidebar } from '../workbench/navigation/SystemSidebar';
@@ -45,9 +46,22 @@ function hasNativeTextHistory(owner: Element | null): boolean {
 const cssPixels = (value: number) => `${value}px`;
 
 export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProps) {
+  const [query] = useState(() => createWorkbenchQueryClient());
+  return (
+    <QueryClientProvider client={query}>
+      <WorkbenchShell query={query} offlineWorkflow={offlineWorkflow} {...clients} />
+    </QueryClientProvider>
+  );
+}
+
+function WorkbenchShell({
+  query,
+  offlineWorkflow = false,
+  ...clients
+}: WorkbenchProps & { query: ReturnType<typeof createWorkbenchQueryClient> }) {
   const { t, i18n } = useTranslation('shell');
-  const { query, documents: documentsStore, navigationGroups, runtime } =
-    useWorkbenchComposition(offlineWorkflow, clients);
+  const { documents: documentsStore, navigationGroups, runtime } =
+    useWorkbenchComposition(offlineWorkflow, clients, query);
   const [dark, setDark] = useState(() => (preference('theme') ?? (offlineWorkflow ? 'dark' : 'light')) === 'dark');
   const [dense, setDense] = useState(() => preference('density') === 'compact');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => preference('sidebar-collapsed') === 'true');
@@ -213,7 +227,7 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
     return () => window.removeEventListener('keydown', handleDocumentShortcut);
   }, [active.session, closeTarget, documentsStore, toggleSidebar]);
 
-  return <ThemeProvider theme={theme}><QueryClientProvider client={query}>
+  return <ThemeProvider theme={theme}>
     <CssBaseline enableColorScheme />
     <GlobalStyles styles={{ ':root': { ...wbCssVars, colorScheme: mode } }} />
     <Box className="wb-shell" data-density={density} data-theme={mode} lang={i18n.language} sx={{ colorScheme: mode }}>
@@ -325,5 +339,5 @@ export function Workbench({ offlineWorkflow = false, ...clients }: WorkbenchProp
         <Alert severity="info" onClose={clearBatchNotice}>{batchNotice}</Alert>
       </Snackbar>
     </Box>
-  </QueryClientProvider></ThemeProvider>;
+  </ThemeProvider>;
 }

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '../../infrastructure/http/apiError';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
 import { i18n } from '../../shared/i18n';
 import type { RegisteredInstrument } from '../instruments/instrumentApi';
 import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
+import { acquisitionQueryKeys, createAcquisitionQueries } from './acquisitionQueries';
 import {
   createSignalRRealtimeClient,
   type AcquisitionRealtimeClient,
@@ -12,13 +14,15 @@ import {
   isActiveAcquisitionState,
   isTerminalAcquisitionState,
   normalizeAcquisitionState,
-  normalizeCoverageState,
+  type AcquisitionListResult,
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
-  type ArtifactInfo,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
 import type { ConfirmRecoveryPayload, InstrumentTelemetry, SystemStatusResponse } from './recoveryTypes';
+
+const EMPTY_ACQUISITIONS: AcquisitionRecord[] = [];
+const EMPTY_INSTRUMENTS: RegisteredInstrument[] = [];
 
 export interface AcquisitionClients {
   apiClient?: FlowPilotApiClient;
@@ -100,26 +104,86 @@ function formatError(err: unknown): string {
 export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: injectedRealtime }: AcquisitionClients = {},
   { enabled = true } = {},
 ) {
+  const queryClient = useQueryClient();
   const api = useMemo(() => injectedApi ?? createHttpApiClient(), [injectedApi]);
+  const queries = useMemo(() => createAcquisitionQueries(api), [api]);
   const realtime = useMemo(
     () => enabled ? injectedRealtime ?? createSignalRRealtimeClient() : null,
     [enabled, injectedRealtime],
   );
 
-  const [serverReachable, setServerReachable] = useState(true);
   const [realtimeState, setRealtimeState] = useState<SignalRConnectionState>('connecting');
-  const [systemStatus, setSystemStatus] = useState<SystemStatusResponse | null>(null);
   const [instrumentTelemetry, setInstrumentTelemetry] = useState<InstrumentTelemetry | null>(null);
-  const [registeredInstruments, setRegisteredInstruments] = useState<RegisteredInstrument[]>([]);
-  const [statusError, setStatusError] = useState<string | null>(null);
-  const [historyError, setHistoryError] = useState<string | null>(null);
-  const [acquisitions, setAcquisitions] = useState<AcquisitionRecord[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedDetail, setSelectedDetail] = useState<AcquisitionRecord | null>(null);
-  const [spectrum, setSpectrum] = useState<AcquisitionSpectrumResult | null>(null);
-  const [artifactInfo, setArtifactInfo] = useState<ArtifactInfo | null>(null);
-  const [isLivePreview, setIsLivePreview] = useState(false);
+  const [livePreviewAcquisitionId, setLivePreviewAcquisitionId] = useState<string | null>(null);
+
+  const statusQuery = useQuery({
+    ...queries.status(),
+    enabled,
+  });
+  const listQuery = useQuery({
+    ...queries.list(),
+    enabled,
+  });
+  const instrumentsQuery = useQuery({
+    queryKey: acquisitionQueryKeys.instruments,
+    queryFn: () => api.instruments!.list(),
+    enabled: enabled && Boolean(api.instruments),
+    retry: false,
+  });
+  const detailQuery = useQuery({
+    ...queries.detail(selectedId ?? ''),
+    enabled: enabled && Boolean(selectedId),
+    retry: false,
+  });
+  const spectrumQuery = useQuery({
+    ...queries.spectrum(selectedId ?? ''),
+    enabled: enabled && Boolean(selectedId),
+    retry: false,
+  });
+  const activeDetailForArtifact =
+    selectedId && detailQuery.data?.acquisitionId === selectedId ? detailQuery.data : null;
+  const artifactQuery = useQuery({
+    ...queries.artifact(selectedId ?? '', activeDetailForArtifact?.artifactId),
+    enabled: enabled && Boolean(selectedId) && Boolean(activeDetailForArtifact?.artifactId),
+    retry: false,
+  });
+  // Live spectrum preview increments live in a dedicated cache entry decoupled from persisted HTTP spectrum reads.
+  const previewQuery = useQuery<AcquisitionSpectrumResult | null>({
+    queryKey: acquisitionQueryKeys.preview(selectedId ?? ''),
+    queryFn: async () => null,
+    enabled: false,
+    staleTime: Infinity,
+  });
+
+  const statusFailed = statusQuery.isError;
+  const systemStatus: SystemStatusResponse | null = statusFailed ? null : (statusQuery.data ?? null);
+  const serverReachable = statusFailed ? statusQuery.error instanceof ApiError : true;
+  const statusError = statusFailed ? formatError(statusQuery.error) : null;
+  const historyError = listQuery.isError ? formatError(listQuery.error) : null;
+  const acquisitions = listQuery.data?.items ?? EMPTY_ACQUISITIONS;
+  const totalCount = listQuery.data?.totalCount ?? 0;
+  const registeredInstruments = instrumentsQuery.data ?? EMPTY_INSTRUMENTS;
+
+  const selectedDetail = activeDetailForArtifact;
+  const persistedSpectrum =
+    selectedId && spectrumQuery.data?.acquisitionId === selectedId ? spectrumQuery.data : null;
+  const previewSpectrum =
+    selectedId && previewQuery.data?.acquisitionId === selectedId ? previewQuery.data : null;
+  const selectedIsTerminal = Boolean(selectedDetail && isTerminalAcquisitionState(selectedDetail.state));
+  const isLivePreview = Boolean(selectedId && livePreviewAcquisitionId === selectedId && !selectedIsTerminal);
+  const spectrum = isLivePreview ? (previewSpectrum ?? persistedSpectrum) : persistedSpectrum;
+  const artifactInfo =
+    selectedId && selectedDetail?.artifactId && artifactQuery.data?.artifactId === selectedDetail.artifactId
+      ? artifactQuery.data
+      : null;
+
+  const setRegisteredInstruments = useCallback(
+    (next: RegisteredInstrument[]) => {
+      queryClient.setQueryData(acquisitionQueryKeys.instruments, next);
+    },
+    [queryClient],
+  );
 
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
@@ -173,34 +237,47 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
   }, [selectedId]);
 
   const loadAuthoritativeDetail = useCallback(
-    async (acquisitionId: string) => {
+    async (acquisitionId: string, options?: { reuseInFlight?: boolean }) => {
       try {
-        const [detail, spec] = await Promise.all([
-          api.getAcquisition(acquisitionId),
-          api.getSpectrum(acquisitionId),
-        ]);
+        if (options?.reuseInFlight) {
+          await Promise.all([
+            queryClient.fetchQuery({ ...queries.detail(acquisitionId), staleTime: Infinity, retry: false }),
+            queryClient.fetchQuery({ ...queries.spectrum(acquisitionId), staleTime: Infinity, retry: false }),
+          ]);
+        } else {
+          await Promise.all([
+            queryClient.refetchQueries({ queryKey: acquisitionQueryKeys.detail(acquisitionId), exact: true }, { cancelRefetch: true }),
+            queryClient.refetchQueries({ queryKey: acquisitionQueryKeys.spectrum(acquisitionId), exact: true }, { cancelRefetch: true }),
+          ]);
+        }
 
         if (selectedIdRef.current !== acquisitionId) {
           return;
         }
 
-        setSelectedDetail(detail);
-        setSpectrum(spec);
-        setIsLivePreview(false);
+        const detail = queryClient.getQueryData<AcquisitionRecord>(acquisitionQueryKeys.detail(acquisitionId));
+        if (detail && !isActiveAcquisitionState(detail.state)) {
+          setLivePreviewAcquisitionId((prev) => (prev === acquisitionId ? null : prev));
+        }
 
-        if (detail.artifactId) {
-          const info = await api.getArtifactInfo(acquisitionId);
-          if (selectedIdRef.current === acquisitionId) {
-            setArtifactInfo(info);
+        if (detail?.artifactId) {
+          const artifactKey = acquisitionQueryKeys.artifact(acquisitionId, detail.artifactId);
+          if (options?.reuseInFlight) {
+            await queryClient.fetchQuery({ ...queries.artifact(acquisitionId, detail.artifactId), staleTime: Infinity, retry: false });
+          } else {
+            const state = queryClient.getQueryState(artifactKey);
+            if (state) {
+              await queryClient.refetchQueries({ queryKey: artifactKey, exact: true }, { cancelRefetch: true });
+            } else {
+              await queryClient.fetchQuery({ ...queries.artifact(acquisitionId, detail.artifactId), staleTime: 0, retry: false });
+            }
           }
-        } else {
-          setArtifactInfo(null);
         }
       } catch {
         // Keep previous state; next resync will reconcile.
       }
     },
-    [api],
+    [queries, queryClient],
   );
 
   const applyInstrumentTelemetry = useCallback(
@@ -243,15 +320,63 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     [],
   );
 
+  const syncQuery = useCallback(
+    async <T,>(
+      queryKey: readonly unknown[],
+      queryFn: () => Promise<T>,
+      reuseInFlight: boolean,
+    ): Promise<{ status: 'fulfilled'; value: T } | { status: 'rejected'; reason: unknown }> => {
+      if (reuseInFlight) {
+        const existing = queryClient.getQueryState<T>(queryKey);
+        if (existing?.status === 'error') {
+          return { status: 'rejected', reason: existing.error };
+        }
+        try {
+          const value = await queryClient.fetchQuery({
+            queryKey,
+            queryFn,
+            staleTime: Infinity,
+            retry: false,
+          });
+          return { status: 'fulfilled', value };
+        } catch (reason) {
+          return { status: 'rejected', reason };
+        }
+      }
+
+      await queryClient.refetchQueries({ queryKey, exact: true }, { cancelRefetch: true });
+      const state = queryClient.getQueryState<T>(queryKey);
+      if (state?.status === 'error') {
+        return { status: 'rejected', reason: state.error };
+      }
+      if (state?.data !== undefined) {
+        return { status: 'fulfilled', value: state.data };
+      }
+      try {
+        const value = await queryClient.fetchQuery({
+          queryKey,
+          queryFn,
+          staleTime: 0,
+          retry: false,
+        });
+        return { status: 'fulfilled', value };
+      } catch (reason) {
+        return { status: 'rejected', reason };
+      }
+    },
+    [queryClient],
+  );
+
   // Authoritative Resync Invariant:
   // Called on initial mount, browser refresh, SignalR reconnect, confirmation, and manual resync.
   const resyncAll = useCallback(
-    async (preferredSelectedId?: string | null) => {
+    async (preferredSelectedId?: string | null, options?: { reuseInFlight?: boolean }) => {
       const generation = ++resyncGenerationRef.current;
       const telemetrySeqAtStart = telemetryEventSeqRef.current;
-      const [statusResult, listResult] = await Promise.allSettled([
-        api.getSystemStatus(),
-        api.listAcquisitions(50, 0),
+      const reuseInFlight = Boolean(options?.reuseInFlight);
+      const [statusResult, listResult] = await Promise.all([
+        syncQuery(acquisitionQueryKeys.status, () => api.getSystemStatus(), reuseInFlight),
+        syncQuery(acquisitionQueryKeys.list, () => api.listAcquisitions(50, 0), reuseInFlight),
       ]);
       const statusSummary =
         statusResult.status === 'fulfilled'
@@ -275,8 +400,6 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         const instrumentChanged =
           telemetryInstrumentIdRef.current !== null &&
           telemetryInstrumentIdRef.current !== nextInstrumentId;
-        setServerReachable(true);
-        setSystemStatus(statusResult.value);
         instrumentIdRef.current = nextInstrumentId;
         const connected = statusResult.value.deviceHostReadiness.instrumentLinkState === 'CONNECTED';
         if (instrumentChanged) {
@@ -295,24 +418,16 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
             { forceClearOnNull: true },
           );
         }
-        setStatusError(null);
       } else {
-        setServerReachable(statusResult.reason instanceof ApiError);
-        setSystemStatus(null);
         applyInstrumentTelemetry(null, null, { forceClearOnNull: true });
-        setStatusError(formatError(statusResult.reason));
       }
 
       if (listResult.status === 'rejected') {
-        setHistoryError(formatError(listResult.reason));
         return { ...statusSummary, items: acquisitionsRef.current };
       }
 
       const list = listResult.value;
-      setHistoryError(null);
       acquisitionsRef.current = list.items;
-      setAcquisitions(list.items);
-      setTotalCount(list.totalCount);
 
       const activeId = list.items.find((item) => isActiveAcquisitionState(item.state))?.acquisitionId;
       const targetId =
@@ -322,19 +437,20 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         (list.items.length > 0 ? list.items[0].acquisitionId : null);
 
       if (targetId) {
+        const prevSelectedId = selectedIdRef.current;
         selectedIdRef.current = targetId;
         setSelectedId(targetId);
-        await loadAuthoritativeDetail(targetId);
+        // Only refetch directly when targetId was already mounted; changing selectedId triggers useQuery mount fetches.
+        if (targetId === prevSelectedId || !reuseInFlight) {
+          await loadAuthoritativeDetail(targetId, { reuseInFlight: targetId !== prevSelectedId || reuseInFlight });
+        }
       } else {
-        setSelectedDetail(null);
-        setSpectrum(null);
-        setArtifactInfo(null);
-        setIsLivePreview(false);
+        setLivePreviewAcquisitionId(null);
       }
 
       return { ...statusSummary, items: list.items };
     },
-    [api, applyInstrumentTelemetry, loadAuthoritativeDetail],
+    [api, applyInstrumentTelemetry, loadAuthoritativeDetail, syncQuery],
   );
 
   // Initial authoritative load + SignalR WebSocket lifecycle.
@@ -344,57 +460,31 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
 
     const unsubAcq = realtime.onAcquisitionUpdated((evt) => {
       const nextState = normalizeAcquisitionState(evt.stateName ?? evt.state);
-      const nextCoverage = normalizeCoverageState(evt.coverageStateName ?? evt.coverageState);
+      const isSelected = selectedIdRef.current === evt.acquisitionId;
 
-      setAcquisitions((prev) => {
-        const idx = prev.findIndex((a) => a.acquisitionId === evt.acquisitionId);
-        if (idx === -1) {
-          void resyncAll(selectedIdRef.current);
-          return prev;
-        }
-        const existing = prev[idx];
-        if (evt.version < existing.version) {
-          return prev;
-        }
-        const updated: AcquisitionRecord = {
-          ...existing,
-          state: nextState,
-          coverageState: nextCoverage,
-          receivedPointCount: evt.receivedPointCount,
-          expectedPointCount: evt.expectedPointCount,
-          artifactId: evt.artifactId,
-          failureReason: evt.failureReason,
-          version: evt.version,
-          updatedAtUtc: evt.updatedAtUtc,
-        };
-        const copy = [...prev];
-        copy[idx] = updated;
-        return copy;
-      });
-
-      if (selectedIdRef.current === evt.acquisitionId) {
-        setSelectedDetail((prev) => {
-          if (!prev || evt.version < prev.version) {
-            return prev;
-          }
-          return {
-            ...prev,
-            state: nextState,
-            coverageState: nextCoverage,
-            receivedPointCount: evt.receivedPointCount,
-            expectedPointCount: evt.expectedPointCount,
-            artifactId: evt.artifactId,
-            failureReason: evt.failureReason,
-            version: evt.version,
-            updatedAtUtc: evt.updatedAtUtc,
-          };
-        });
-
-        if (isTerminalAcquisitionState(nextState)) {
-          // Terminal state reached: immediately perform authoritative HTTP GET resync
-          // for persisted .sp spectrum, Artifact SHA-256, and runtime gate state.
+      if (isTerminalAcquisitionState(nextState)) {
+        if (isSelected) {
+          // Terminal state reached for selected acquisition: authoritative HTTP resync
+          // refetches status, list, persisted .sp spectrum, Artifact SHA-256, and reconciles preview.
           void resyncAll(evt.acquisitionId);
+        } else {
+          // Terminal state reached for any unselected acquisition: invalidate list/status
+          // and persisted acquisition queries so displayed values come strictly from HTTP.
+          void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.list, exact: true });
+          void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.status, exact: true });
+          void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.detail(evt.acquisitionId), exact: true });
+          void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.spectrum(evt.acquisitionId), exact: true });
+          void queryClient.invalidateQueries({
+            queryKey: [...acquisitionQueryKeys.all(evt.acquisitionId), 'artifact'],
+          });
         }
+        return;
+      }
+
+      // SignalR never directly overwrites authoritative acquisition fields in state or query cache.
+      void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.list, exact: true });
+      if (isSelected) {
+        void queryClient.invalidateQueries({ queryKey: acquisitionQueryKeys.detail(evt.acquisitionId), exact: true });
       }
     });
 
@@ -403,26 +493,29 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         return;
       }
 
-      setIsLivePreview(true);
-      setSpectrum((prev) => {
-        const existingPoints =
-          prev && prev.acquisitionId === evt.acquisitionId ? [...prev.points] : [];
-        for (let i = 0; i < evt.points.length; i += 1) {
-          existingPoints[evt.startIndex + i] = evt.points[i];
-        }
-        const compacted = existingPoints.filter((p): p is NonNullable<typeof p> => Boolean(p));
-        const selectedAcq = acquisitionsRef.current.find((a) => a.acquisitionId === evt.acquisitionId);
-        const fallbackUnit = selectedAcq?.resultUnit ?? selectedAcq?.methodSnapshot.resultUnit ?? 'A';
-        return {
-          acquisitionId: evt.acquisitionId,
-          artifactId: prev?.artifactId ?? null,
-          isPartial: true,
-          pointCount: Math.max(evt.totalReceivedPoints, compacted.length),
-          xUnit: prev?.xUnit ?? 'nm',
-          yUnit: evt.yUnit ?? prev?.yUnit ?? fallbackUnit,
-          points: compacted,
-        };
-      });
+      setLivePreviewAcquisitionId(evt.acquisitionId);
+      queryClient.setQueryData<AcquisitionSpectrumResult>(
+        acquisitionQueryKeys.preview(evt.acquisitionId),
+        (prev) => {
+          const existingPoints =
+            prev && prev.acquisitionId === evt.acquisitionId ? [...prev.points] : [];
+          for (let i = 0; i < evt.points.length; i += 1) {
+            existingPoints[evt.startIndex + i] = evt.points[i];
+          }
+          const compacted = existingPoints.filter((p): p is NonNullable<typeof p> => Boolean(p));
+          const selectedAcq = acquisitionsRef.current.find((a) => a.acquisitionId === evt.acquisitionId);
+          const fallbackUnit = selectedAcq?.resultUnit ?? selectedAcq?.methodSnapshot.resultUnit ?? 'A';
+          return {
+            acquisitionId: evt.acquisitionId,
+            artifactId: null,
+            isPartial: true,
+            pointCount: Math.max(evt.totalReceivedPoints, compacted.length),
+            xUnit: prev?.xUnit ?? 'nm',
+            yUnit: evt.yUnit ?? prev?.yUnit ?? fallbackUnit,
+            points: compacted,
+          };
+        },
+      );
     });
 
     const unsubStatus = realtime.onSystemStatusChanged(() => {
@@ -471,7 +564,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     });
 
     void (async () => {
-      await resyncAll();
+      await resyncAll(undefined, { reuseInFlight: true });
       if (disposed) {
         return;
       }
@@ -514,7 +607,7 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
     };
   // reconcilePendingScan is invoked only for persisted pending scans on initial mount.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, applyInstrumentTelemetry, realtime, resyncAll]);
+  }, [api, applyInstrumentTelemetry, queryClient, realtime, resyncAll]);
 
   // Keep SignalR acquisition group subscription aligned with selectedId.
   useEffect(() => {
@@ -582,35 +675,40 @@ export function useAcquisitionConsole({ apiClient: injectedApi, realtimeClient: 
         return;
       }
 
-      setAcquisitions((prev) => {
-        const idx = prev.findIndex((item) => item.acquisitionId === created.acquisitionId);
+      queryClient.setQueryData<AcquisitionListResult>(acquisitionQueryKeys.list, (prev) => {
+        const items = prev?.items ?? [];
+        const idx = items.findIndex((item) => item.acquisitionId === created.acquisitionId);
         if (idx !== -1) {
-          if (created.version < prev[idx].version) {
+          if (created.version < items[idx].version) {
             return prev;
           }
-          const copy = [...prev];
+          const copy = [...items];
           copy[idx] = created;
-          return copy;
+          return { items: copy, totalCount: prev?.totalCount ?? copy.length };
         }
-        return [created, ...prev];
+        return { items: [created, ...items], totalCount: (prev?.totalCount ?? items.length) + 1 };
       });
-      setTotalCount((prev) => prev + 1);
-      setSelectedDetail(created);
-      setSpectrum({
-        acquisitionId: created.acquisitionId,
-        artifactId: null,
-        isPartial: true,
-        pointCount: 0,
-        xUnit: 'nm',
-        yUnit: created.resultUnit || (created.measurementMode === 'PercentTransmittance' ? '%T' : 'A'),
-        points: [],
-      });
-      setArtifactInfo(null);
-      setIsLivePreview(true);
+      queryClient.setQueryData<AcquisitionRecord>(
+        acquisitionQueryKeys.detail(created.acquisitionId),
+        (prev) => (prev && created.version < prev.version ? prev : created),
+      );
+      queryClient.setQueryData<AcquisitionSpectrumResult>(
+        acquisitionQueryKeys.preview(created.acquisitionId),
+        {
+          acquisitionId: created.acquisitionId,
+          artifactId: null,
+          isPartial: true,
+          pointCount: 0,
+          xUnit: 'nm',
+          yUnit: created.resultUnit || (created.measurementMode === 'PercentTransmittance' ? '%T' : 'A'),
+          points: [],
+        },
+      );
+      setLivePreviewAcquisitionId(created.acquisitionId);
       await realtime?.subscribeAcquisition(created.acquisitionId);
       setActionNotice(i18n.t('measurement:console.scanAccepted', { shortId: created.acquisitionId.slice(0, 8) }));
     },
-    [realtime, resyncAll, updatePendingUnknownScan],
+    [queryClient, realtime, resyncAll, updatePendingUnknownScan],
   );
 
   const reconcilePendingScan = useCallback(
