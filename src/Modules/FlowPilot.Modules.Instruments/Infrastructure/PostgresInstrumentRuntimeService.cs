@@ -381,6 +381,15 @@ internal sealed class PostgresInstrumentRuntimeService : IInstrumentRuntimeServi
 
             return result;
         }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return new ArmOperationResult(
+                ArmOperationStatus.IdempotencyConflict,
+                null,
+                null,
+                "Operation idempotency key conflicted with an existing operation.");
+        }
         catch
         {
             await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);

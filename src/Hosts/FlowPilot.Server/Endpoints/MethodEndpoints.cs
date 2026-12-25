@@ -29,10 +29,9 @@ public static class MethodEndpoints
             {
                 return await next(context);
             }
-            catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.UniqueViolation &&
-                ex.ConstraintName == "uq_active_method_name")
+            catch (MethodNameConflictException ex)
             {
-                return Results.Conflict(new ApiErrorResponse("MethodNameConflict", "目录中已有同名方法。"));
+                return Results.Conflict(new ApiErrorResponse("MethodNameConflict", ex.Message));
             }
         });
         MapLibrary(group);

@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
-using Npgsql;
 
 namespace FlowPilot.Server.Endpoints;
 
@@ -344,22 +343,19 @@ public static class InstrumentEndpoints
         InstrumentOperationRecord? armedOp = null;
         if (runtimeService is not null)
         {
-            ArmOperationResult armResult;
-            try
-            {
-                armResult = await runtimeService.TryArmOperationAsync(
-                    new ArmOperationRequest(
-                        OperationId: operationGuid,
-                        InstrumentId: targetInstrumentId,
-                        DeviceCommandId: deviceCommandGuid,
-                        ActionType: "AutoZero",
-                        ActionVersion: 1,
-                        SemanticDigest: digest,
-                        ConnectionSessionId: verifiedSession.ConnectionSessionId,
-                        AccessSessionId: verifiedSession.AccessSessionId),
-                    ct).ConfigureAwait(false);
-            }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+            var armResult = await runtimeService.TryArmOperationAsync(
+                new ArmOperationRequest(
+                    OperationId: operationGuid,
+                    InstrumentId: targetInstrumentId,
+                    DeviceCommandId: deviceCommandGuid,
+                    ActionType: "AutoZero",
+                    ActionVersion: 1,
+                    SemanticDigest: digest,
+                    ConnectionSessionId: verifiedSession.ConnectionSessionId,
+                    AccessSessionId: verifiedSession.AccessSessionId),
+                ct).ConfigureAwait(false);
+
+            if (armResult.Status == ArmOperationStatus.IdempotencyConflict)
             {
                 var racedOp = await runtimeService.GetOperationAsync(operationGuid, ct).ConfigureAwait(false);
                 if (racedOp is not null)
