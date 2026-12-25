@@ -970,9 +970,12 @@ public sealed partial class MethodAcquisitionEndToEndTests
         builder.Services.AddMethodsModule();
         builder.Services.AddScientificProcessingModule();
         builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
-        builder.Services.AddMethodsPersistence(connectionString);
+        builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions { ConnectionString = connectionString, DefaultInstrumentId = "inst-phoenix-1" },
             new MeasurementAdvancementOptions { EnableBackgroundWorker = false });
         builder.Services.AddServerDeviceHostAdapter();

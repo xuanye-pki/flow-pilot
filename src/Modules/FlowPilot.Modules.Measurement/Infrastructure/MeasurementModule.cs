@@ -19,7 +19,7 @@ public static class MeasurementModule
         return services;
     }
 
-    public static IServiceCollection AddMeasurementRuntime(
+    public static IServiceCollection AddMeasurementPersistence(
         this IServiceCollection services,
         MeasurementPersistenceOptions persistenceOptions,
         MeasurementAdvancementOptions? advancementOptions = null)

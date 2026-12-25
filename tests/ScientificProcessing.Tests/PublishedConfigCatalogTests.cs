@@ -1,6 +1,7 @@
 using System.Collections;
 using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
+using FlowPilot.Modules.ScientificProcessing.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FlowPilot.Tests.ScientificProcessing;
@@ -13,7 +14,10 @@ public sealed class PublishedConfigCatalogTests
         var services = new MinimalServiceContainer();
         services.AddSingleton<ICalculationSpectrumSource>(new UnusedSpectrumSource());
         services.AddSingleton<ICalculationArtifactStore>(new UnusedArtifactStore());
-        services.AddScientificCalculations("Host=127.0.0.1;Port=55433;Database=unused");
+        services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+        {
+            ConnectionString = "Host=127.0.0.1;Port=55433;Database=unused",
+        });
 
         var calculations = services.Resolve<IScientificCalculations>();
         var configs = calculations.ListPublishedConfigs();
@@ -27,6 +31,19 @@ public sealed class PublishedConfigCatalogTests
         Assert.Equal(configs[0], calculations.FindPublishedConfig("wine-colour-intensity/v1"));
         Assert.Equal(configs[1], calculations.FindPublishedConfig("wine-hue/v1"));
         Assert.Null(calculations.FindPublishedConfig("missing/v1"));
+    }
+
+    [Fact]
+    public void PostgresScientificCalculations_RequiresEvidenceVerifier()
+    {
+        var ex = Assert.Throws<ArgumentNullException>(() => new PostgresScientificCalculations(
+            "Host=127.0.0.1;Port=55433;Database=unused",
+            new UnusedSpectrumSource(),
+            new UnusedArtifactStore(),
+            SequentialPipeline.Current,
+            null!));
+
+        Assert.Equal("evidenceVerifier", ex.ParamName);
     }
 
     [Fact]
@@ -61,6 +78,13 @@ public sealed class PublishedConfigCatalogTests
             var descriptor = Assert.Single(services, d => d.ServiceType == serviceType);
             Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
         }
+    }
+
+    [Fact]
+    public void AddScientificProcessingModule_RejectsNullServices()
+    {
+        Assert.Throws<ArgumentNullException>(() => ScientificProcessingModule.AddScientificProcessingModule(null!));
+        Assert.Throws<ArgumentNullException>(() => ScientificProcessingModule.AddScientificProcessingPersistence(null!, null!));
     }
 
     private sealed class MinimalServiceContainer : List<ServiceDescriptor>, IServiceCollection, IServiceProvider

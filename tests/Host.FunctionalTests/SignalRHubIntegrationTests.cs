@@ -177,7 +177,7 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
             StorageRoot = storageRoot,
         });
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,

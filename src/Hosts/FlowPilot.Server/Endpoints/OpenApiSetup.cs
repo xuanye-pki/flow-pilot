@@ -1,7 +1,13 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Modules.Instruments;
+using FlowPilot.Modules.Measurement;
+using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificProcessing;
+using FlowPilot.Modules.Workflow;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using FlowPilot.HostRuntime;
@@ -210,7 +216,13 @@ public static class OpenApiSetup
         builder.Logging.ClearProviders();
         configureWebHost?.Invoke(builder.WebHost);
         builder.Services.AddSingleton<RuntimeGateState>();
+        builder.Services.AddInstrumentsModule();
+        builder.Services.AddMeasurementModule();
+        builder.Services.AddMethodsModule();
+        builder.Services.AddSamplesModule();
+        builder.Services.AddScientificDataModule();
         builder.Services.AddScientificProcessingModule();
+        builder.Services.AddWorkflowModule();
         builder.Services.AddServerDeviceHostAdapter();
         builder.Services.AddFlowPilotOpenApi();
 

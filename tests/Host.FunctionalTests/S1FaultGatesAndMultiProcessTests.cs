@@ -225,7 +225,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             StorageRoot = storageRoot,
         });
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,
@@ -1317,7 +1317,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             ConnectionString = connStr,
             StorageRoot = Path.Combine(_tempDir, "storage"),
         });
-        builder2.Services.AddMeasurementRuntime(
+        builder2.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connStr,
@@ -1585,7 +1585,7 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
             ConnectionString = connStr,
             StorageRoot = Path.Combine(_tempDir, "storage"),
         });
-        builder2.Services.AddMeasurementRuntime(
+        builder2.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connStr,
