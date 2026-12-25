@@ -23,7 +23,9 @@ public static class ServerIntegrationRegistration
             sp.GetRequiredService<IMeasurementAcquisitionService>(),
             sp.GetService<IManagedSpectrumStorage>(),
             sp.GetService<ISpSpectrumCodec>()));
-        services.TryAddSingleton<IWorkflowCalculationEvidenceReader, WorkflowCalculationEvidenceReaderAdapter>();
+        services.TryAddSingleton<IWorkflowCalculationEvidenceReader>(sp => new WorkflowCalculationEvidenceReaderAdapter(
+            sp.GetRequiredService<IScientificCalculations>(),
+            sp.GetRequiredService<ICalculationEvidenceVerifier>()));
         return services;
     }
 }
