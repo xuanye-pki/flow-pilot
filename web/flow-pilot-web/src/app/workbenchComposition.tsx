@@ -13,13 +13,14 @@ import type { AcquisitionRecord, PublishedMethodRevisionSummary } from '../featu
 import { createHttpApiClient } from '../features/measurement/acquisitionApi';
 import { SpectrumPlot } from '../features/measurement/SpectrumPlot';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
-import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
-import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
-import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
-import { MethodLibraryWorkspace, methodsListKey } from '../features/methods/MethodLibraryWorkspace';
+import { createMethodApiClient, type MethodApiClient } from '../features/methods/api/methodApi';
+import { createMethodEditorPort } from '../features/methods/api/methodEditorPort';
+import { methodFoldersKey, methodsListKey } from '../features/methods/api/methodQueries';
+import { createMethodEditorController, type NewMethodDraft } from '../features/methods/store/methodEditorStore';
+import { MethodEditorWorkspace } from '../features/methods/components/MethodEditorWorkspace';
+import { MethodLibraryWorkspace } from '../features/methods/components/MethodLibraryWorkspace';
 import type { RecordedSpectrumPreviewPorts } from '../features/methods/processing/RecordedSpectrumPreview';
-import { methodFoldersKey } from '../features/methods/methodFolderUi';
-import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
+import { MethodRevisionDocument } from '../features/methods/components/MethodRevisionDocument';
 import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { createWorkflowRunClient } from '../features/workflows/runs/workflowRunClient';
@@ -268,7 +269,7 @@ function createWorkbenchComposition(
   function openMethodEditor(key: string, title: string, target: string | NewMethodDraft) {
     const controller = createMethodEditorController(
       target,
-      methodsClient,
+      createMethodEditorPort(methodsClient, query),
       ({ title, dirty }) => {
         documents.getState().updateTitle(key, title);
         documents.getState().setDirty(key, dirty);

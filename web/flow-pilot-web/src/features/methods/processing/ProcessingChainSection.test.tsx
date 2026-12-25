@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingChainSection } from './ProcessingChainSection';
-import type { TimeUnit } from '../timeDriveDraft';
+import type { TimeUnit } from '../domain/timeDriveDraft';
 import {
   allowedStepTypes, downstreamSteps, maxStepsPerChain, newProcessingStep, processingInputRange, processingSections,
   type ProcessingConfiguration,

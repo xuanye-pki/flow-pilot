@@ -9,7 +9,7 @@ import type { components } from '../../../infrastructure/http/generated/schema';
 import { colors, typography } from '../../../shared/tokens/designTokens';
 import { FormGrid, FormInput, FormSegmented, FormSelect, FormTextField } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
-import type { EquationTextChange, EquationTextDraft } from '../methodEditorStore';
+import type { EquationTextChange, EquationTextDraft } from '../store/methodEditorStore';
 import { EquationColumnFields } from './EquationColumnFields';
 import { EquationConditionalFields } from './EquationConditionalFields';
 import { EquationInputFields } from './EquationInputFields';

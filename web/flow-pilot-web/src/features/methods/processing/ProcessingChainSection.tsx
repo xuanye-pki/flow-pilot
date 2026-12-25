@@ -51,8 +51,8 @@ import { hasPeakThresholdPair } from './peakThresholdPair';
 import { ProcessingStepParams, convertXIntervals } from './ProcessingStepParams';
 import { referenceFields } from './ProcessingReferenceField';
 import { RecordedSpectrumPreview, type RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
-import type { MethodIssueLocation } from '../MethodIssuesInspector';
-import type { TimeUnit } from '../timeDriveDraft';
+import type { MethodIssueLocation } from '../components/MethodIssuesInspector';
+import type { TimeUnit } from '../domain/timeDriveDraft';
 import { parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import {
   allowedStepTypes,
