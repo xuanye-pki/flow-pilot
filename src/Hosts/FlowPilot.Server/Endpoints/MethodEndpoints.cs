@@ -7,7 +7,6 @@ using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
-using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 
 namespace FlowPilot.Server.Endpoints;
 

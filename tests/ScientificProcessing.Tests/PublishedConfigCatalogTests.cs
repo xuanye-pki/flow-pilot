@@ -56,6 +56,7 @@ public sealed class PublishedConfigCatalogTests
             typeof(ICalculationEvidenceVerifier),
             typeof(IMethodEquationPreview),
             typeof(ISpectralFilterPreview),
+            typeof(IRecordedSpectrumPreview),
         })
         {
             var descriptor = Assert.Single(services, d => d.ServiceType == serviceType);

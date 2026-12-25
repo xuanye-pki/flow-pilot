@@ -27,8 +27,8 @@ public static class InstrumentEndpoints
                 : await service.RegisterAsync(request, ct), created: true))
             .WithName("RegisterInstrument")
             .Produces<RegisteredInstrument>(StatusCodes.Status201Created)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPut("/{instrumentId}", async (string instrumentId, UpdateInstrument request,
             [FromServices] IInstrumentRegistrationService service, IServiceProvider sp, CancellationToken ct) =>
             ToResponse(sp.GetService<IWorkstationInstrumentService>() is { } workstation
@@ -36,9 +36,9 @@ public static class InstrumentEndpoints
                 : await service.UpdateAsync(instrumentId, request, ct)))
             .WithName("UpdateInstrument")
             .Produces<RegisteredInstrument>(StatusCodes.Status200OK)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapGet("/{instrumentId}", async (string instrumentId, [FromServices] IInstrumentRegistrationService service, CancellationToken ct) =>
             await service.FindAsync(instrumentId, ct) is { ArchivedAtUtc: null } instrument
                 ? Results.Ok(instrument) : Results.NotFound())
@@ -47,11 +47,11 @@ public static class InstrumentEndpoints
             .Produces(StatusCodes.Status404NotFound);
         group.MapPut("/selection", (SelectInstrumentHttpRequest request, IServiceProvider sp, CancellationToken ct) =>
             string.IsNullOrWhiteSpace(request.InstrumentId)
-                ? Task.FromResult<IResult>(Results.BadRequest(new AcquisitionEndpoints.ApiErrorResponse("InstrumentRequired", "Select an instrument.")))
+                ? Task.FromResult<IResult>(Results.BadRequest(new ApiErrorResponse("InstrumentRequired", "Select an instrument.")))
                 : SelectAsync(request.InstrumentId, sp, ct))
             .WithName("SelectInstrument")
             .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
             .Produces<InstrumentSelectionResult>(StatusCodes.Status409Conflict);
         group.MapDelete("/selection", (IServiceProvider sp, CancellationToken ct) => SelectAsync(null, sp, ct))
@@ -62,15 +62,15 @@ public static class InstrumentEndpoints
         group.MapPost("/test-connection", TestConnectionAsync)
             .WithName("TestInstrumentConnection")
             .Produces<InstrumentConnectionVerification>(StatusCodes.Status200OK)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         group.MapPost("/autozero", AutoZeroAsync)
             .WithName("AutoZeroInstrument")
             .Accepts<AutoZeroInstrumentHttpRequest>(isOptional: true, "application/json")
             .Produces<AutoZeroInstrumentHttpResponse>(StatusCodes.Status200OK)
             .Produces<AutoZeroInstrumentHttpResponse>(StatusCodes.Status202Accepted)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status400BadRequest)
+            .Produces<ApiErrorResponse>(StatusCodes.Status400BadRequest)
             .Produces<AutoZeroInstrumentHttpResponse>(StatusCodes.Status409Conflict);
         group.MapPut("/{instrumentId}/default", async (string instrumentId, IServiceProvider sp, CancellationToken ct) =>
         {
@@ -83,7 +83,7 @@ public static class InstrumentEndpoints
         })
             .WithName("SetDefaultInstrument")
             .Produces<WorkstationInstrumentSelection>(StatusCodes.Status200OK)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
         group.MapDelete("/{instrumentId}", async (string instrumentId, IServiceProvider sp, CancellationToken ct) =>
         {
             if (sp.GetService<IWorkstationInstrumentService>() is not { } workstation)
@@ -95,8 +95,8 @@ public static class InstrumentEndpoints
         })
             .WithName("ArchiveInstrument")
             .Produces(StatusCodes.Status204NoContent)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status409Conflict);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
         return app;
     }
 
@@ -138,7 +138,7 @@ public static class InstrumentEndpoints
 
     private static IResult ToError(string? code, string? message)
     {
-        var error = new AcquisitionEndpoints.ApiErrorResponse(code ?? "InstrumentError",
+        var error = new ApiErrorResponse(code ?? "InstrumentError",
             message ?? "Instrument operation failed.");
         return code switch
         {
@@ -180,13 +180,13 @@ public static class InstrumentEndpoints
             }
             catch (JsonException)
             {
-                return Results.BadRequest(new AcquisitionEndpoints.ApiErrorResponse("InvalidRequest", "Invalid JSON payload."));
+                return Results.BadRequest(new ApiErrorResponse("InvalidRequest", "Invalid JSON payload."));
             }
         }
 
         if (!TryParseAutoZeroMode(body?.Mode, out var mode))
         {
-            return Results.BadRequest(new AcquisitionEndpoints.ApiErrorResponse(
+            return Results.BadRequest(new ApiErrorResponse(
                 "InvalidAutoZeroMode",
                 "AutoZero mode must be 'Sample', 'Percent100', or 'Percent0'."));
         }
