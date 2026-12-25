@@ -1,9 +1,10 @@
 $ErrorActionPreference = 'Stop'
 Get-Command go -ErrorAction Stop | Out-Null
+$frontendUrl = if ($env:FRONTEND_DEVSERVER_URL) { $env:FRONTEND_DEVSERVER_URL.TrimEnd('/') + '/' } else { 'http://127.0.0.1:5273/' }
 try {
-    Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -UseBasicParsing -TimeoutSec 3 | Out-Null
+    Invoke-WebRequest -Uri $frontendUrl -UseBasicParsing -TimeoutSec 3 | Out-Null
 } catch {
-    throw 'Vite is not responding on 127.0.0.1:5173. Start the existing Flow Pilot development stack first.'
+    throw "Vite is not responding on $frontendUrl. Start the existing Flow Pilot development stack first."
 }
 Push-Location -LiteralPath $PSScriptRoot
 try {

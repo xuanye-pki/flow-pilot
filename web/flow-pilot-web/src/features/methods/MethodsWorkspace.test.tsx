@@ -862,7 +862,8 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('textbox', { name: 'Instrument model' })).toHaveValue('Lambda 35 Peak');
     expect(editor.getByRole('textbox', { name: 'Instrument model' })).toHaveAttribute('readonly');
     await user.click(editor.getByRole('button', { name: 'Save draft' }));
-    await editor.findByDisplayValue('M-001');
+    await editor.findByRole('button', { name: 'Lock (ES)' });
+    expect(editor.queryByRole('textbox', { name: 'Method Code' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '首个扫描' })).toBeVisible();
     expect(api.create).toHaveBeenCalledTimes(1);
     expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -893,7 +894,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '波长扫描');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     await user.click(within(screen.getAllByRole('tabpanel')[0]!).getByRole('button', { name: 'Save draft' }));
-    await within(screen.getAllByRole('tabpanel')[0]!).findByDisplayValue('M-002');
+    await within(screen.getAllByRole('tabpanel')[0]!).findByRole('button', { name: 'Lock (ES)' });
     expect(screen.getByRole('heading', { name: '波长扫描' })).toBeVisible();
 
     // Reopening a method saved from a new tab focuses that tab instead of duplicating it.
@@ -1555,7 +1556,7 @@ describe('Method Library and Editor Workspaces', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // New tab opened for M-002 with working copy 750 nm
-    await within(activePanel()).findByDisplayValue('M-002');
+    await within(activePanel()).findByRole('heading', { name: '基准方法 (Copy)' });
     await user.click(within(activePanel()).getByRole('button', { name: 'Data Collection' }));
     expect(within(activePanel()).getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('750');
 

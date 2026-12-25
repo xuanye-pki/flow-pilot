@@ -15,6 +15,9 @@ measurement sample name so a matching sample spectrum is used.
 .PARAMETER SimulatorPort
 TCP port shared by the simulator and DeviceHost. Requires -Simulator.
 
+.PARAMETER FrontendPort
+Loopback TCP port used by Vite (and passed to Wails via FRONTEND_DEVSERVER_URL). Defaults to 5273.
+
 .PARAMETER Desktop
 Also start the Wails desktop host after Vite is ready. Requires Go and WebView2 Runtime.
 
@@ -29,6 +32,8 @@ param(
     [switch]$Simulator,
     [ValidateRange(1, 65535)]
     [int]$SimulatorPort = 7000,
+    [ValidateRange(1, 65535)]
+    [int]$FrontendPort = 5273,
     [switch]$Desktop
 )
 
@@ -40,7 +45,7 @@ if ($PSBoundParameters.ContainsKey('SimulatorPort') -and -not $Simulator) {
 
 $root = Split-Path -Parent $PSScriptRoot
 $frontendRoot = Join-Path $root 'web\flow-pilot-web'
-$frontendUrl = 'http://127.0.0.1:5173/'
+$frontendUrl = "http://127.0.0.1:$FrontendPort/"
 Get-Command dotnet -ErrorAction Stop | Out-Null
 $frontendCommand = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
 $frontendArgs = @()
@@ -63,6 +68,9 @@ if ($Desktop) {
 $devEnvironment = [ordered]@{
     DOTNET_ENVIRONMENT     = 'Development'
     ASPNETCORE_ENVIRONMENT = 'Development'
+}
+if ($PSBoundParameters.ContainsKey('FrontendPort') -or -not $env:FRONTEND_DEVSERVER_URL) {
+    $devEnvironment['FRONTEND_DEVSERVER_URL'] = "http://127.0.0.1:$FrontendPort"
 }
 
 $processes = @()
@@ -95,7 +103,7 @@ try {
     $launches += @{ Name = 'DeviceHost'; File = 'dotnet'; Args = @(
         'run', '--no-build', '--no-launch-profile', '--project', 'src\Hosts\FlowPilot.DeviceHost') }
     $launches += @{ Name = 'Frontend'; File = $frontendCommand.Source; WorkingDirectory = $frontendRoot; Args = (
-        $frontendArgs + @('dev', '--host', '127.0.0.1', '--port', '5173', '--strictPort')) }
+        $frontendArgs + @('dev', '--host', '127.0.0.1', '--port', "$FrontendPort", '--strictPort')) }
 
     foreach ($launch in $launches) {
         $directory = if ($launch.WorkingDirectory) { $launch.WorkingDirectory } else { $root }

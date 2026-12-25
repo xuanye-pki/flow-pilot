@@ -1,5 +1,6 @@
 * text=auto
 *.sql text eol=lf
+*.sh text eol=lf
 
 # PDF reference documents
 docs/**/*.[Pp][Dd][Ff] filter=lfs diff=lfs merge=lfs -text

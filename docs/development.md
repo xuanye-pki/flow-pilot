@@ -117,7 +117,7 @@ Start PostgreSQL separately as above and supply `PGPASSWORD` through the environ
 .\scripts\start-develop-host.ps1 -Desktop -Simulator
 ```
 
-The script builds `FlowPilot.sln` once, then runs the .NET processes with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5173`. Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
+The script builds `FlowPilot.sln` once, then runs the .NET processes with `--no-build` in the current console, sets both hosts to `Development`, and binds Server to `127.0.0.1:5100` and Vite to `127.0.0.1:5273` (override with `-FrontendPort` / `--frontend-port`, or `FLOWPILOT_FRONTEND_PORT` when running `pnpm dev` directly). Use a running PostgreSQL instance and installed frontend dependencies. If execution policy blocks the script, run it with `powershell -ExecutionPolicy Bypass -File scripts\start-develop-host.ps1`.
 
 Until EXT-01 supplies object-level authorization, the formal calculation HTTP routes (submit, query and download, including the Chianti result projection) only accept loopback requests in `Development`. Do not expose these listeners through a reverse proxy, tunnel, or port forward. This is a development boundary, not operator authentication or authorization to deploy the formal calculation API in production.
 
@@ -203,7 +203,7 @@ Start Vite in another terminal:
 pnpm --dir web\flow-pilot-web dev
 ```
 
-Open <http://127.0.0.1:5173>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In **仪器管理**, connect an instrument and verify its displayed name and serial. Wait for **允许新采集** in the status bar. Open **状态与恢复** for the detailed Server and DeviceHost gates.
+Open <http://127.0.0.1:5273>. Vite proxies `/api`, `/health` and `/hubs` (including WebSockets) to Server on port 5100. Both HTTP development servers bind to loopback. `/health/live` reports Server liveness. In **仪器管理**, connect an instrument and verify its displayed name and serial. Wait for **允许新采集** in the status bar. Open **状态与恢复** for the detailed Server and DeviceHost gates.
 
 Recovery first verifies the registered instrument identity, exclusive control, Idle state, invalidated old permits, absence of unsettled physical commands, and reliable handoff of recovery data. A Server/DeviceHost restart, Host generation change, gRPC reconnect or Spool backlog alone does not require an operator confirmation. After automatic verification, new independent scans can be accepted without creating a technical confirmation record. `PreSecurityTechnicalConfirmation` remains required for original operations or field problems that need operator action, including unconfirmed `Unknown` operations, local CLI interventions and storage faults. Historical `Unknown` results remain unchanged; automatic continuation and rescanning remain prohibited. Target-machine recovery acceptance is still separate from automated verification.
 
