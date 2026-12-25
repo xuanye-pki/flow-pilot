@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using FlowPilot.DeviceHost.Protocol;
 using FlowPilot.HostRuntime;
+using FlowPilot.Modules.Instruments;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
@@ -65,6 +66,7 @@ public sealed class AutoZeroEndpointTests
         builder.Logging.ClearProviders();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(gate);
+        builder.Services.AddInstrumentsModule();
         builder.Services.AddSingleton<IDeviceHostGateway>(gateway);
         builder.Services.AddSingleton<IInstrumentRegistrationService>(new StubRegistrationService());
         if (runtimeService is not null)
