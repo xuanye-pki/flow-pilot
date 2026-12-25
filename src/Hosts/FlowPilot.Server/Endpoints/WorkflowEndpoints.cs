@@ -13,7 +13,7 @@ public static class WorkflowEndpoints
             Results.Ok(await definitions.GetDraftAsync(ct)))
             .WithName("GetChiantiWorkflowDraft")
             .Produces<WorkflowDraft>()
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         group.MapPut("/draft", async (SaveWorkflowDraft request, [FromServices] IWorkflowDefinitions definitions, CancellationToken ct) =>
         {
             var result = await definitions.SaveDraftAsync(request, ct);
@@ -23,7 +23,7 @@ public static class WorkflowEndpoints
             .Produces<WorkflowDraft>()
             .Produces<WorkflowDefinitionError>(StatusCodes.Status400BadRequest)
             .Produces<WorkflowDraftConflict>(StatusCodes.Status409Conflict)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         group.MapPost("/validate", Validate)
             .WithName("ValidateChiantiWorkflowDefinition")
             .Produces<WorkflowValidationResult>()
@@ -43,24 +43,24 @@ public static class WorkflowEndpoints
             .Produces<WorkflowRevision>(StatusCodes.Status201Created)
             .Produces<WorkflowDefinitionError>(StatusCodes.Status400BadRequest)
             .Produces<WorkflowDraftConflict>(StatusCodes.Status409Conflict)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         group.MapGet("/revisions", async ([FromServices] IWorkflowRevisions revisions, CancellationToken ct) =>
             Results.Ok(await revisions.ListRevisionsAsync(ct)))
             .WithName("ListChiantiWorkflowRevisions")
             .Produces<IReadOnlyList<WorkflowRevisionSummary>>()
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         group.MapGet("/revisions/latest", async ([FromServices] IWorkflowRevisions revisions, CancellationToken ct) =>
             await revisions.GetLatestRevisionAsync(ct) is { } revision ? Results.Ok(revision) : RevisionNotFound())
             .WithName("GetLatestChiantiWorkflowRevision")
             .Produces<WorkflowRevision>()
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         group.MapGet("/revisions/{revisionId:guid}", async (Guid revisionId, [FromServices] IWorkflowRevisions revisions, CancellationToken ct) =>
             await revisions.GetRevisionAsync(revisionId, ct) is { } revision ? Results.Ok(revision) : RevisionNotFound())
             .WithName("GetChiantiWorkflowRevision")
             .Produces<WorkflowRevision>()
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status404NotFound)
-            .Produces<AcquisitionEndpoints.ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
+            .Produces<ApiErrorResponse>(StatusCodes.Status422UnprocessableEntity);
         WorkflowFormulaTraceEndpoints.MapRevisionFormulaTrace(group);
         return app;
     }
@@ -75,7 +75,7 @@ public static class WorkflowEndpoints
             }
             catch (WorkflowCompatibilityException ex)
             {
-                return Results.Json(new AcquisitionEndpoints.ApiErrorResponse(ex.Code, ex.Message), statusCode: status);
+                return Results.Json(new ApiErrorResponse(ex.Code, ex.Message), statusCode: status);
             }
         });
 
@@ -86,7 +86,7 @@ public static class WorkflowEndpoints
     }
 
     private static IResult RevisionNotFound() =>
-        Results.NotFound(new AcquisitionEndpoints.ApiErrorResponse("WorkflowRevisionNotFound", "未找到已发布修订。"));
+        Results.NotFound(new ApiErrorResponse("WorkflowRevisionNotFound", "未找到已发布修订。"));
 
     private static IResult Rejected(long? currentVersion, IReadOnlyList<WorkflowIssue>? issues) =>
         currentVersion is { } version
