@@ -391,6 +391,7 @@ message InstrumentConnectionTarget {
   int32 port = 3;
   string model = 4;
   string serial_number = 5;
+  bool is_simulator = 6;
 }
 
 message RebuildInstrumentSessionResponse {

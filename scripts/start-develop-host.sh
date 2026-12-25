@@ -120,10 +120,6 @@ fi
 # Environment variables override appsettings*.json for this script and its child processes.
 export DOTNET_ENVIRONMENT=Development
 export ASPNETCORE_ENVIRONMENT=Development
-if [[ "$simulator" == true ]]; then
-    # DeviceHost forwards the measurement sample name so the simulator can select a sample spectrum.
-    export FlowPilot__Instrument__SendSimulatorScanSampleName=true
-fi
 
 names=()
 pids=()

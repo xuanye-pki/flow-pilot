@@ -36,8 +36,9 @@ public sealed class PhoenixConnectionOptions
     public string? ExpectedModel { get; set; }
 
     /// <summary>
-    /// Development only: before each passive scan, sends the simulator-only sample selection command (0xFE/0x01)
-    /// with the operator sample label. Real instruments do not implement command group 0xFE; never enable it for them.
+    /// Direct/test mode only: when no managed target is selected, controls whether DeviceHost sends the
+    /// simulator-only sample selection command (0xFE/0x01) before each passive scan. When a target is selected
+    /// by Server, <see cref="InstrumentConnectionTarget.IsSimulator"/> governs this behavior instead.
     /// </summary>
     public bool SendSimulatorScanSampleName { get; set; }
 
@@ -2782,7 +2783,10 @@ public sealed class PhoenixResidentSession : IAsyncDisposable
                     return;
                 }
 
-                if (_options.SendSimulatorScanSampleName)
+                var sendSimulatorSampleName = Volatile.Read(ref _selectedTarget) is { } selectedTarget
+                    ? selectedTarget.IsSimulator
+                    : _options.SendSimulatorScanSampleName;
+                if (sendSimulatorSampleName)
                 {
                     var sampleExchange = await SendSimulatorScanSampleNameAsync(command.SampleLabel).ConfigureAwait(false);
                     if (!sampleExchange.Succeeded || !IsConnected)

@@ -569,6 +569,66 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.Equal("chianti-1", sim.State.LastScanSpectrumName);
     }
 
+    [Theory]
+    [InlineData("simulator", true)]
+    [InlineData("physical", false)]
+    public async Task SelectedTargetDeviceSourceControlsSimulatorSampleSelectionThroughGrpc(
+        string deviceSource, bool expectSampleCommand)
+    {
+        var sim = StartSimulator(out _);
+        ((InMemorySpectrumSource)sim.SpectrumSource).Register(
+            "chianti-1", InMemorySpectrumSource.CreateFlatAbsorbance("chianti-1", 190, 1100, 1, 0.8));
+        var received = new System.Collections.Concurrent.ConcurrentQueue<PhoenixCommandId>();
+        sim.CommandReceived += received.Enqueue;
+
+        var dbPath = Path.Combine(_tempDir, $"target-source-{deviceSource}.db");
+        var heldLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
+        {
+            LockName = SingleInstanceLockIdentity.ComputeDeviceHostLockName(dbPath),
+            LockDirectory = Path.Combine(_tempDir, "locks"),
+        });
+        _disposables.Add(heldLock);
+        await using var session = await PhoenixResidentSession.StartStrictAsync(
+            heldLock,
+            dbPath,
+            new PhoenixConnectionOptions
+            {
+                AwaitSelectedInstrument = true,
+                CommandTimeout = TimeSpan.FromSeconds(5),
+                StopTimeout = TimeSpan.FromSeconds(3),
+            });
+
+        var udsSocketPath = Path.Combine(_tempDir, "ts.sock");
+        var (_, coordinator) = await StartGrpcServerAsync(
+            new DeviceHostServerTransportOptions { Transport = "uds", UdsSocketPath = udsSocketPath },
+            new DeviceHostRegistration("host-1"),
+            persistenceOptions: new InstrumentsPersistenceOptions { UseManagedInstrumentSelection = true });
+        await using var client = new DeviceHostDualStreamClient(
+            new DeviceHostClientTransportOptions { DeviceHostId = "host-1", Transport = "uds", UdsSocketPath = udsSocketPath },
+            session);
+        var connect = await client.ConnectAsync();
+        Assert.True(connect.ControlAccepted && connect.SpectrumAccepted, connect.ControlRejectReason ?? connect.SpectrumRejectReason);
+
+        var hw = sim.State.GetSystemInfo();
+        var target = new Contracts.RegisteredInstrument(
+            $"inst-{deviceSource}", "Test", hw.Model, hw.SerialNumber, "127.0.0.1", sim.Port, true,
+            DeviceSource: deviceSource, ProtocolModel: hw.Model);
+        var change = await coordinator.ChangeTargetAsync(target, authorityEpoch: 2, recoverTarget: false, CancellationToken.None);
+        Assert.True(change.Succeeded, change.Detail);
+        await VerifyCleanSessionAsync(coordinator);
+
+        var snap = coordinator.GetSessionSnapshot();
+        var digest = SemanticDigestCalculator.ComputePassiveScanDigest("PassiveScan", "v1", 200, 205, 1, (uint)PhoenixScanSpeed.Speed480);
+        var dispatch = await coordinator.DispatchPassiveScanAsync(new PassiveScanCommandRequest(
+            $"op-src-{deviceSource}", $"cmd-src-{deviceSource}", "PassiveScan", "v1", digest, 200, 205, 1, (uint)PhoenixScanSpeed.Speed480,
+            snap.ConnectionSessionId, snap.AccessSessionId, snap.AuthorityEpoch, SampleLabel: "chianti-1"));
+        Assert.True(dispatch.Status == DeviceCommandStatus.Accepted, $"{dispatch.Status}: {dispatch.Detail}");
+
+        await WaitUntilOperationSettledAsync(coordinator, $"op-src-{deviceSource}");
+        Assert.Equal(expectSampleCommand, received.Contains(new PhoenixCommandId(0xFE, 0x01)));
+        Assert.Equal(expectSampleCommand, sim.State.LastScanSpectrumName == "chianti-1");
+    }
+
     [Fact]
     public async Task StreamDisconnectRequiresReconciliationAndReopensAutomaticallyAfterVerifiedHandoff()
     {

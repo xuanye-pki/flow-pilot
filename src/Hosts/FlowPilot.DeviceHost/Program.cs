@@ -109,9 +109,6 @@ using (singleInstanceLock)
             AwaitSelectedInstrument = !fixedTarget || instrumentPort is not > 0,
             ExpectedSerialNumber = builder.Configuration["FlowPilot:Instrument:ExpectedSerialNumber"],
             ExpectedModel = builder.Configuration["FlowPilot:Instrument:ExpectedModel"],
-            // Simulator-only command; gated to Development so it can never be sent to a production instrument.
-            SendSimulatorScanSampleName = builder.Environment.IsDevelopment() &&
-                builder.Configuration.GetValue<bool>("FlowPilot:Instrument:SendSimulatorScanSampleName"),
             IdleObservationInterval = TimeSpan.FromMilliseconds(
                 builder.Configuration.GetValue<int?>("FlowPilot:Instrument:IdleObservationIntervalMs") ?? 5000),
             TelemetryObservationInterval = TimeSpan.FromMilliseconds(
