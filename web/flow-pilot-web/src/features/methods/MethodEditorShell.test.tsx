@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError, TransportError } from '../../infrastructure/http/apiError';
-import type { AutoZeroInstrumentResponse } from '../instruments/instrumentApi';
+import type { AutoZeroInstrumentResponse } from '../instruments';
 import type { AcquisitionRecord } from '../measurement/acquisitionTypes';
 import type {
   Lambda35PeakCapabilities,
