@@ -1,5 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
+import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
 import { TopToolbar } from './TopToolbar';
 import { useAcquisitionConsole } from '../features/measurement/useAcquisitionConsole';
 import type { FlowPilotApiClient } from '../features/measurement/acquisitionApi';
@@ -123,6 +125,15 @@ function Harness({
   );
 }
 
+function renderHarness(apiClient: FlowPilotApiClient, realtimeClient: AcquisitionRealtimeClient) {
+  const queryClient = createWorkbenchQueryClient({ retry: false });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <Harness apiClient={apiClient} realtimeClient={realtimeClient} />
+    </QueryClientProvider>,
+  );
+}
+
 it('hides telemetry readings while SignalR is reconnecting or disconnected and restores after reconnect', async () => {
   const realtime = createMockRealtime();
   const status = makeStatus('inst-a', makeTelemetry(260.25, '2026-12-23T04:00:01.000Z'));
@@ -131,7 +142,7 @@ it('hides telemetry readings while SignalR is reconnecting or disconnected and r
     listAcquisitions: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
   } as unknown as FlowPilotApiClient;
 
-  render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
+  renderHarness(apiClient, realtime.client);
 
   const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('260.25')).toBeInTheDocument());
@@ -167,7 +178,7 @@ it('does not let a stale HTTP system status snapshot overwrite a newer SignalR t
     listAcquisitions: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
   } as unknown as FlowPilotApiClient;
 
-  render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
+  renderHarness(apiClient, realtime.client);
   const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('300.00')).toBeInTheDocument());
 
@@ -199,7 +210,7 @@ it('clears telemetry when SignalR sends null or when instrumentId switches', asy
     listAcquisitions: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
   } as unknown as FlowPilotApiClient;
 
-  render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
+  renderHarness(apiClient, realtime.client);
   const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('250.00')).toBeInTheDocument());
 
@@ -243,7 +254,7 @@ it('keeps telemetry empty when a stale HTTP snapshot finishes after SignalR clea
     listAcquisitions: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
   } as unknown as FlowPilotApiClient;
 
-  render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
+  renderHarness(apiClient, realtime.client);
   const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('300.00')).toBeInTheDocument());
 
@@ -274,7 +285,7 @@ it('clears stale telemetry when same-instrument HTTP resync returns CONNECTED wi
     listAcquisitions: vi.fn().mockResolvedValue({ items: [], totalCount: 0 }),
   } as unknown as FlowPilotApiClient;
 
-  render(<Harness apiClient={apiClient} realtimeClient={realtime.client} />);
+  renderHarness(apiClient, realtime.client);
   const readout = () => within(screen.getByRole('status', { name: 'Instrument status' }));
   await waitFor(() => expect(readout().getByText('280.00')).toBeInTheDocument());
 
