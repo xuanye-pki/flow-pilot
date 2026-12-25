@@ -1,4 +1,4 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { WorkflowFormula } from '../workflowTypes';
 import { i18n } from '../../../shared/i18n';
 
 export type PortType = 'spectrum' | 'calculationResult';
@@ -36,7 +36,7 @@ export const portSpecs: Record<NodeTypeId, { input: PortSpec | null; output: Por
 type NodeConfig = {
   'manual.confirm': { instruction: string; role?: 'preparation' | 'review' };
   'measurement.scan': { methodRevisionId: string | null };
-  'processing.scientific': components['schemas']['WorkflowFormula'] | { configId: string | null; pathlengthMm: number };
+  'processing.scientific': WorkflowFormula | { configId: string | null; pathlengthMm: number };
   'result.register': Record<string, never>;
 };
 

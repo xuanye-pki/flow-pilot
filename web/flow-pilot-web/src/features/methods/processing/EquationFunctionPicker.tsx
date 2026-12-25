@@ -13,7 +13,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { EquationFunctionCatalogResponseSchema } from '../api/methodContractTypes';
 import { spacing, typography } from '../../../shared/tokens/designTokens';
 import { FormTextField } from '../../../shared/ui/form';
 import { formControlSx, formSizes } from '../../../shared/ui/forms/formStyles';
@@ -21,7 +21,7 @@ import { getFunctionMeta } from './equationCatalogMeta';
 import { catalogFunctionTemplate, insertFunctionTemplate, numericFunctionTemplate } from './equationFunctionInsertion';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, type FormulaRange } from './equationOperandCompletion';
 
-type Catalog = components['schemas']['EquationFunctionCatalogResponse'];
+type Catalog = EquationFunctionCatalogResponseSchema;
 type FunctionTarget = { text: string; scope: object; field: HTMLTextAreaElement; range?: FormulaRange };
 const api = createApiClient();
 

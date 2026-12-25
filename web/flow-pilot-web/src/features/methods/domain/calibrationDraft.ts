@@ -1,14 +1,19 @@
 import { i18n } from '../../../shared/i18n';
 import { compareNumberDrafts, parseNumberDraft, shiftDecimal } from '../../../shared/ui/inputs/numberDraft';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodCalibrationPreviewSchema,
+  MethodCalibrationSettingsSchema,
+  MethodCalibrationStandardSchema,
+  MethodPreparedCalibrationModelEdits,
+} from '../api/methodContractTypes';
 import type { MethodValidationIssue } from '../api/methodApi';
 import { usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
-export type CalibrationSettings = components['schemas']['MethodCalibrationSettings'];
-export type CalibrationStandard = components['schemas']['MethodCalibrationStandard'];
-export type CalibrationPreview = components['schemas']['MethodCalibrationPreview'];
+export type CalibrationSettings = MethodCalibrationSettingsSchema;
+export type CalibrationStandard = MethodCalibrationStandardSchema;
+export type CalibrationPreview = MethodCalibrationPreviewSchema;
 export type CalibrationFields = Omit<CalibrationSettings, 'recalDays' | 'standardLevel'> & { recalDaysInput: string; standardLevel: string };
-type PreparedCalibrationModelEdits = components['schemas']['MethodPreparedCalibrationModelEdits'];
+type PreparedCalibrationModelEdits = MethodPreparedCalibrationModelEdits;
 
 const prefix = 'configuration.calibration.';
 export const calibrationField = (field: string) => prefix + field;

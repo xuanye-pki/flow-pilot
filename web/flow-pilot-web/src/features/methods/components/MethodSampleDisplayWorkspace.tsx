@@ -69,6 +69,8 @@ type NormalizedFormatSettings = {
   requireComplete: boolean;
 };
 
+import { readStorageItem, writeStorageJson } from '../../../infrastructure/storage/browserStorage';
+
 type FavoriteColumn = {
   name: string;
   kind: 'DataEntry' | 'TextSelection';
@@ -88,7 +90,7 @@ type TemplateApplyPatch = {
 
 function readFavoriteColumns(): FavoriteColumn[] {
   try {
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+    const raw = readStorageItem('local', FAVORITES_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -742,10 +744,9 @@ export function MethodSampleDisplayWorkspace({
           choices: currentCustom.kind === 'TextSelection' ? cleanChoices(currentCustom.choices) : [],
           ...(currentCustom.dataProtection ? { dataProtection: true } : {}),
         }];
-    try {
-      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(next));
+    if (writeStorageJson('local', FAVORITES_STORAGE_KEY, next)) {
       setFavorites(next);
-    } catch {
+    } else {
       setFavoriteError(t('sampleDisplay.columnEditor.favoriteStorageError'));
     }
   }

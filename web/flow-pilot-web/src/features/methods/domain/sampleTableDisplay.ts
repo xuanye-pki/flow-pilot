@@ -1,9 +1,9 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { MethodSampleColumnDisplaySchema, MethodSampleTableDisplaySchema } from '../api/methodContractTypes';
 import { compareNumberDrafts, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import type { SampleTemplate } from './methodSampleTemplate';
 
-export type SampleColumnDisplay = components['schemas']['MethodSampleColumnDisplay'];
-export type SampleTableDisplay = components['schemas']['MethodSampleTableDisplay'];
+export type SampleColumnDisplay = MethodSampleColumnDisplaySchema;
+export type SampleTableDisplay = MethodSampleTableDisplaySchema;
 
 const fixedDisplayIds = new Set(['sampleId', 'type', 'description', 'concentration', 'factor']);
 const decimalDisplayRules = { allowScientificNotation: true };

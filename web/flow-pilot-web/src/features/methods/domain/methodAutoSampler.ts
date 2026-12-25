@@ -1,20 +1,24 @@
 import { i18n } from '../../../shared/i18n';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  AutoSamplerDecimalTextSchema,
+  LegacyAutoSamplerSettingsSchema,
+  MethodSampleAutoSamplerSchema,
+  ReferenceAutoSamplerCapabilitySchema,
+} from '../api/methodContractTypes';
 import { parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from '../api/methodApi';
 import { inheritsTargetTemperature } from './methodTemperature';
 import type { SampleRow, SampleTemplate } from './methodSampleTemplate';
 
-type Schemas = components['schemas'];
-export type AutoSampler = Schemas['LegacyAutoSamplerSettings'];
-export type AutoSamplerCapability = Schemas['ReferenceAutoSamplerCapability'];
-type RowSampler = Schemas['MethodSampleAutoSampler'];
+export type AutoSampler = LegacyAutoSamplerSettingsSchema;
+export type AutoSamplerCapability = ReferenceAutoSamplerCapabilitySchema;
+type RowSampler = MethodSampleAutoSamplerSchema;
 export const AUTO_SAMPLER_PATH = 'configuration.accessories.legacyAutoSampler';
 export const SAMPLER_VALUES = ['probeDepthMm', 'fillSeconds', 'purgeSeconds', 'delaySeconds'] as const;
 export type SamplerValue = typeof SAMPLER_VALUES[number];
 export type SamplerDraftInputs = Partial<Record<SamplerValue, string>>;
-export type AutoSamplerDecimalText = Schemas['AutoSamplerDecimalText'];
+export type AutoSamplerDecimalText = AutoSamplerDecimalTextSchema;
 export const samplerRowColumns = [
   { field: 'position', get title() { return i18n.t('methods:autoSampler.columns.position'); }, aliases: ['Position [AutoSampler]', 'asSampleCell', 'AutoSampler Position'] },
   { field: 'returnPosition', get title() { return i18n.t('methods:autoSampler.columns.returnPosition'); }, aliases: ['Return Position [AutoSampler]', 'asReturnCell'] },

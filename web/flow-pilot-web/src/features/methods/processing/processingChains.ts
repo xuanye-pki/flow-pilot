@@ -1,8 +1,8 @@
 import { compareNumberDrafts, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { MethodProcessingConfigurationSchema, MethodProcessingStepSchema } from '../api/methodContractTypes';
 
-export type ProcessingConfiguration = components['schemas']['MethodProcessingConfiguration'];
-export type ProcessingStep = components['schemas']['MethodProcessingStep'];
+export type ProcessingConfiguration = MethodProcessingConfigurationSchema;
+export type ProcessingStep = MethodProcessingStepSchema;
 export type ChainKey = 'preProcessChain' | 'postProcessChain';
 
 export const emptyProcessing: ProcessingConfiguration = { preProcessChain: [], postProcessChain: [] };

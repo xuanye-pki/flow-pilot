@@ -1,9 +1,8 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { WorkflowEquation, WorkflowFormula } from '../workflowTypes';
 import { i18n } from '../../../shared/i18n';
 
-type Schemas = components['schemas'];
-export type Formula = Schemas['WorkflowFormula'];
-export type Equation = Schemas['WorkflowEquation'];
+export type Formula = WorkflowFormula;
+export type Equation = WorkflowEquation;
 export type FormulaSpectrum = { source: string; unit?: string; start?: number; end?: number; interval?: number };
 
 export const formulaFunctions = [

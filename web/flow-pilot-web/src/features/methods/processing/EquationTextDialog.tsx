@@ -5,7 +5,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider,
   IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Crosshair, FolderSearch, HelpCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { EquationFunctionCapabilitySchema } from '../api/methodContractTypes';
 import { colors, typography } from '../../../shared/tokens/designTokens';
 import { FormGrid, FormInput, FormSegmented, FormSelect, FormTextField } from '../../../shared/ui/form';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
@@ -77,7 +77,7 @@ export function EquationTextDialog({
   const [yvalCoord, setYvalCoord] = useState('');
   const [yvalError, setYvalError] = useState('');
   const [refDialogOpen, setRefDialogOpen] = useState(false);
-  const [catalogFunctions, setCatalogFunctions] = useState<components['schemas']['EquationFunctionCapability'][]>([]);
+  const [catalogFunctions, setCatalogFunctions] = useState<EquationFunctionCapabilitySchema[]>([]);
   const open = active && draft.visible;
   const available = open && !draft.stale && !confirmDiscard;
   const formulaCheck = useEquationFormulaCheck({ draft, open, available, input });

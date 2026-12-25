@@ -1,15 +1,19 @@
 import { i18n } from '../../../shared/i18n';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodPeltierSettingsSchema,
+  PeltierDecimalTextSchema,
+  PtckTemperatureCorrectionSchema,
+  ReferenceTemperatureCapabilitySchema,
+} from '../api/methodContractTypes';
 import { parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import { accessoryDefaultText } from './methodAccessoryDecimals';
 import type { MethodValidationIssue } from '../api/methodApi';
 import { defaultCellChanger, physicalSlots, type MethodAccessories, type LinearCellChanger } from './methodAccessories';
 
-type Schemas = components['schemas'];
-export type Peltier = Schemas['MethodPeltierSettings'];
-export type TemperatureCapability = Schemas['ReferenceTemperatureCapability'];
-type Correction = Schemas['PtckTemperatureCorrection'];
-export type PeltierDecimalText = Schemas['PeltierDecimalText'];
+export type Peltier = MethodPeltierSettingsSchema;
+export type TemperatureCapability = ReferenceTemperatureCapabilitySchema;
+type Correction = PtckTemperatureCorrectionSchema;
+export type PeltierDecimalText = PeltierDecimalTextSchema;
 export const TEMPERATURE_PATH = 'configuration.accessories.peltier';
 export const SAMPLE_TEMPERATURE = 'targetTemperatureCOverride';
 

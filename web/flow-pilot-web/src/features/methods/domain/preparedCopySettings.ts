@@ -1,12 +1,16 @@
 import { i18n } from '../../../shared/i18n';
 import { compareNumberDrafts } from '../../../shared/ui/inputs/numberDraft';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type {
+  MethodPreparedCalibrationSettingsEdits,
+  MethodPreparedScanSettingsEdits,
+  MethodPreparedWaveAnalysisEdits,
+} from '../api/methodContractTypes';
 import { exactCalibrationNumber, validCalibrationLimit, type CalibrationFields, type CalibrationSettings } from './calibrationDraft';
 import { activeQuantWavelengths, type ScanningQuantConfiguration, type ScanningQuantDecimalText, type ScanningQuantFields } from './scanningQuantDraft';
 import { firstBaseline, type WavelengthQuantSettings } from './wavelengthQuantDraft';
 
 export function preparedCalibrationSettingsPatch(saved: CalibrationSettings, working: CalibrationFields):
-    { settings: CalibrationSettings; intent?: components['schemas']['MethodPreparedCalibrationSettingsEdits'] } | { reason: string } {
+    { settings: CalibrationSettings; intent?: MethodPreparedCalibrationSettingsEdits } | { reason: string } {
   const editType = working.type !== saved.type;
   const editR2Limit = working.r2Limit !== saved.r2Limit;
   const editStandardTolerance = working.standardTolerance !== saved.standardTolerance;
@@ -33,7 +37,7 @@ export function preparedCalibrationSettingsPatch(saved: CalibrationSettings, wor
 export function preparedScanSettingsPatch(base: ScanningQuantConfiguration, parsed: ScanningQuantConfiguration,
   original: ScanningQuantDecimalText, exact: ScanningQuantDecimalText, saved: ScanningQuantFields, working: ScanningQuantFields):
     { configuration: ScanningQuantConfiguration; decimalText: ScanningQuantDecimalText;
-      intent?: components['schemas']['MethodPreparedScanSettingsEdits'] } | { reason: string } {
+      intent?: MethodPreparedScanSettingsEdits } | { reason: string } {
   if (!base.quant || !parsed.quant) return { reason: i18n.t('methods:preparedCopy.scanConfigUnavailable') };
   const active = activeQuantWavelengths(working);
   const wavelengthKeys = ['signalEndNm', 'basePoint1Nm', 'basePoint2Nm'] as const;
@@ -74,7 +78,7 @@ export function preparedScanSettingsPatch(base: ScanningQuantConfiguration, pars
 }
 
 export function preparedWaveAnalysisPatch(saved: WavelengthQuantSettings, working: WavelengthQuantSettings, allowTransitions: boolean):
-    { settings: WavelengthQuantSettings; intent?: components['schemas']['MethodPreparedWaveAnalysisEdits'] } | { reason: string } {
+    { settings: WavelengthQuantSettings; intent?: MethodPreparedWaveAnalysisEdits } | { reason: string } {
   const editBaselineMode = saved.baselineMode !== working.baselineMode;
   const editBasePoint1 = saved.basePoint1WavelengthId !== working.basePoint1WavelengthId;
   const editBasePoint2 = saved.basePoint2WavelengthId !== working.basePoint2WavelengthId;
