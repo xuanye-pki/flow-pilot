@@ -34,6 +34,7 @@ import {
   type MethodBaselineCorrectionSettings,
   type MethodLifecycleAction,
   type MethodLifecycleTransitionResponse,
+  type MethodOpticsSettings,
   type MethodOutputOptionsSettings,
   type MethodSopSettings,
   type MethodValidationIssue,
@@ -135,6 +136,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   temperatureDecimalInputs?: TemperatureDraftInputs;
   scanningQuant?: ScanningQuantFields;
   thermalWavelengthInput?: string;
+  thermalWavelengthsActive?: boolean;
   thermalRows?: readonly ThermalDraftRow[];
   wavelengthQuant?: WavelengthQuantFields;
   calibration?: CalibrationFields;
@@ -144,6 +146,7 @@ export interface MethodFormFields extends ScanCycleDraftFields {
   intervalInput: string;
   scanSpeedCode: number;
   measurementMode: string;
+  opticsActive?: boolean;
   use100Baseline: boolean;
   use0Baseline: boolean;
   baselineCorrection?: MethodBaselineCorrectionSettings | null;
@@ -830,6 +833,44 @@ export function adaptConfigurationForModel(
       const { acquisition: _acq, ...rest } = next;
       next = { ...rest, referenceAcquisition: { ...defaultReferenceScanAcquisition } } as EditableMethodConfiguration;
     }
+  } else if (next.optics) {
+    const isNativeTarget = targetModel === nativeScanModel;
+    const allowedSlits = isNativeTarget ? [0.5, 1, 2, 4] : [0.5, 1, 2, 5, 20];
+    const defaultSlit = isNativeTarget ? 2 : 1;
+    let optics = { ...next.optics };
+    let changed = false;
+    if (!allowedSlits.includes(optics.slitBandwidthNm)) {
+      droppedItems.push(`Slit bandwidth ${optics.slitBandwidthNm} nm (reset to ${defaultSlit} nm)`);
+      optics = { ...optics, slitBandwidthNm: defaultSlit };
+      changed = true;
+    }
+    if (optics.uvLampEnabled && optics.visibleLampEnabled && optics.lampSwitchWavelengthNm != null) {
+      const nm = optics.lampSwitchWavelengthNm;
+      if (isNativeTarget && (!Number.isInteger(nm) || nm < 280 || nm > 450)) {
+        droppedItems.push(`Lamp switch wavelength ${nm} nm (reset to 340 nm)`);
+        optics = { ...optics, lampSwitchWavelengthNm: 340 };
+        changed = true;
+      } else if (!isNativeTarget && (nm < 290 || nm > 370 || Math.round(nm * 10) !== nm * 10)) {
+        droppedItems.push(`Lamp switch wavelength ${nm} nm (reset to 319.2 nm)`);
+        optics = { ...optics, lampSwitchWavelengthNm: 319.2 };
+        changed = true;
+      }
+    }
+    if (changed) next = { ...next, optics } as EditableMethodConfiguration;
+  }
+
+  if (next.methodType === 'TimeDrive') {
+    if (targetModel !== nativeScanModel && next.intervalSeconds < 1) {
+      droppedItems.push(`TimeDrive interval ${next.intervalSeconds} s (adjusted to 1 s)`);
+      next = {
+        ...next,
+        intervalSeconds: 1,
+        responseSeconds: Math.min(next.responseSeconds, 1),
+      };
+    } else if (targetModel === nativeScanModel && next.intervalSeconds > 60) {
+      droppedItems.push(`TimeDrive interval ${next.intervalSeconds} s (adjusted to 60 s)`);
+      next = { ...next, intervalSeconds: 60 };
+    }
   }
 
   if (next.accessories) {
@@ -950,13 +991,39 @@ export function fieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
     autoSamplerDecimalText: detail.autoSamplerDecimalText, temperatureDecimalInputs: peltierProjectionInputs(detail.peltierDecimalText) };
 }
 
+const LEGACY_THERMAL_WAVELENGTH_ID = '00000000-0000-0000-0000-000000000001';
+
+export function defaultOpticsForModel(model: string): MethodOpticsSettings {
+  return model === nativeScanModel
+    ? { measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true, lampSwitchWavelengthNm: 340 }
+    : { measurementMode: 'Absorbance', slitBandwidthNm: 1, uvLampEnabled: true, visibleLampEnabled: true, lampSwitchWavelengthNm: 319.2 };
+}
+
+function opticsFieldsFrom(config: EditableMethodConfiguration) {
+  const defaults = defaultOpticsForModel(config.instrumentModel);
+  const optics = config.methodType === 'Scan' ? undefined : config.optics;
+  const source = optics ?? defaults;
+  return {
+    measurementMode: source.measurementMode,
+    slitBandwidthNm: source.slitBandwidthNm,
+    uvLampEnabled: source.uvLampEnabled,
+    visibleLampEnabled: source.visibleLampEnabled,
+    lampSwitchWavelengthInput: source.lampSwitchWavelengthNm == null ? '' : String(source.lampSwitchWavelengthNm),
+    opticsActive: Boolean(optics),
+  };
+}
+
 function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields {
   const metadata = {
     ...(detail.configuration.outputOptions !== undefined ? { outputOptions: detail.configuration.outputOptions } : {}),
     ...(detail.configuration.sop !== undefined ? { sop: detail.configuration.sop } : {}),
+    ...(detail.configuration.baselineCorrection !== undefined ? { baselineCorrection: detail.configuration.baselineCorrection } : {}),
+    use100Baseline: detail.configuration.use100Baseline ?? false,
+    use0Baseline: detail.configuration.use0Baseline ?? false,
   };
   if (detail.configuration.methodType === 'TimeDrive') return {
     ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
+    ...opticsFieldsFrom(detail.configuration),
     accessories: detail.configuration.accessories, sampleTemplate: detail.configuration.sampleTemplate,
     processing: detail.configuration.processing,
     timeDrive: timeDriveFieldsFromConfiguration(detail.configuration, detail.timeDriveDecimalText),
@@ -964,7 +1031,9 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
   if (detail.configuration.methodType === 'ScanningQuant') {
     const a = detail.configuration.acquisition;
     const exact = detail.scanningQuantDecimalText;
-    return { ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
+    return { ...emptyFields, ...cycleFieldsFromSettings(detail.configuration.cycles),
+      name: detail.name, description: detail.description ?? '', ...metadata,
+      ...opticsFieldsFrom(detail.configuration),
       sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
       startWavelengthInput: exact?.startWavelengthNm ?? String(a.startWavelengthNm),
       endWavelengthInput: exact?.endWavelengthNm ?? String(a.endWavelengthNm),
@@ -976,17 +1045,26 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
     const config = detail.configuration;
     const exact = detail.thermalDecimalText;
     const byId = new Map(exact?.ramp.map(row => [row.id, row]));
+    const waveExact = new Map(exact?.wavelengths?.map(row => [row.id, row.text]));
+    const wavelengthRows = config.wavelengths && config.wavelengths.length > 0
+      ? config.wavelengths.map(({ id, wavelengthNm }) => ({ id, input: waveExact.get(id) ?? String(wavelengthNm) }))
+      : [{ id: LEGACY_THERMAL_WAVELENGTH_ID, input: exact?.wavelengthNm ?? String(config.wavelengthNm) }];
     return {
       ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
+      ...opticsFieldsFrom(config),
       sampleTemplate: config.sampleTemplate, processing: config.processing, accessories: config.accessories,
       thermalWavelengthInput: exact?.wavelengthNm ?? String(config.wavelengthNm),
+      thermalWavelengthsActive: Boolean(config.wavelengths),
+      wavelengthRows,
       thermalRows: config.ramp.map(row => thermalDraftFrom(row, byId.get(row.id))),
     };
   }
   if (detail.configuration.methodType === 'WavelengthProgram' || detail.configuration.methodType === 'WavelengthQuant') {
     const exact = new Map(detail.wavelengthDecimalText?.map(row => [row.id, row.text]));
     return {
-      ...emptyFields, name: detail.name, description: detail.description ?? '', ...metadata,
+      ...emptyFields, ...cycleFieldsFromSettings(detail.configuration.cycles),
+      name: detail.name, description: detail.description ?? '', ...metadata,
+      ...opticsFieldsFrom(detail.configuration),
       sampleTemplate: detail.configuration.sampleTemplate, processing: detail.configuration.processing, accessories: detail.configuration.accessories,
       wavelengthRows: detail.configuration.wavelengths.map(({ id, wavelengthNm }) => ({ id, input: exact.get(id) ?? String(wavelengthNm) })),
       ...(detail.configuration.methodType === 'WavelengthQuant' ? {
@@ -995,13 +1073,12 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
       } : {}),
     };
   }
-  const { acquisition, referenceAcquisition, use100Baseline, use0Baseline, baselineCorrection } = detail.configuration;
+  const { acquisition, referenceAcquisition } = detail.configuration;
   const p = referenceAcquisition ?? acquisition;
   if (!p) throw new UnsupportedMethodEditorError();
   return {
     ...cycleFieldsFromSettings(detail.configuration.cycles),
     ...metadata,
-    ...(baselineCorrection !== undefined ? { baselineCorrection } : {}),
     processing: detail.configuration.processing,
     name: detail.name,
     description: detail.description ?? '',
@@ -1012,8 +1089,6 @@ function regularFieldsFromDetail(detail: EditableMethodDetail): MethodFormFields
     intervalInput: String(p.intervalNm),
     scanSpeedCode: 'speedNmPerMin' in p ? p.speedNmPerMin : p.scanSpeedCode,
     measurementMode: p.measurementMode,
-    use100Baseline: use100Baseline ?? false,
-    use0Baseline: use0Baseline ?? false,
     slitBandwidthNm: p.slitBandwidthNm,
     uvLampEnabled: p.uvLampEnabled,
     visibleLampEnabled: p.visibleLampEnabled,
@@ -1048,6 +1123,76 @@ function parseStrictInteger(raw: string): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
+function parseOpticsDraft(
+  fields: MethodFormFields,
+  instrumentModel: string,
+  previewOnly: boolean,
+): { optics?: MethodOpticsSettings; issues: MethodValidationIssue[] } {
+  if (!fields.opticsActive) return { issues: [] };
+  const issues: MethodValidationIssue[] = [];
+  const isNative = instrumentModel === nativeScanModel;
+  const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
+  if (!previewOnly && !fields.uvLampEnabled && !fields.visibleLampEnabled) {
+    issues.push({
+      severity: 'error',
+      field: 'configuration.optics.uvLampEnabled',
+      code: 'NoLampEnabled',
+      message: i18n.t('methods:dataCollection.lampOff'),
+    });
+  }
+
+  let lampSwitchWavelengthNm: number | null = null;
+  if (fields.lampSwitchWavelengthInput.trim() !== '') {
+    const parsedSwitch = isNative
+      ? parseStrictInteger(fields.lampSwitchWavelengthInput)
+      : parseScanDecimalNumber(fields.lampSwitchWavelengthInput);
+    if (parsedSwitch === null) {
+      if (dualLamp && !previewOnly) {
+        issues.push({
+          severity: 'error',
+          field: 'configuration.optics.lampSwitchWavelengthNm',
+          code: 'InvalidLampSwitchWavelength',
+          message: i18n.t(isNative ? 'methods:store.lampSwitchIntInvalid' : 'methods:store.lampSwitchNumberInvalid'),
+        });
+      }
+    } else if (dualLamp && !previewOnly) {
+      const min = isNative ? 280 : 290;
+      const max = isNative ? 450 : 370;
+      if (parsedSwitch < min || parsedSwitch > max || (!isNative && Math.round(parsedSwitch * 10) !== parsedSwitch * 10)) {
+        issues.push({
+          severity: 'error',
+          field: 'configuration.optics.lampSwitchWavelengthNm',
+          code: 'InvalidLampSwitchWavelength',
+          message: `${min}–${max} nm`,
+        });
+      } else {
+        lampSwitchWavelengthNm = parsedSwitch;
+      }
+    } else {
+      lampSwitchWavelengthNm = parsedSwitch;
+    }
+  } else if (dualLamp && !previewOnly && !isNative) {
+    issues.push({
+      severity: 'error',
+      field: 'configuration.optics.lampSwitchWavelengthNm',
+      code: 'InvalidLampSwitchWavelength',
+      message: '290–370 nm',
+    });
+  }
+
+  if (issues.length > 0) return { issues };
+  return {
+    issues: [],
+    optics: {
+      measurementMode: fields.measurementMode,
+      slitBandwidthNm: fields.slitBandwidthNm,
+      uvLampEnabled: fields.uvLampEnabled,
+      visibleLampEnabled: fields.visibleLampEnabled,
+      lampSwitchWavelengthNm,
+    },
+  };
+}
+
 function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfiguration, previewOnly = false,
   effective?: EffectiveSampleConcentrations, options?: { preserveSavedNullResponses: boolean }): {
   name: string;
@@ -1062,8 +1207,13 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   const issues: MethodValidationIssue[] = [];
   const trimmedName = fields.name.trim();
   const cycleDraft = parseCycleDraft(fields);
+  const supportsCycles =
+    base.methodType === 'Scan' ||
+    base.methodType === 'ScanningQuant' ||
+    base.methodType === 'WavelengthProgram' ||
+    base.methodType === 'WavelengthQuant';
   if (!previewOnly) {
-    if (base.methodType === 'Scan') issues.push(...cycleDraft.issues);
+    if (supportsCycles) issues.push(...cycleDraft.issues);
     issues.push(...temperatureDraftIssues(fields.accessories?.peltier, fields.temperatureDraftInputs),
       ...sipperDraftIssues(fields.accessories?.sipper, fields.sipperDrafts),
       ...samplerDraftIssues(fields.accessories?.legacyAutoSampler, fields.samplerDraftInputs));
@@ -1072,9 +1222,32 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     issues.push({ severity: 'error', field: 'name', code: 'InvalidMethodName', message: i18n.t('methods:store.nameRequired') });
   }
 
+  if (!previewOnly && !isEnergyMode(fields.measurementMode) && !fields.baselineCorrection?.neverExpire) {
+    const expire = fields.baselineCorrection?.expireTime;
+    if (
+      fields.baselineExpirationDraft !== undefined ||
+      (fields.baselineCorrection != null && (expire == null || !Number.isSafeInteger(expire) || expire < 1))
+    ) {
+      issues.push({
+        severity: 'error',
+        field: 'configuration.baselineCorrection.expireTime',
+        code: 'InvalidBaselineExpireTime',
+        message: i18n.t('methods:corrections.positiveIntegerError'),
+      });
+    }
+  }
+
+  const opticsDraft = base.methodType === 'Scan'
+    ? { optics: undefined, issues: [] as MethodValidationIssue[] }
+    : parseOpticsDraft(fields, base.instrumentModel, previewOnly);
+  issues.push(...opticsDraft.issues);
+
   const commonMetadata = {
     ...(fields.outputOptions === undefined ? {} : { outputOptions: fields.outputOptions }),
     ...(fields.sop === undefined ? {} : { sop: normalizeSop(fields.sop) }),
+    ...(fields.baselineCorrection === undefined ? {} : { baselineCorrection: fields.baselineCorrection }),
+    ...(fields.use100Baseline ? { use100Baseline: true } : {}),
+    ...(fields.use0Baseline ? { use0Baseline: true } : {}),
   };
 
   if (base.methodType === 'ScanningQuant') {
@@ -1087,6 +1260,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       configuration: !parsed.configuration || issues.length ? null : {
         ...parsed.configuration,
         ...commonMetadata,
+        ...(opticsDraft.optics ? { optics: opticsDraft.optics } : {}),
+        ...(cycleDraft.settings ? { cycles: cycleDraft.settings } : {}),
         ...(calibration?.settings ? { calibration: calibration.settings } : {}),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1095,14 +1270,43 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
   }
 
   if (base.methodType === 'ThermalDenaturation') {
-    const wave = readThermalWavelength(fields.thermalWavelengthInput ?? '');
+    const rows = fields.wavelengthRows ?? (fields.thermalWavelengthInput !== undefined
+      ? [{ id: LEGACY_THERMAL_WAVELENGTH_ID, input: fields.thermalWavelengthInput }]
+      : []);
+    const useMulti = Boolean(fields.thermalWavelengthsActive) || rows.length > 1;
+    const wave = useMulti
+      ? readWavelengthDraft(rows)
+      : (() => {
+          const single = readThermalWavelength(rows[0]?.input ?? fields.thermalWavelengthInput ?? '');
+          return {
+            values: single.value === null ? [] : [{ id: rows[0]?.id ?? LEGACY_THERMAL_WAVELENGTH_ID, wavelengthNm: single.value }],
+            issues: single.issues,
+            decimalText: single.text === null ? [] : [{ id: rows[0]?.id ?? LEGACY_THERMAL_WAVELENGTH_ID, text: single.text }],
+          };
+        })();
     const ramp = readThermalDraft(fields.thermalRows ?? []);
     issues.push(...wave.issues, ...ramp.issues);
+    const primaryRow = wave.values[0];
+    const primaryText = primaryRow
+      ? wave.decimalText.find(item => item.id === primaryRow.id)?.text ?? normalizeWavelengthDecimal(rows[0]?.input ?? '') ?? String(primaryRow.wavelengthNm)
+      : null;
+    const multiDecimalText = useMulti && wave.issues.length === 0
+      ? wave.values.map((row, idx) => ({
+          id: row.id,
+          text: wave.decimalText.find(item => item.id === row.id)?.text ?? normalizeWavelengthDecimal(rows[idx]?.input ?? '') ?? String(row.wavelengthNm),
+        }))
+      : undefined;
     return {
       name: trimmedName, description: fields.description.trim() || null, issues,
-      thermalDecimalText: wave.text === null || issues.length ? undefined : { wavelengthNm: wave.text, ramp: ramp.decimalText },
-      configuration: issues.length || wave.value === null ? null : {
-        ...base, ...commonMetadata, wavelengthNm: wave.value, ramp: ramp.stages,
+      thermalDecimalText: primaryText === null || issues.length ? undefined : {
+        wavelengthNm: primaryText,
+        ramp: ramp.decimalText,
+        ...(multiDecimalText ? { wavelengths: multiDecimalText } : {}),
+      },
+      configuration: issues.length || !primaryRow ? null : {
+        ...base, ...commonMetadata, wavelengthNm: primaryRow.wavelengthNm, ramp: ramp.stages,
+        ...(useMulti ? { wavelengths: wave.values } : {}),
+        ...(opticsDraft.optics ? { optics: opticsDraft.optics } : {}),
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1115,6 +1319,8 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     issues.push(...wavelengthIssues);
     const shared = { wavelengths: values,
       ...commonMetadata,
+      ...(opticsDraft.optics ? { optics: opticsDraft.optics } : {}),
+      ...(cycleDraft.settings ? { cycles: cycleDraft.settings } : {}),
       ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
       ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
       ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1142,6 +1348,7 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
       configuration: issues.length ? null : {
         ...draft.configuration,
         ...commonMetadata,
+        ...(opticsDraft.optics ? { optics: opticsDraft.optics } : {}),
         ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
         ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
         ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1179,21 +1386,6 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     }
   }
 
-  if (!previewOnly && !isEnergyMode(fields.measurementMode) && !fields.baselineCorrection?.neverExpire) {
-    const expire = fields.baselineCorrection?.expireTime;
-    if (
-      fields.baselineExpirationDraft !== undefined ||
-      (fields.baselineCorrection != null && (expire == null || !Number.isSafeInteger(expire) || expire < 1))
-    ) {
-      issues.push({
-        severity: 'error',
-        field: 'configuration.baselineCorrection.expireTime',
-        code: 'InvalidBaselineExpireTime',
-        message: i18n.t('methods:corrections.positiveIntegerError'),
-      });
-    }
-  }
-
   if (issues.length > 0 || start === null || end === null || interval === null) {
     return {
       name: trimmedName,
@@ -1219,7 +1411,6 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
     configuration: {
       ...base,
       ...commonMetadata,
-      ...(fields.baselineCorrection === undefined ? {} : { baselineCorrection: fields.baselineCorrection }),
       ...(fields.accessories === undefined ? {} : { accessories: fields.accessories }),
       ...(fields.sampleTemplate === undefined ? {} : { sampleTemplate: fields.sampleTemplate }),
       ...(fields.processing === undefined ? {} : { processing: fields.processing }),
@@ -1227,8 +1418,6 @@ function parseDraftInputs(fields: MethodFormFields, base: EditableMethodConfigur
         ? { referenceAcquisition: { ...base.referenceAcquisition, ...parameters, speedNmPerMin: fields.scanSpeedCode } }
         : { acquisition: { ...base.acquisition, ...parameters, scanSpeedCode: fields.scanSpeedCode } }),
       cycles: cycleDraft.settings,
-      use100Baseline: fields.use100Baseline || undefined,
-      use0Baseline: fields.use0Baseline || undefined,
     },
     issues: [],
   };
@@ -1292,6 +1481,8 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     candidateCycles.issues.length > 0
     || JSON.stringify(candidateCycles.settings) !== JSON.stringify(parseCycleDraft(savedFields).settings)
     || fields.thermalWavelengthInput !== savedFields.thermalWavelengthInput
+    || Boolean(fields.thermalWavelengthsActive) !== Boolean(savedFields.thermalWavelengthsActive)
+    || Boolean(fields.opticsActive) !== Boolean(savedFields.opticsActive)
     || JSON.stringify(fields.thermalRows ?? null) !== JSON.stringify(savedFields.thermalRows ?? null)
     || JSON.stringify(fields.wavelengthRows ?? null) !== JSON.stringify(savedFields.wavelengthRows ?? null)
     || JSON.stringify(fields.timeDrive ?? null) !== JSON.stringify(savedFields.timeDrive ?? null)
@@ -1317,7 +1508,9 @@ export function isMethodDirty(detail: EditableMethodDetail | null, fields: Metho
     || fields.visibleLampEnabled !== savedFields.visibleLampEnabled
     || fields.use100Baseline !== savedFields.use100Baseline
     || fields.use0Baseline !== savedFields.use0Baseline
-    || ((detail.configuration.methodType === 'Scan' && detail.configuration.referenceAcquisition ? parseStrictFiniteNumber : parseStrictInteger)(fields.lampSwitchWavelengthInput)
+    || (((detail.configuration.methodType === 'Scan' && detail.configuration.referenceAcquisition) ||
+        (detail.configuration.methodType !== 'Scan' && detail.configuration.instrumentModel !== nativeScanModel)
+        ? parseStrictFiniteNumber : parseStrictInteger)(fields.lampSwitchWavelengthInput)
       ?? fields.lampSwitchWavelengthInput)
       !== (savedFields.lampSwitchWavelengthInput === '' ? '' : Number(savedFields.lampSwitchWavelengthInput))
   );
@@ -1544,6 +1737,20 @@ export function createMethodEditorController(
     if (key === 'measurementMode' && isEnergyMode(nextFields.measurementMode)) {
       nextFields.use100Baseline = false;
       nextFields.use0Baseline = false;
+    }
+    if (
+      state.detail?.configuration.methodType !== 'Scan' &&
+      (key === 'measurementMode' || key === 'slitBandwidthNm' || key === 'uvLampEnabled' ||
+        key === 'visibleLampEnabled' || key === 'lampSwitchWavelengthInput')
+    ) {
+      nextFields.opticsActive = true;
+    }
+    if (state.detail?.configuration.methodType === 'ThermalDenaturation' && key === 'wavelengthRows') {
+      const rows = nextFields.wavelengthRows ?? [];
+      nextFields.thermalWavelengthInput = rows[0]?.input ?? '';
+      if (rows.length > 1 || state.fields.thermalWavelengthsActive) {
+        nextFields.thermalWavelengthsActive = true;
+      }
     }
     let intervalAdjustment = '';
     if (key === 'scanSpeedCode') {
@@ -2064,14 +2271,19 @@ export function createMethodEditorController(
 
   async function requestScanPreview(signal: AbortSignal) {
     const state = store.getState();
+    const methodType = state.detail?.configuration.methodType;
     if (signal.aborted || state.equationText || state.loadState !== 'ready' ||
-        state.detail?.configuration.methodType !== 'Scan' || !api.previewScan) return;
-    const parsed = parseDraftInputs(state.fields, state.detail.configuration, true);
-    if (!parsed.configuration) return; // Incomplete optical text must not reach the chart.
+        (methodType !== 'Scan' && methodType !== 'ScanningQuant') || !api.previewScan) return;
+    const parsed = parseDraftInputs(state.fields, state.detail!.configuration, true);
+    if (!parsed.configuration) {
+      if (store.getState().editSeq === state.editSeq) store.setState({ scanPreview: null });
+      return; // Incomplete optical text must not reach the chart.
+    }
     try {
       const result = await api.previewScan({
         name: i18n.t('methods:store.scanPreviewName'), description: null,
         ...accessoryCommandText(state.fields),
+        ...(parsed.scanningQuantDecimalText ? { scanningQuantDecimalText: parsed.scanningQuantDecimalText } : {}),
         configuration: { ...parsed.configuration, sampleTemplate: undefined, processing: undefined },
       }, signal);
       if (signal.aborted || store.getState().editSeq !== state.editSeq) return;

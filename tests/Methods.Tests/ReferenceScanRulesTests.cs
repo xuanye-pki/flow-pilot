@@ -11,7 +11,7 @@ public sealed class ReferenceScanRulesTests
     public void DefaultProfileHasNoProtocolProjectionAndValidOptics(string model)
     {
         var profile = Assert.IsType<ReferenceScanProfile>(ReferenceScanRules.GetProfile(model));
-        var method = new ScanMethodConfiguration(1, model, ReferenceAcquisition: profile.Defaults, Use100Baseline: true);
+        var method = new ScanMethodConfiguration(1, model, ReferenceAcquisition: profile.Defaults) { Use100Baseline = true };
         var result = MethodConfigurationRules.Validate("Scan", null, method);
         Assert.True(result.IsValid);
         Assert.Equal(201, result.ExpectedPointCount);

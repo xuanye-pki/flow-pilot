@@ -1,4 +1,4 @@
-module github.com/xuanye-pki/flow-pilot/web/desktop
+module github.com/xuanye/flow-pilot/web/desktop
 
 go 1.26.0
 

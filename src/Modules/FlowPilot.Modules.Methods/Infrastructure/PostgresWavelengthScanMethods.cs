@@ -1066,6 +1066,11 @@ internal sealed partial class PostgresWavelengthScanMethods(string connectionStr
             {
                 ScanMethodConfiguration { Acquisition: { } scan } => MpWavelengthScanMethodRules.ResolveEffectiveLampSwitchWavelengthNm(scan),
                 ScanMethodConfiguration { ReferenceAcquisition: { } scan } => ReferenceScanRules.EffectiveLampSwitch(scan),
+                ScanningQuantMethodConfiguration quant => MethodOpticsRules.EffectiveLampSwitch(quant.Optics),
+                WavelengthProgramMethodConfiguration program => MethodOpticsRules.EffectiveLampSwitch(program.Optics),
+                WavelengthQuantMethodConfiguration quant => MethodOpticsRules.EffectiveLampSwitch(quant.Optics),
+                TimeDriveMethodConfiguration time => MethodOpticsRules.EffectiveLampSwitch(time.Optics),
+                ThermalDenaturationMethodConfiguration thermal => MethodOpticsRules.EffectiveLampSwitch(thermal.Optics),
                 _ => null,
             },
             HasUnpublishedChanges: row.HasDraft,

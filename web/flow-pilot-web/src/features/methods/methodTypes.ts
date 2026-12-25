@@ -1,10 +1,10 @@
 export const methodTypeLabels: Readonly<Record<string, string>> = {
   Scan: 'Scan',
-  ScanningQuant: 'Scanning quant',
+  ScanningQuant: 'Scanning Quant',
   TimeDrive: 'Time Drive',
-  WavelengthQuant: 'Wavelength quant',
-  WavelengthProgram: 'Wavelength program',
-  ThermalDenaturation: 'Thermal denaturation',
+  WavelengthQuant: 'Wavelength Quant',
+  WavelengthProgram: 'Wavelength Program',
+  ThermalDenaturation: 'Thermal Denaturation',
 };
 
 export function methodTypeLabel(methodType?: string) {

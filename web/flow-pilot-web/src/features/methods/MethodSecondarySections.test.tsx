@@ -125,7 +125,7 @@ describe('MethodCorrectionsSection', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Baseline Corrections' })).toBeVisible();
     expect(screen.getByText('Baseline Determination')).toBeVisible();
     expect(screen.getByText('Baseline Expiration')).toBeVisible();
-    expect(screen.getByText(/not yet used during execution/i)).toBeVisible();
+    expect(screen.queryByText(/not yet used during execution/i)).not.toBeInTheDocument();
 
     const expiresInput = screen.getByRole('textbox', { name: 'Expires In' });
     expect(expiresInput).toHaveValue('8');
@@ -166,11 +166,14 @@ describe('MethodCorrectionsSection', () => {
     expect(screen.getByRole('textbox', { name: 'Expires In' })).toBeDisabled();
   });
 
-  it('shows unsupported note for non-Scan methods', () => {
+  it('renders baseline corrections for non-Scan methods and locks controls in E1 / E2 mode', async () => {
+    const user = userEvent.setup();
     render(<CorrectionsHarness scan={false} />);
 
-    expect(screen.getByText('Baseline corrections are not supported for this method type.')).toBeVisible();
-    expect(screen.queryByText('Baseline Determination')).not.toBeInTheDocument();
+    expect(screen.getByText('Baseline Determination')).toBeVisible();
+    expect(screen.getByText('Baseline Expiration')).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: '0%T Dark Baseline Correction' }));
+    expect(JSON.parse(screen.getByTestId('state').textContent ?? '{}').u0).toBe(true);
   });
 });
 
@@ -182,7 +185,7 @@ describe('MethodOutputOptionsSection', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Output & Display Options' })).toBeVisible();
     expect(screen.getByText('Report & Archiving')).toBeVisible();
     expect(screen.getByText('Numeric Precision & Interpolation')).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent(/not yet consumed by execution or report generation/i);
+    expect(screen.queryByText(/not yet consumed by execution or report generation/i)).not.toBeInTheDocument();
     expect(screen.getByText('12.3456789 → 12.3457')).toBeVisible();
     expect(screen.getByText('0.000123456')).toBeVisible();
     expect(screen.getByText('0.0001')).toBeVisible();
@@ -207,5 +210,33 @@ describe('MethodOutputOptionsSection', () => {
   it('clamps formatOutputNumber safely against out-of-range digit counts', () => {
     expect(formatOutputNumber(12.3456, { ...defaultOutputOptions, decimalPlaces: 99 })).toBe('12.345600000');
     expect(formatOutputNumber(12.3456, { ...defaultOutputOptions, precisionMode: 'SigFigs', sigFigs: 0 })).toBe('1e+1');
+  });
+
+  it('shows default Min R² 0.995 in calibration preview and minutes in ramp preview', () => {
+    const { rerender } = render(
+      <MethodSectionPreview section="calibration" detail={makeDetail()} fields={makeFields({ calibration: undefined })} />,
+    );
+    expect(screen.getByText('0.995')).toBeVisible();
+
+    rerender(
+      <MethodSectionPreview
+        section="ramp"
+        detail={makeDetail()}
+        fields={makeFields({
+          thermalRows: [{
+            id: 'stage-1',
+            startTemperatureC: '25',
+            targetTemperatureC: '95',
+            rampRateCPerMin: '1',
+            intervalTemperatureC: '1',
+            toleranceTemperatureC: '0.2',
+            waitSeconds: '0',
+            holdSeconds: '0',
+            cycles: '1',
+          }],
+        })}
+      />,
+    );
+    expect(screen.getByText('1.167 h')).toBeVisible();
   });
 });

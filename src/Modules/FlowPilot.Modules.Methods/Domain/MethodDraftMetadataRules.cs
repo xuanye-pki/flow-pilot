@@ -10,7 +10,7 @@ internal static class MethodDraftMetadataRules
 
     public static void Validate(MethodConfiguration configuration, string? scanMeasurementMode, List<MethodValidationIssue> issues)
     {
-        if (configuration is ScanMethodConfiguration { BaselineCorrection: { } baseline })
+        if (configuration.BaselineCorrection is { } baseline)
         {
             ValidateBaselineCorrection(baseline, scanMeasurementMode, issues);
         }

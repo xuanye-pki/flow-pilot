@@ -246,6 +246,7 @@ export function MethodSampleGrid({
       if (definition.sampler) return { ...col, minWidth: definition.id.endsWith('Override') ? 120 : 112 };
       if (definition.id === SAMPLE_TEMPERATURE) return { ...col, minWidth: 136 };
       if (definition.id === 'sampleId') return { ...col, flex: 1.3, minWidth: 138 };
+      if (definition.id === 'concentration') return { ...col, minWidth: 120 };
       if (definition.id === 'type') return {
         ...col, minWidth: 116,
         cellRenderer: ({ data, valueFormatted }: ICellRendererParams<SampleRow>) => {

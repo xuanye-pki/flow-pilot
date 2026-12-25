@@ -89,6 +89,11 @@ export function samplePasteColumns(
   const showConcentration = quantified || isDerivedPreparation(preparationMode);
   return [
     { id: 'sampleId', title: i18n.t('methods:samplePaste.columns.sampleId'), aliases: ['Sample ID', 'Sample Name'], required: true, maxLength: 160 },
+    { id: 'type', title: i18n.t('methods:samplePaste.columns.type'), aliases: ['Type', 'Sample Type'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
+    { id: 'description', title: i18n.t('methods:samplePaste.columns.description'), aliases: ['Description'], maxLength: 1000 },
+    ...samplePreparationColumns(preparationMode, quantified),
+    ...(showConcentration ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
+    ...(factorVisible ? [{ id: 'factor', title: i18n.t('methods:samplePaste.columns.factor'), aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
     ...(cellSlots ? [{ id: 'cell', title: getCellSlotTitle(), aliases: CELL_SLOT_HEADERS,
       choices: cellSlots.map(String), required: true, maxLength: 2 }] : []),
     ...(targetTemperature !== undefined ? [{ id: SAMPLE_TEMPERATURE, title: getSampleTargetTitle(),
@@ -103,11 +108,6 @@ export function samplePasteColumns(
     ...(sipper ? sipperRowColumns.map(({ field, title, aliases }) => ({
       id: sipperColumnId(field), title, aliases: [...aliases], unit: 's', numeric: true, maxLength: 64, sipper: true,
     })) : []),
-    { id: 'type', title: i18n.t('methods:samplePaste.columns.type'), aliases: ['Type', 'Sample Type'], required: true, choices: SAMPLE_TYPES, maxLength: 20 },
-    { id: 'description', title: i18n.t('methods:samplePaste.columns.description'), aliases: ['Description'], maxLength: 1000 },
-    ...samplePreparationColumns(preparationMode, quantified),
-    ...(showConcentration ? [{ id: 'concentration', title: i18n.t('methods:samplePaste.columns.concentration'), aliases: ['Concentration'], numeric: true, maxLength: 64 }] : []),
-    ...(factorVisible ? [{ id: 'factor', title: i18n.t('methods:samplePaste.columns.factor'), aliases: ['Factor'], numeric: true, required: true, maxLength: 64 }] : []),
     ...template.columns.map((column, index) => ({
       id: column.id, title: column.name || i18n.t('methods:common.unnamedColumn', { index: index + 1 }), custom: true,
       unit: column.unit, numeric: column.fieldType === 'Number', required: column.required,

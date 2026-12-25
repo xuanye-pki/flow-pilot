@@ -1,6 +1,9 @@
 import { Box, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { typography } from '../../shared/tokens/designTokens';
+import { calibrationFields, type CalibrationPreview } from './calibrationDraft';
+import { activeRateFields } from './timeDriveDraft';
+import { readThermalDraft, thermalCurve } from './thermalRamp';
 import type { FluidicsCapability } from './methodFluidics';
 import type { TemperatureCapability } from './methodTemperature';
 import { accessoryDisplayName, accessorySummary, type AccessoryPane } from './MethodAccessoriesWorkspace';
@@ -21,9 +24,19 @@ export interface MethodSectionPreviewProps {
   availableAccessories?: AccessoryPane[];
   temperature?: TemperatureCapability | null;
   fluidicCapability?: FluidicsCapability | null;
+  calibrationPreview?: CalibrationPreview | null;
+  analyteName?: string;
 }
 
 const OUTPUT_SAMPLE_VALUES = [0.000123456, 0.987654, 123.456789, 123456.789] as const;
+
+function ordinateDisplayLabel(mode: string): string {
+  switch (mode) {
+    case 'PercentTransmittance': return 'Transmittance';
+    case 'PercentReflectance': return 'Reflectance';
+    default: return mode;
+  }
+}
 
 function Summary({
   title,
@@ -51,12 +64,11 @@ function Summary({
               overflowWrap: 'anywhere',
             }}
           >
-            <Typography component="dt" variant="body2" color="text.secondary" sx={{ textAlign: numericLabels ? 'right' : 'left' }}>
+            <Typography component="dt" color="text.secondary" sx={{ textAlign: numericLabels ? 'right' : 'left' }}>
               {label}
             </Typography>
             <Typography
               component="dd"
-              variant="body2"
               sx={{ m: 0, textAlign: 'right', fontWeight: typography.panelHeading.fontWeight }}
             >
               {value}
@@ -76,6 +88,8 @@ export function MethodSectionPreview({
   availableAccessories = [],
   temperature,
   fluidicCapability,
+  calibrationPreview,
+  analyteName,
 }: MethodSectionPreviewProps) {
   const { t } = useTranslation('methods');
   const { t: tCommon } = useTranslation('common');
@@ -111,6 +125,7 @@ export function MethodSectionPreview({
               t('sectionPreview.sequence.typeRows', { type }),
               rows.filter((row) => row.type === type).length,
             ]),
+            [t('sectionPreview.sequence.excluded'), 0],
           ]}
         />
       );
@@ -152,7 +167,7 @@ export function MethodSectionPreview({
         <Summary
           title={t('sectionPreview.corrections.title')}
           rows={[
-            [t('sectionPreview.corrections.ordinate'), fields.measurementMode],
+            [t('sectionPreview.corrections.ordinate'), ordinateDisplayLabel(fields.measurementMode)],
             [
               t('sectionPreview.corrections.baseline100'),
               !energy && fields.use100Baseline ? t('sectionPreview.corrections.on') : t('sectionPreview.corrections.off'),
@@ -162,6 +177,76 @@ export function MethodSectionPreview({
               !energy && fields.use0Baseline ? t('sectionPreview.corrections.on') : t('sectionPreview.corrections.off'),
             ],
             [t('sectionPreview.corrections.expiration'), expiration],
+          ]}
+        />
+      );
+    }
+    case 'calibration': {
+      const standards = fields.sampleTemplate?.rows.filter((row) => row.type === 'Standard') ?? [];
+      const points = calibrationPreview?.points ?? [];
+      const distinctLevels = new Set(points.map((point) => point.concentration)).size;
+      const cal = fields.calibration ?? calibrationFields();
+      const r2Min = !cal?.checkR2
+        ? t('sectionPreview.calibration.off')
+        : cal.r2Limit.trim() && Number.isFinite(Number(cal.r2Limit))
+          ? cal.r2Limit
+          : t('sectionPreview.calibration.checkLimit');
+      return (
+        <Summary
+          title={t('sectionPreview.calibration.title')}
+          rows={[
+            [t('sectionPreview.calibration.analyte'), analyteName?.trim() || '—'],
+            [t('sectionPreview.calibration.usablePoints'), `${points.length} / ${standards.length}`],
+            [t('sectionPreview.calibration.distinctLevels'), distinctLevels],
+            [t('sectionPreview.calibration.r2'), calibrationPreview?.rSquared?.toFixed(6) ?? '—'],
+            [t('sectionPreview.calibration.r2Min'), r2Min],
+          ]}
+        />
+      );
+    }
+    case 'rate': {
+      const td = fields.timeDrive;
+      if (!td) return null;
+      const active = activeRateFields(td);
+      const windowValue = active.slope
+        ? `${td.values['rate.startSeconds']}–${td.values['rate.endSeconds']} s`
+        : active.endpoint
+          ? active.manual
+            ? `${td.values['rate.endpointSeconds']} s`
+            : td.endpointMode ?? 'Automatic'
+          : '—';
+      const baselineValue = active.baseline
+        ? `${td.values['rate.baselineStartSeconds']}–${td.values['rate.baselineEndSeconds']} s`
+        : t('sectionPreview.rate.off');
+      return (
+        <Summary
+          title={t('sectionPreview.rate.title')}
+          rows={[
+            [t('sectionPreview.rate.duration'), `${td.values.durationSeconds} s`],
+            [t('sectionPreview.rate.interval'), `${td.values.intervalSeconds} s`],
+            [t('sectionPreview.rate.analysis'), td.rateMode ?? 'None'],
+            [t('sectionPreview.rate.window'), windowValue],
+            [t('sectionPreview.rate.baseline'), baselineValue],
+          ]}
+        />
+      );
+    }
+    case 'ramp': {
+      const rows = fields.thermalRows ?? [];
+      const draft = readThermalDraft(rows);
+      const line = draft.issues.length ? [] : thermalCurve(draft.stages);
+      const totalCycles = draft.issues.length
+        ? '—'
+        : draft.stages.reduce((sum, stage) => sum + stage.cycles, 0);
+      return (
+        <Summary
+          title={t('sectionPreview.ramp.title')}
+          rows={[
+            [t('sectionPreview.ramp.stages'), rows.length],
+            [t('sectionPreview.ramp.totalCycles'), totalCycles],
+            [t('sectionPreview.ramp.start'), rows[0]?.startTemperatureC ? `${rows[0].startTemperatureC} °C` : '—'],
+            [t('sectionPreview.ramp.end'), rows.at(-1)?.targetTemperatureC ? `${rows.at(-1)!.targetTemperatureC} °C` : '—'],
+            [t('sectionPreview.ramp.duration'), line.length ? `${(line.at(-1)![0] / 60).toFixed(3)} h` : '—'],
           ]}
         />
       );

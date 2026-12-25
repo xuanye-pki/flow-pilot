@@ -1,10 +1,30 @@
 import { useMemo } from 'react';
+import type { EChartsOption } from 'echarts';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
-import { FormTextField, FormSection } from '../../shared/ui/form';
+import { useTheme } from '@mui/material/styles';
+import Button from '@mui/material/Button';
+import IconButton from '@mui/material/IconButton';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import Typography from '@mui/material/Typography';
+import { Copy, Plus, Trash2 } from 'lucide-react';
+import { SpectrumChart } from '../../shared/adapters/charts/SpectrumChart';
+import { colors, spacing, typography } from '../../shared/tokens/designTokens';
+import { FormInput, FormSectionCard } from '../../shared/ui/form';
 import {
-  appendThermalStage, maxThermalStages, readThermalDraft, thermalColumns, thermalCurve, thermalStagePath,
-  type ThermalDraftRow, type ThermalField, type ThermalStage,
+  appendThermalStage,
+  maxThermalStages,
+  readThermalDraft,
+  thermalColumns,
+  thermalCurve,
+  thermalStagePath,
+  type ThermalDraftRow,
+  type ThermalField,
+  type ThermalStage,
 } from './thermalRamp';
 
 interface Props {
@@ -12,104 +32,186 @@ interface Props {
   storedStages?: readonly ThermalStage[];
   onChange: (rows: readonly ThermalDraftRow[]) => void;
   fieldErrors: Readonly<Record<string, string>>;
+  readOnly?: boolean;
   inputRef: (id: string, field: ThermalField) => (input: HTMLInputElement | null) => void;
   addRef: (button: HTMLButtonElement | null) => void;
 }
 
-export function MethodThermalRampSection({ rows, storedStages, onChange, fieldErrors, inputRef, addRef }: Props) {
+function advanceRow(event: React.KeyboardEvent, nextId: string) {
+  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  const next = document.getElementById(nextId);
+  if (next instanceof HTMLInputElement) {
+    next.focus();
+    next.select();
+  }
+}
+
+export function MethodThermalRampSection({
+  rows,
+  storedStages,
+  onChange,
+  fieldErrors,
+  readOnly = false,
+  inputRef,
+  addRef,
+}: Props) {
   const { t } = useTranslation('methods');
   const draft = useMemo(() => readThermalDraft(rows), [rows]);
-  const points = useMemo(() => draft.issues.length ? [] : thermalCurve(draft.stages), [draft]);
-  const localErrorPaths = new Set(draft.issues.map(issue => issue.field));
-  const hasIncompleteLegacyRow = storedStages?.some(stage => rows.some(row => row.id === stage.id &&
+  const points = useMemo(() => (draft.issues.length ? [] : thermalCurve(draft.stages)), [draft]);
+  const localErrorPaths = new Set(draft.issues.map((issue) => issue.field));
+  const hasIncompleteLegacyRow = storedStages?.some((stage) => rows.some((row) => row.id === stage.id &&
     thermalColumns.some(({ field }) => stage[field] == null && row[field].trim() === '')));
+
+  const errorEntries = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const issue of draft.issues) {
+      if (!map.has(issue.field)) map.set(issue.field, issue.message);
+    }
+    for (const [field, message] of Object.entries(fieldErrors)) {
+      if (field.startsWith('configuration.ramp') && !map.has(field)) map.set(field, message);
+    }
+    return Array.from(map.entries());
+  }, [draft.issues, fieldErrors]);
+
+  function duplicateStage(index: number) {
+    if (rows.length >= maxThermalStages) return;
+    const row = rows[index]!;
+    const next = [...rows];
+    next.splice(index + 1, 0, {
+      ...row,
+      id: crypto.randomUUID(),
+      savedSeconds: row.savedSeconds ? { ...row.savedSeconds } : undefined,
+    });
+    onChange(next);
+  }
+
   return (
     <Stack spacing={2}>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-        <Typography variant="h2">{t('thermalRamp.title')}</Typography>
-        <Button ref={addRef} size="small" variant="outlined" disabled={rows.length >= maxThermalStages}
-          onClick={() => onChange(appendThermalStage(rows))}>{t('thermalRamp.addStage')}</Button>
+        <Typography variant="h2">{t('curves.ramp.title')}</Typography>
+        <Button
+          ref={addRef}
+          variant="outlined"
+          startIcon={<Plus size={14} />}
+          disabled={readOnly || rows.length >= maxThermalStages}
+          onClick={() => onChange(appendThermalStage(rows))}
+        >
+          {t('curves.ramp.addRamp')}
+        </Button>
       </Stack>
-      <FormSection title={t('thermalRamp.tableTitle')}>
+
+      <FormSectionCard title={t('curves.ramp.programCardTitle')} tooltip={t('curves.ramp.programTooltip')} contentSx={{ overflowX: 'auto' }}>
         {hasIncompleteLegacyRow && (
           <Typography color="text.secondary" variant="body2">{t('thermalRamp.incompleteLegacy')}</Typography>
         )}
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={t('thermalRamp.tableTitle')} sx={{ minWidth: 700, '& th, & td': { px: 0.5, whiteSpace: 'nowrap' } }}>
-            <TableHead>
-              <TableRow>
-                <TableCell scope="col">#</TableCell>
-                {thermalColumns.map(({ field, label, units }) => (
-                  <TableCell key={field} scope="col">{label}{units && <Typography component="div" variant="caption">{units}</Typography>}</TableCell>
-                ))}
-                <TableCell scope="col">{t('thermalRamp.actionsHeader')}</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.map((row, index) => (
-                <TableRow key={row.id}>
-                  <TableCell component="th" scope="row">{index + 1}</TableCell>
-                  {thermalColumns.map(({ field, label, units }) => {
-                    const path = thermalStagePath(index, field);
-                    return (
-                      <TableCell key={field}>
-                        <FormTextField fullWidth size="small" value={row[field]}
-                          inputRef={inputRef(row.id, field)} error={Boolean(fieldErrors[path]) || localErrorPaths.has(path)}
-                          slotProps={{ htmlInput: {
-                            'aria-label': t('thermalRamp.stageFieldAria', { index: index + 1, label, unit: units ? ` (${units})` : '' }),
-                            inputMode: field === 'cycles' ? 'numeric' : 'decimal',
-                          } }}
-                          onChange={event => onChange(rows.map(candidate => candidate.id === row.id
-                            ? { ...candidate, [field]: event.target.value } : candidate))}
-                          sx={{ minWidth: 70, '& input': { px: 0.75, fontVariantNumeric: 'tabular-nums' } }} />
-                      </TableCell>
-                    );
-                  })}
-                  <TableCell>
-                    <Button size="small" color="inherit" disabled={rows.length <= 1}
-                      aria-label={t('thermalRamp.deleteStageAria', { index: index + 1 })} onClick={() => onChange(rows.filter(candidate => candidate.id !== row.id))}>{t('common.delete')}</Button>
-                  </TableCell>
-                </TableRow>
+        <Table size="small" aria-label={t('curves.ramp.tableAria')} sx={{ '& td, & th': { px: 0.5, textAlign: 'center' } }}>
+          <TableHead>
+            <TableRow>
+              <TableCell>#</TableCell>
+              {thermalColumns.map(({ field, label, units }) => (
+                <TableCell key={field}>
+                  {label}
+                  {units && <><br />({units})</>}
+                </TableCell>
               ))}
-            </TableBody>
-          </Table>
-        </Box>
-      </FormSection>
-      <FormSection title={t('thermalRamp.previewTitle')}>
-        {points.length ? <ThermalPreview points={points} /> : (
-          <Typography color="error" variant="body2">{t('thermalRamp.previewInvalid')}</Typography>
+              <TableCell />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((row, index) => (
+              <TableRow key={row.id}>
+                <TableCell className="tabular-nums">{index + 1}</TableCell>
+                {thermalColumns.map(({ field, label, units }) => {
+                  const path = thermalStagePath(index, field);
+                  return (
+                    <TableCell key={field} sx={{ minWidth: 64 }}>
+                      <FormInput
+                        id={`ramp-cell-${index}-${field}`}
+                        ariaLabel={t('thermalRamp.stageFieldAria', { index: index + 1, label, unit: units ? ` (${units})` : '' })}
+                        numeric
+                        disabled={readOnly}
+                        value={row[field]}
+                        inputRef={inputRef(row.id, field)}
+                        error={Boolean(fieldErrors[path]) || localErrorPaths.has(path)}
+                        onKeyDown={(event) => advanceRow(event, `ramp-cell-${index + (event.shiftKey ? -1 : 1)}-${field}`)}
+                        onChange={(event) => onChange(rows.map((candidate) => candidate.id === row.id
+                          ? { ...candidate, [field]: event.target.value } : candidate))}
+                        inputSx={{ '& input': { px: 0.5 } }}
+                      />
+                    </TableCell>
+                  );
+                })}
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <IconButton
+                    aria-label={t('curves.ramp.duplicateAria', { index: index + 1 })}
+                    disabled={readOnly || rows.length >= maxThermalStages}
+                    onClick={() => duplicateStage(index)}
+                  >
+                    <Copy size={16} />
+                  </IconButton>
+                  <IconButton
+                    aria-label={t('curves.ramp.deleteAria', { index: index + 1 })}
+                    disabled={readOnly || rows.length <= 1}
+                    onClick={() => onChange(rows.filter((candidate) => candidate.id !== row.id))}
+                  >
+                    <Trash2 size={16} />
+                  </IconButton>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </FormSectionCard>
+
+      {errorEntries.map(([field, message]) => (
+        <Typography key={field} id={field + '-error'} color="error">
+          {message}
+        </Typography>
+      ))}
+
+      <FormSectionCard
+        title={t('curves.ramp.previewTitle')}
+        meta={points.length ? `${points.at(-1)![0].toFixed(2)} min` : undefined}
+      >
+        {points.length ? (
+          <ThermalPreviewChart points={points} />
+        ) : (
+          <Typography color="error">{t('curves.ramp.checkSettings')}</Typography>
         )}
-      </FormSection>
+      </FormSectionCard>
     </Stack>
   );
 }
 
-function ThermalPreview({ points }: { points: readonly [number, number][] }) {
+function ThermalPreviewChart({ points }: { points: readonly [number, number][] }) {
   const { t } = useTranslation('methods');
-  const total = points.at(-1)![0];
-  const temperatures = points.map(([, temperature]) => temperature);
-  const min = Math.min(...temperatures);
-  const max = Math.max(...temperatures);
-  const x = (minutes: number) => 60 + (minutes / (total || 1)) * 600;
-  const y = (temperature: number) => 190 - ((temperature - min) / (max - min || 1)) * 144;
-  const path = points.map(([minute, temperature], index) => `${index ? 'L' : 'M'}${x(minute).toFixed(3)} ${y(temperature).toFixed(3)}`).join('');
-  return (
-    <Box component="figure" sx={{ m: 0 }}>
-      <Typography component="figcaption" variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-        {t('thermalRamp.previewCaption', { minutes: total.toFixed(2) })}
-      </Typography>
-      <Box component="svg" role="img" aria-label={t('thermalRamp.previewAria')} viewBox="0 0 720 230"
-        sx={{ width: '100%', display: 'block', color: 'text.secondary', '& text': { fontSize: 12, fill: 'currentColor' } }}>
-        <path d="M60 46 V190 H660" fill="none" stroke="var(--wb-rule-strong)" />
-        <path d="M60 46 H660 M60 118 H660" fill="none" stroke="var(--wb-rule)" />
-        <text x="51" y="50" textAnchor="end">{max}</text>
-        <text x="51" y="193" textAnchor="end">{min}</text>
-        <text x="60" y="25">{t('thermalRamp.axisTemp')}</text>
-        <text x="60" y="209">0</text>
-        <text x="660" y="209" textAnchor="end">{total.toFixed(2)}</text>
-        <text x="360" y="225" textAnchor="middle">{t('thermalRamp.axisTime')}</text>
-        <Box component="path" d={path} fill="none" stroke="currentColor" strokeWidth={2.25} sx={{ color: 'primary.main' }} />
-      </Box>
-    </Box>
-  );
+  const theme = useTheme();
+  const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
+  const option = useMemo<EChartsOption>(() => {
+    const palette = colors[mode];
+    const primaryCurve = mode === 'dark' ? colors.series.tealDark : colors.series.teal;
+    const axisText = {
+      color: palette.textSecondary,
+      fontFamily: typography.chartLabel.fontFamily,
+      fontSize: typography.chartLabel.fontSize,
+    };
+    const axis = {
+      axisLabel: axisText,
+      nameTextStyle: axisText,
+      axisLine: { lineStyle: { color: palette.borderStrong } },
+      splitLine: { lineStyle: { color: palette.border, width: spacing.chart.gridLine } },
+      nameLocation: 'middle' as const,
+    };
+    return {
+      animation: false,
+      grid: { top: 16, left: 76, right: 26, bottom: 54 },
+      tooltip: { trigger: 'item', renderMode: 'richText', backgroundColor: palette.surface, textStyle: axisText },
+      xAxis: { ...axis, type: 'value', name: t('thermalRamp.axisTime'), nameGap: 32 },
+      yAxis: { ...axis, type: 'value', scale: true, name: t('thermalRamp.axisTemp'), nameGap: 52 },
+      series: [{ type: 'line', data: points.map(([x, y]) => [x, y]), showSymbol: true, color: primaryCurve }],
+    };
+  }, [points, mode, t]);
+
+  return <SpectrumChart option={option} height={300} ariaLabel={t('thermalRamp.previewAria')} />;
 }

@@ -1406,15 +1406,15 @@ export interface components {
       methodType: "Scan";
       acquisition?: null | components["schemas"]["MpWavelengthScanParameters"];
       referenceAcquisition?: null | components["schemas"]["ReferenceScanAcquisition"];
-      use100Baseline?: boolean;
-      use0Baseline?: boolean;
       cycles?: null | components["schemas"]["ScanCycleSettings"];
-      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
@@ -1424,11 +1424,16 @@ export interface components {
       analyticalWavelengthNm: number;
       quant?: null | components["schemas"]["ScanningQuantSettings"];
       calibration?: null | components["schemas"]["MethodCalibrationSettings"];
+      optics?: null | components["schemas"]["MethodOpticsSettings"];
+      cycles?: null | components["schemas"]["ScanCycleSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
@@ -1436,11 +1441,16 @@ export interface components {
       methodType: "ThermalDenaturation";
       wavelengthNm: number;
       ramp: components["schemas"]["MethodThermalRampStage"][];
+      wavelengths?: null | components["schemas"]["MethodWavelength"][];
+      optics?: null | components["schemas"]["MethodOpticsSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
@@ -1452,22 +1462,31 @@ export interface components {
       responseSeconds: number;
       durationDisplayUnit?: null | string;
       rate?: null | components["schemas"]["TimeDriveRateSettings"];
+      optics?: null | components["schemas"]["MethodOpticsSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
     MethodConfigurationWavelengthProgramMethodConfiguration: {
       methodType: "WavelengthProgram";
       wavelengths: components["schemas"]["MethodWavelength"][];
+      optics?: null | components["schemas"]["MethodOpticsSettings"];
+      cycles?: null | components["schemas"]["ScanCycleSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
@@ -1477,11 +1496,16 @@ export interface components {
       analyticalWavelengthId: string;
       quant?: null | components["schemas"]["WavelengthQuantSettings"];
       calibration?: null | components["schemas"]["MethodCalibrationSettings"];
+      optics?: null | components["schemas"]["MethodOpticsSettings"];
+      cycles?: null | components["schemas"]["ScanCycleSettings"];
       schemaVersion: number;
       instrumentModel: string;
       sampleTemplate?: null | components["schemas"]["MethodSampleTemplate"];
       processing?: null | components["schemas"]["MethodProcessingConfiguration"];
       accessories?: null | components["schemas"]["MethodAccessories"];
+      use100Baseline?: boolean;
+      use0Baseline?: boolean;
+      baselineCorrection?: null | components["schemas"]["MethodBaselineCorrectionSettings"];
       outputOptions?: null | components["schemas"]["MethodOutputOptionsSettings"];
       sop?: null | components["schemas"]["MethodSopSettings"];
     };
@@ -1615,6 +1639,13 @@ export interface components {
     MethodLifecycleTransitionResponse: {
       method: components["schemas"]["WavelengthScanMethodDetail"];
       event: components["schemas"]["MethodLifecycleEvent"];
+    };
+    MethodOpticsSettings: {
+      measurementMode: string;
+      slitBandwidthNm: number;
+      uvLampEnabled: boolean;
+      visibleLampEnabled: boolean;
+      lampSwitchWavelengthNm?: null | number;
     };
     MethodOutputOptionsSettings: {
       reportTemplate: string;
@@ -2364,6 +2395,7 @@ export interface components {
     ThermalDecimalText: {
       wavelengthNm: string;
       ramp: components["schemas"]["MethodThermalRampDecimalText"][];
+      wavelengths?: null | components["schemas"]["MethodWavelengthDecimalText"][];
     };
     TimeDriveRateSettings: {
       mode: string;

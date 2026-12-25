@@ -65,7 +65,6 @@ export function ScanDataCollectionSection({
   const idPrefix = useId();
   const offline = Boolean(referenceProfile);
   const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
-  const lampIsActive = fields.uvLampEnabled || fields.visibleLampEnabled;
   const useEnergy = isEnergyMode(fields.measurementMode);
 
   const speedField = offline ? 'speedNmPerMin' : 'scanSpeedCode';
@@ -187,10 +186,11 @@ export function ScanDataCollectionSection({
               id={`${idPrefix}-start`}
               label={t('dataCollection.startWavelength')}
               inputRef={inputRef('startWavelengthNm')}
-              required
               unit="nm"
               min={capabilities.minWavelengthNm}
               max={capabilities.maxWavelengthNm}
+              required
+              hideRequiredIndicator
               disabled={readOnly}
               value={fields.startWavelengthInput}
               error={fieldErrors.startWavelengthNm}
@@ -200,10 +200,11 @@ export function ScanDataCollectionSection({
               id={`${idPrefix}-end`}
               label={t('dataCollection.endWavelength')}
               inputRef={inputRef('endWavelengthNm')}
-              required
               unit="nm"
               min={capabilities.minWavelengthNm}
               max={capabilities.maxWavelengthNm}
+              required
+              hideRequiredIndicator
               disabled={readOnly}
               value={fields.endWavelengthInput}
               error={fieldErrors.endWavelengthNm}
@@ -220,12 +221,6 @@ export function ScanDataCollectionSection({
             options={ordinateOptions}
             onChange={(val) => setField('measurementMode', val)}
           />
-          {!offline && (fields.use100Baseline || fields.use0Baseline
-            || !capabilities.measurementModes.some(({ value }) => value === fields.measurementMode)) && (
-            <Typography variant="caption" color="text.secondary">
-              {t('editor.draftOnlyOpticsNote')}
-            </Typography>
-          )}
         </FormSectionCard>
 
         {/* 02 Acquisition */}
@@ -236,7 +231,6 @@ export function ScanDataCollectionSection({
               label={t('dataCollection.scanSpeed')}
               inputRef={inputRef(speedField)}
               numeric
-              required
               disabled={readOnly}
               value={fields.scanSpeedCode}
               error={fieldErrors[speedField]}
@@ -250,7 +244,6 @@ export function ScanDataCollectionSection({
                 label={t('dataCollection.dataInterval')}
                 inputRef={inputRef('intervalNm')}
                 numeric
-                required
                 disabled={readOnly}
                 value={selectedIntervalOption ?? ''}
                 error={fieldErrors.intervalNm}
@@ -267,7 +260,6 @@ export function ScanDataCollectionSection({
                 id={`${idPrefix}-interval`}
                 label={t('dataCollection.dataInterval')}
                 inputRef={inputRef('intervalNm')}
-                required
                 unit="nm"
                 meta={selectedSpeed ? `${selectedSpeed.minIntervalNm} – ${selectedSpeed.maxIntervalNm} nm` : undefined}
                 min={selectedSpeed?.minIntervalNm}
@@ -291,7 +283,6 @@ export function ScanDataCollectionSection({
                 label={t('dataCollection.slitWidth')}
                 inputRef={inputRef('slitBandwidthNm')}
                 numeric
-                required
                 disabled={readOnly}
                 value={fields.slitBandwidthNm}
                 error={fieldErrors.slitBandwidthNm}
@@ -327,6 +318,7 @@ export function ScanDataCollectionSection({
             }}
           >
             <FormControlLabel
+              sx={{ m: 0 }}
               control={
                 <Switch
                   disabled={readOnly}
@@ -338,6 +330,7 @@ export function ScanDataCollectionSection({
               label={t('dataCollection.uvLampLabel')}
             />
             <FormControlLabel
+              sx={{ m: 0 }}
               control={
                 <Switch
                   disabled={readOnly}
@@ -362,7 +355,6 @@ export function ScanDataCollectionSection({
             disabled={readOnly || !dualLamp}
             value={fields.lampSwitchWavelengthInput}
             error={dualLamp ? fieldErrors.lampSwitchWavelengthNm : false}
-            hint={dualLamp ? undefined : t(lampIsActive ? 'editor.lampSwitchSingle' : 'editor.lampSwitchOff')}
             onValueChange={(raw) => setField('lampSwitchWavelengthInput', raw)}
             sx={{ maxWidth: 260 }}
           />
@@ -394,7 +386,6 @@ export function ScanDataCollectionSection({
               integer
               min={1}
               max={999}
-              required
               disabled={readOnly}
               value={fields.cycleCountInput}
               onValueChange={(raw) => setField('cycleCountInput', raw)}
@@ -422,7 +413,6 @@ export function ScanDataCollectionSection({
               label={t('dataCollection.cycleInterval')}
               tooltip={t('dataCollection.cycleIntervalTooltip')}
               error={fieldErrors[cyclePaths.interval]}
-              required
               disabled={readOnly}
               min={1}
               value={fields.cycleIntervalInput}

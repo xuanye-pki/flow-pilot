@@ -543,11 +543,12 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                   display: 'flex',
                   flexWrap: 'wrap',
                   alignItems: 'center',
-                  gap: 1,
+                  gap: 0.75,
                   borderColor: 'divider',
+                  '& .MuiButton-root': { px: 1, whiteSpace: 'nowrap' },
                 }}
               >
-                <Stack direction="row" role="group" aria-label={t('sampleInfo.addImportGroup')} spacing={0.75} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Stack direction="row" role="group" aria-label={t('sampleInfo.addImportGroup')} spacing={0.75} sx={{ alignItems: 'center' }}>
                   {resize && (
                     <>
                       <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
@@ -558,7 +559,7 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                           id={sampleCountInputId}
                           inputRef={sampleCountInput}
                           integer
-                          min={1}
+                          min={countDraft !== undefined ? 1 : 0}
                           max={MAX_SAMPLE_GROUP_COUNT}
                           hideErrorText
                           error={Boolean(countDisplayError)}
@@ -579,8 +580,10 @@ export function MethodSampleInfoSection({ value, methodType, cellSlots, targetTe
                             if (event.key === 'Enter') { event.preventDefault(); sampleCountInput.current?.blur(); }
                             if (event.key === 'Escape') { event.preventDefault(); setCountDraft(undefined); setCountError(undefined); }
                           }}
-                          htmlInputProps={countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : undefined}
-                          sx={{ width: countDisplayError ? 110 : 68 }}
+                          htmlInputProps={{ ...(countDraft !== undefined ? { 'data-document-shortcuts': 'local' } : {}), size: 4 }}
+                          fullWidth={false}
+                          sx={{ width: countDisplayError ? 110 : 68, flexShrink: 0, '& .MuiOutlinedInput-root': { width: '100%' } }}
+                          inputSx={{ minWidth: 0 }}
                         />
                       </Stack>
                       <Divider orientation="vertical" flexItem />

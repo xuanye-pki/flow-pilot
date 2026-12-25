@@ -42,7 +42,7 @@ describe('sample table presentation', () => {
     const definitions = samplePasteColumns(template, false, true, [1, 2]);
     const before = JSON.stringify(template);
     expect(projectSampleColumns(definitions, template.display).map(({ id }) => id)).toEqual([
-      'sampleId', 'cell', numericId, 'type', 'factor', textId,
+      'sampleId', numericId, 'type', 'cell', 'factor', textId,
     ]);
     expect(displaySampleNumber(template.rows[0]!.values[numericId]!, template.display!.columns[1])).toBe('0.03');
     expect(displaySampleNumber('', template.display!.columns[1])).toBe('');
@@ -62,7 +62,7 @@ describe('sample table presentation', () => {
       const original = JSON.stringify(template);
       const displayed = projectSampleColumns(definitions, template.display);
       expect(displayed.map(({ id }) => id).slice(0, 5)).toEqual([
-        'sampleId', 'cell', 'targetTemperatureCOverride', 'type', 'concentration',
+        'sampleId', 'type', 'concentration', 'description', 'cell',
       ]);
       expect(JSON.stringify(template)).toBe(original);
     },

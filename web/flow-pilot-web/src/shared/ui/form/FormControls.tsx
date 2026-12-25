@@ -64,6 +64,9 @@ export function FormSegmented<T extends string | number = string>({
   sx,
 }: FormSegmentedProps<T>) {
   const labelId = useId();
+  const errorId = `${labelId}-error`;
+  const hasError = Boolean(error);
+  const errorText = typeof error === 'string' && error.trim() ? error : undefined;
   const maxSegmented = allowNumericWindowPresets ? 7 : compactSymbols ? 5 : 4;
 
   if (options.length > maxSegmented) {
@@ -75,7 +78,7 @@ export function FormSegmented<T extends string | number = string>({
   }
 
   return (
-    <FormField label={label} labelId={labelId} disabled={disabled} tooltip={tooltip} meta={meta} error={error} hint={hint} sx={sx}>
+    <FormField label={label} labelId={labelId} disabled={disabled} tooltip={tooltip} meta={meta} error={error} errorId={errorId} hint={hint} sx={sx}>
       <ToggleButtonGroup
         exclusive
         fullWidth={fullWidth}
@@ -85,6 +88,15 @@ export function FormSegmented<T extends string | number = string>({
         aria-labelledby={labelId}
         onChange={(_, val: T | null) => {
           if (val !== null) onChange(val);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+          const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          if (currentIndex === -1 || buttons.length < 2) return;
+          event.preventDefault();
+          const delta = event.key === 'ArrowRight' ? 1 : -1;
+          buttons[(currentIndex + delta + buttons.length) % buttons.length]?.focus();
         }}
         sx={allowNumericWindowPresets ? {
           display: 'flex',
@@ -105,6 +117,8 @@ export function FormSegmented<T extends string | number = string>({
             } : undefined}
             value={opt.value}
             disabled={opt.disabled}
+            aria-invalid={hasError ? 'true' : undefined}
+            aria-describedby={errorText ? errorId : undefined}
             className={numeric ? 'tabular-nums' : undefined}
           >
             {opt.label}

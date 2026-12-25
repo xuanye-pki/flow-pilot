@@ -217,6 +217,37 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(legacy, (await save.Content.ReadFromJsonAsync<JsonObject>())!["configuration"]));
     }
 
+    [FolderDeleteAcceptanceFact]
+    public async Task ThermalMultiWavelengthAndOpticsRoundTripAndRejectCycles()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var w1 = new JsonObject { ["id"] = Guid.NewGuid(), ["wavelengthNm"] = 260.125m };
+        var w2 = new JsonObject { ["id"] = Guid.NewGuid(), ["wavelengthNm"] = 280.5m };
+        var config = Thermal("Lambda 365+", Stage(25, 95, 1, 1, .2m, 10, 20, 2));
+        config["wavelengths"] = new JsonArray(w1, w2);
+        config["optics"] = new JsonObject
+        {
+            ["measurementMode"] = "Absorbance", ["slitBandwidthNm"] = 1m,
+            ["uvLampEnabled"] = true, ["visibleLampEnabled"] = true, ["lampSwitchWavelengthNm"] = 319.2m,
+        };
+        config["baselineCorrection"] = new JsonObject
+        {
+            ["collectionType"] = "AlwaysTaskStart", ["neverExpire"] = true, ["expireUnit"] = "hours",
+        };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Thermal multi-wl", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saved = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(2, saved["configuration"]!["wavelengths"]!.AsArray().Count);
+        Assert.Equal(2, saved["thermalDecimalText"]!["wavelengths"]!.AsArray().Count);
+        Assert.Equal(319.2m, saved["effectiveLampSwitchWavelengthNm"]!.GetValue<decimal>());
+
+        var withCycles = config.DeepClone().AsObject();
+        withCycles["cycles"] = new JsonObject { ["count"] = 2, ["mode"] = "Immediate" };
+        using var rejected = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "Thermal cycles", configuration = withCycles });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
+
     private static JsonObject ExactThermalStage(JsonObject row, string rate, string wait, string hold) => new()
     {
         ["id"] = row["id"]!.DeepClone(), ["startTemperatureC"] = row["startTemperatureC"]!.ToJsonString(),

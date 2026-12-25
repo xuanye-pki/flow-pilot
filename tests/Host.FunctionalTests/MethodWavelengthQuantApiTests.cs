@@ -187,4 +187,26 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(curve, await ReadCalibrationAsync(fresh, reopened["configuration"]!)));
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task WavelengthQuantOpticsCyclesAndBaselineRoundTrip()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var rows = new[] { new DiscreteQuantRow(Guid.NewGuid(), 562), new DiscreteQuantRow(Guid.NewGuid(), 650) };
+        var config = DiscreteQuantConfig(rows, rows[0].Id, Bindings(baseline1: rows[1].Id, baseline: "OnePoint"));
+        config["optics"] = new JsonObject
+        {
+            ["measurementMode"] = "Absorbance", ["slitBandwidthNm"] = 2,
+            ["uvLampEnabled"] = true, ["visibleLampEnabled"] = true, ["lampSwitchWavelengthNm"] = 319.2m,
+        };
+        config["cycles"] = new JsonObject { ["count"] = 2, ["mode"] = "Timed", ["interval"] = 15, ["unit"] = "s" };
+        config["use100Baseline"] = true;
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "WQ optics", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saved = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(saved["acquisitionType"]);
+        Assert.Equal(2, saved["configuration"]!["cycles"]!["count"]!.GetValue<int>());
+        Assert.Equal(319.2m, saved["effectiveLampSwitchWavelengthNm"]!.GetValue<decimal>());
+    }
 }

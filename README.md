@@ -4,7 +4,7 @@ Flow Pilot is a browser-based UV/Vis spectrophotometry workstation. Its React an
 
 The DP-01 independent acquisition slice supports wavelength scans on Phoenix instruments. Operators can start and stop scans, monitor progress, browse scan history, download saved spectra, and confirm recovery when needed.
 
-The DP-01 acquisition slice has automated verification. Physical-device acceptance, target-platform storage durability, and Windows deployment validation are tracked in [issue #25](https://github.com/xuanye-pki/flow-pilot/issues/25).
+The DP-01 acquisition slice has automated verification. See the [verification and release plan](docs/architecture/04-verification-and-release.md) for physical-device acceptance, target-platform storage durability, and Windows deployment validation.
 
 ## Documentation
 

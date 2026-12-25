@@ -32,7 +32,7 @@ Apply these rules throughout the repository. Follow applicable child `AGENTS.md`
 | Change scientific data or results | [Scientific data model](docs/architecture/02-domain-and-scientific-data.md) and [invariants](docs/architecture/12-invariants.md). |
 | Set up, run or test locally | [Development guide](docs/development.md). |
 | Assess acceptance or release readiness | [Verification and release](docs/architecture/04-verification-and-release.md) and the relevant acceptance evidence. |
-| Work with issues or specs | [GitHub Issues conventions](docs/agents/issue-tracker.md) for `xuanye-pki/flow-pilot`. For triage, use the [five default labels](docs/agents/triage-labels.md). |
+| Work with issues or specs | [GitHub Issues conventions](docs/agents/issue-tracker.md) for `xuanye/flow-pilot`. For triage, use the [five default labels](docs/agents/triage-labels.md). |
 
 
 ## Verification and delivery

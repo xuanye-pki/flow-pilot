@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import type { EChartsOption } from 'echarts';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@mui/material/styles';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
+import Divider from '@mui/material/Divider';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -11,88 +15,186 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import { LineChart, ScatterChart } from 'echarts/charts';
-import { GridComponent, TooltipComponent } from 'echarts/components';
-import { init, use, type EChartsType } from 'echarts/core';
-import { CanvasRenderer } from 'echarts/renderers';
-import { colors, typography } from '../../shared/tokens/designTokens';
-import { FormGrid, FormSection } from '../../shared/ui/form';
-import { NumberInput } from '../../shared/ui/inputs/NumberInput';
-import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
+import { SpectrumChart } from '../../shared/adapters/charts/SpectrumChart';
+import { colors, spacing, typography } from '../../shared/tokens/designTokens';
+import { FormGrid, FormNumberInput, FormSectionCard, FormSelect } from '../../shared/ui/form';
 import {
-  calibrationField, exactCalibrationNumber, responseField, setStandard, standardLevels, standardRows, validCalibrationLimit,
-  type CalibrationFields, type CalibrationLimitInput, type CalibrationPreview,
+  calibrationField,
+  exactCalibrationNumber,
+  responseField,
+  setStandard,
+  standardLevels,
+  standardRows,
+  validCalibrationLimit,
+  type CalibrationFields,
+  type CalibrationLimitInput,
+  type CalibrationPreview,
 } from './calibrationDraft';
 import { usesPreparedConcentration, type EffectiveSampleConcentrations, type SampleTemplate } from './methodSampleTemplate';
 
-use([LineChart, ScatterChart, GridComponent, TooltipComponent, CanvasRenderer]);
+const pairGrid = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: 1.25,
+  '@container (min-width: 294px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+};
 
 type FieldsProps = {
   value: CalibrationFields;
   onChange: (fields: CalibrationFields) => void;
   inputRef: (key: string) => (node: HTMLElement | null) => void;
   feedback: (key: string) => { error: boolean; helperText?: string };
+  onOpenCalibration?: () => void;
+  readOnly?: boolean;
 };
 
-export function CalibrationModel({ value, onChange, inputRef, feedback }: FieldsProps) {
+export function CalibrationModel({ value, onChange, inputRef, feedback, onOpenCalibration, readOnly = false }: FieldsProps) {
   const { t } = useTranslation('methods');
   const [focusedLimit, setFocusedLimit] = useState<CalibrationLimitInput>();
   const multi = value.type === 'MultiStandard';
   const choiceOptions = [
-    { value: 'MultiStandard', label: t('calibration.choices.MultiStandard') },
-    { value: 'SingleStandard', label: t('calibration.choices.SingleStandard') },
-    { value: 'Factor', label: t('calibration.choices.Factor') },
-    { value: 'SlopeIntercept', label: t('calibration.choices.SlopeIntercept') },
+    { value: 'MultiStandard', label: t('beerLawQuant.calMultiStandard') },
+    { value: 'SingleStandard', label: t('beerLawQuant.calSingleStandard') },
+    { value: 'Factor', label: t('beerLawQuant.calFactor') },
+    { value: 'SlopeIntercept', label: t('beerLawQuant.calSlopeIntercept') },
   ];
   const fitOptions = [
-    { value: 'Linear', label: t('calibration.fitTypes.Linear') },
-    { value: 'Quadratic', label: t('calibration.fitTypes.Quadratic') },
-    { value: 'Cubic', label: t('calibration.fitTypes.Cubic') },
+    { value: 'Linear', label: t('beerLawQuant.curveLinear') },
+    { value: 'Quadratic', label: t('beerLawQuant.curveQuadratic') },
+    { value: 'Cubic', label: t('beerLawQuant.curveCubic') },
   ];
   const update = <K extends keyof CalibrationFields>(key: K, next: CalibrationFields[K]) => onChange({ ...value, [key]: next });
-  const toggle = (key: 'forceRecalibration' | 'checkR2' | 'checkStandardTolerance' | 'checkControlTolerance' | 'allowExtrapolation', label: string) =>
-    <FormControlLabel label={label} control={<Checkbox checked={value[key]} onChange={(_, checked) => update(key, checked)} />} />;
-  const input = (key: CalibrationLimitInput, enabled: boolean, label: string, unitLabel?: string) => {
+
+  const limitRow = (
+    key: CalibrationLimitInput,
+    checkedKey: 'forceRecalibration' | 'checkR2' | 'checkStandardTolerance' | 'checkControlTolerance',
+    label: string,
+    inputLabel: string,
+    opts?: { prefix?: string; unit?: string; inputWidth?: number },
+  ) => {
+    const enabled = value[checkedKey];
     const field = calibrationField(key === 'recalDaysInput' ? 'recalDays' : key);
     const valid = validCalibrationLimit(key, value[key]);
-    // An inactive invalid field must stay repairable. Finish typing before disabling a repaired value.
-    return <Box onFocus={() => setFocusedLimit(key)}>
-      <NumberInput label={label} value={value[key]} onChange={text => update(key, text)}
-        onBlur={() => setFocusedLimit(current => current === key ? undefined : current)}
-        disabled={!enabled && valid && focusedLimit !== key}
-        warning={!enabled && !valid ? t('calibration.inactiveInvalidWarning') : undefined}
-        unitLabel={unitLabel} integer={key === 'recalDaysInput'} allowScientificNotation={key !== 'recalDaysInput'}
-        inputRef={inputRef(field)} {...feedback(field)} />
-    </Box>;
+    const fb = feedback(field);
+    // An inactive invalid field must stay repairable until the user corrects it.
+    const keepEditable = enabled || !valid || focusedLimit === key;
+    return (
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+          minHeight: 'var(--wb-control)',
+          py: 0.25,
+        }}
+      >
+        <FormControlLabel
+          control={
+            <Checkbox
+              disabled={readOnly}
+              checked={enabled}
+              onChange={(_, checked) => update(checkedKey, checked)}
+            />
+          }
+          label={label}
+          sx={{ flex: 1, minWidth: 0 }}
+        />
+        <Box
+          onFocus={() => setFocusedLimit(key)}
+          onBlur={() => setFocusedLimit((current) => (current === key ? undefined : current))}
+          sx={{ width: opts?.inputWidth ?? 118, flexShrink: 0 }}
+        >
+          <FormNumberInput
+            ariaLabel={inputLabel}
+            value={value[key]}
+            onValueChange={(text) => update(key, text)}
+            disabled={readOnly || !keepEditable}
+            prefix={opts?.prefix}
+            unit={opts?.unit}
+            integer={key === 'recalDaysInput'}
+            inputRef={inputRef(field)}
+            error={fb.helperText ?? fb.error}
+            hint={!enabled && !valid ? t('calibration.inactiveInvalidWarning') : undefined}
+          />
+        </Box>
+      </Box>
+    );
   };
 
-  return <>
-    <FormSection title={t('calibration.modelSection')}>
-      <FormGrid>
-        <SearchSelect label={t('calibration.type')} required clearable={false} options={choiceOptions} value={value.type}
-          inputRef={inputRef(calibrationField('type'))} {...feedback(calibrationField('type'))}
-          onChange={next => { if (next !== null) update('type', next); }} />
-        <SearchSelect label={t('calibration.curveType')} required clearable={false} options={fitOptions} value={value.curveType} disabled={!multi}
-          inputRef={inputRef(calibrationField('curveType'))} {...feedback(calibrationField('curveType'))}
-          onChange={next => { if (next !== null) update('curveType', next); }} />
-        <FormControlLabel label={t('calibration.forceZero')} control={<Checkbox disabled={!multi}
-          checked={multi ? value.forceZero : value.type !== 'SlopeIntercept'}
-          onChange={(_, checked) => update('forceZero', checked)} />} />
-        <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          {toggle('forceRecalibration', t('calibration.forceRecalibration'))}
-          {input('recalDaysInput', value.forceRecalibration, t('calibration.recalDays'), t('calibration.recalDaysUnit'))}
+  return (
+    <>
+      <FormSectionCard
+        title={t('beerLawQuant.cardCalibration')}
+        contentSx={{ containerType: 'inline-size' }}
+        meta={onOpenCalibration ? (
+          <Button size="small" onClick={onOpenCalibration}>{t('beerLawQuant.openCalibration')}</Button>
+        ) : undefined}
+      >
+        <Box sx={multi ? pairGrid : {}}>
+          <FormSelect<string>
+            label={t('beerLawQuant.calibrationType')}
+            disabled={readOnly}
+            options={choiceOptions}
+            value={value.type}
+            inputRef={inputRef(calibrationField('type'))}
+            error={feedback(calibrationField('type')).helperText ?? feedback(calibrationField('type')).error}
+            onChange={(next) => update('type', next)}
+          />
+          {multi && (
+            <FormSelect<string>
+              label={t('beerLawQuant.curveFit')}
+              disabled={readOnly}
+              options={fitOptions}
+              value={value.curveType}
+              inputRef={inputRef(calibrationField('curveType'))}
+              error={feedback(calibrationField('curveType')).helperText ?? feedback(calibrationField('curveType')).error}
+              onChange={(next) => update('curveType', next)}
+            />
+          )}
+        </Box>
+
+        <Divider />
+
+        <Stack spacing={0.75}>
+          <FormControlLabel
+            label={t('beerLawQuant.forceZero')}
+            control={
+              <Checkbox
+                disabled={readOnly || !multi}
+                checked={multi ? value.forceZero : value.type !== 'SlopeIntercept'}
+                onChange={(_, checked) => update('forceZero', checked)}
+              />
+            }
+          />
+          {limitRow('recalDaysInput', 'forceRecalibration', t('beerLawQuant.forceRecalibration'), t('calibration.recalDays'), {
+            unit: t('beerLawQuant.daysUnit'),
+            inputWidth: 112,
+          })}
         </Stack>
-      </FormGrid>
-    </FormSection>
-    <FormSection title={t('calibration.acceptanceSection')}>
-      <FormGrid>
-        {toggle('checkR2', t('calibration.checkR2'))}{input('r2Limit', value.checkR2, t('calibration.r2Limit'))}
-        {toggle('checkStandardTolerance', t('calibration.checkStandardTolerance'))}{input('standardTolerance', value.checkStandardTolerance, t('calibration.standardTolerance'), '%')}
-        {toggle('checkControlTolerance', t('calibration.checkControlTolerance'))}{input('controlTolerance', value.checkControlTolerance, t('calibration.controlTolerance'), '%')}
-        {toggle('allowExtrapolation', t('calibration.allowExtrapolation'))}
-      </FormGrid>
-    </FormSection>
-  </>;
+      </FormSectionCard>
+
+      <FormSectionCard title={t('beerLawQuant.cardAcceptance')}>
+        <Stack spacing={0.75} divider={<Divider flexItem />}>
+          {limitRow('r2Limit', 'checkR2', t('beerLawQuant.r2Label'), t('calibration.r2Limit'), { prefix: '≥' })}
+          {limitRow('standardTolerance', 'checkStandardTolerance', t('beerLawQuant.stdTolLabel'), t('calibration.standardTolerance'), { prefix: '±', unit: '%' })}
+          {limitRow('controlTolerance', 'checkControlTolerance', t('beerLawQuant.ctlTolLabel'), t('calibration.controlTolerance'), { prefix: '±', unit: '%' })}
+          <Box sx={{ pt: 0.25 }}>
+            <FormControlLabel
+              label={t('beerLawQuant.allowExtrapolation')}
+              control={
+                <Checkbox
+                  disabled={readOnly}
+                  checked={value.allowExtrapolation}
+                  onChange={(_, checked) => update('allowExtrapolation', checked)}
+                />
+              }
+            />
+          </Box>
+        </Stack>
+      </FormSectionCard>
+    </>
+  );
 }
 
 const messageKeys: Record<string, 'calibration.messages.NoPositiveLevel' | 'calibration.messages.IncompleteStandards' | 'calibration.messages.InsufficientIndependentLevels' | 'calibration.messages.UnrepresentablePreview'> = {
@@ -106,39 +208,70 @@ const readable = (n: number) => String(Number(n.toPrecision(6)));
 function CalibrationPlot({ preview, units }: { preview: CalibrationPreview; units: string }) {
   const { t } = useTranslation('methods');
   const theme = useTheme();
-  const element = useRef<HTMLDivElement>(null);
-  const chart = useRef<EChartsType | null>(null);
-  useEffect(() => {
-    const host = element.current;
-    if (!host?.clientWidth || !host.clientHeight || typeof ResizeObserver === 'undefined') return;
-    const instance = init(host);
-    chart.current = instance;
-    const resize = new ResizeObserver(() => instance.resize());
-    resize.observe(host);
-    return () => { chart.current = null; resize.disconnect(); instance.dispose(); };
-  }, []);
-  useEffect(() => {
-    const tokens = colors[theme.palette.mode];
-    const axisStyle = { axisLabel: { color: tokens.textSecondary, fontSize: typography.chartLabel.fontSize },
-      axisLine: { lineStyle: { color: tokens.borderStrong } }, splitLine: { lineStyle: { color: tokens.border } }, nameTextStyle: { color: tokens.textSecondary } };
-    chart.current?.setOption({
-      animation: false, color: [tokens.accent, colors.series.teal], tooltip: { trigger: 'item', renderMode: 'richText' },
-      grid: { left: 64, right: 24, top: 23, bottom: 42 },
-      xAxis: { ...axisStyle, type: 'value', name: t('calibration.axisConcentration', { unit: units }), nameLocation: 'middle', nameGap: 26 },
-      yAxis: { ...axisStyle, type: 'value', name: t('calibration.axisResponse') },
+  const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
+  const option = useMemo<EChartsOption>(() => {
+    const palette = colors[mode];
+    const primaryCurve = mode === 'dark' ? colors.series.tealDark : colors.series.teal;
+    const baselineColor = mode === 'dark' ? colors.series.amberDark : colors.series.amber;
+    const axisText = {
+      color: palette.textSecondary,
+      fontFamily: typography.chartLabel.fontFamily,
+      fontSize: typography.chartLabel.fontSize,
+    };
+    const axis = {
+      axisLabel: axisText,
+      nameTextStyle: axisText,
+      axisLine: { lineStyle: { color: palette.borderStrong } },
+      splitLine: { lineStyle: { color: palette.border, width: spacing.chart.gridLine } },
+      nameLocation: 'middle' as const,
+    };
+    return {
+      animation: false,
+      grid: { top: 16, left: 76, right: 26, bottom: 54 },
+      tooltip: { trigger: 'item', renderMode: 'richText', backgroundColor: palette.surface, textStyle: axisText },
+      xAxis: { ...axis, type: 'value', name: t('calibration.axisConcentration', { unit: units }), nameGap: 32 },
+      yAxis: { ...axis, type: 'value', scale: true, name: t('calibration.axisResponse'), nameGap: 52 },
       series: [
-        { name: t('calibration.seriesFit'), type: 'line', showSymbol: false, data: preview.curve.map(point => [point.concentration, point.response]) },
-        { name: t('calibration.seriesStandards'), type: 'scatter', data: preview.points.map(point => [point.concentration, point.response]) },
+        { name: t('calibration.seriesFit'), type: 'line', data: preview.curve.map((p) => [p.concentration, p.response]), showSymbol: false, color: primaryCurve },
+        { name: t('calibration.seriesStandards'), type: 'scatter', data: preview.points.map((p) => [p.concentration, p.response]), color: baselineColor },
       ],
-    });
-  }, [preview, theme.palette.mode, units, t]);
+    };
+  }, [preview, mode, units, t]);
 
-  return <Box ref={element} role="img" aria-label={t('calibration.plotAria', { count: preview.points.length })}
-    sx={{ height: 248, minWidth: 0 }} />;
+  return (
+    <SpectrumChart
+      option={option}
+      height={248}
+      ariaLabel={t('calibration.plotAria', { count: preview.points.length })}
+    />
+  );
 }
 
-export function MethodCalibrationSection({ value, onChange, inputRef, feedback, template, units, preview, previewReady, effective,
-  preserveEmptyResponseIds, explicitPreparedLevel }: FieldsProps & {
+function advanceResponseRow(event: React.KeyboardEvent, nextId: string) {
+  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  const next = document.getElementById(nextId);
+  if (next instanceof HTMLInputElement) {
+    next.focus();
+    next.select();
+  }
+}
+
+export function MethodCalibrationSection({
+  value,
+  onChange,
+  inputRef,
+  feedback,
+  template,
+  units,
+  preview,
+  previewReady,
+  effective,
+  preserveEmptyResponseIds,
+  explicitPreparedLevel,
+  onOpenSamples,
+  readOnly = false,
+}: FieldsProps & {
   template: SampleTemplate | null | undefined;
   units: string;
   preview?: CalibrationPreview | null;
@@ -146,19 +279,21 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
   effective?: EffectiveSampleConcentrations;
   preserveEmptyResponseIds?: ReadonlySet<string>;
   explicitPreparedLevel?: boolean;
+  onOpenSamples?: () => void;
 }) {
   const { t } = useTranslation('methods');
+  const [pasteFeedback, setPasteFeedback] = useState<{ severity: 'warning' | 'info'; message: string } | null>(null);
   const dissolved = usesPreparedConcentration(template);
   const rows = standardRows(template, value, effective);
   const { levels, selected } = standardLevels(rows, value);
   const single = value.type === 'SingleStandard';
   const authored = exactCalibrationNumber(value.standardLevel);
   const selectedLevel = explicitPreparedLevel && single ? (authored && levels.includes(authored) ? authored : null) : selected || null;
-  const shown = single && selectedLevel ? rows.filter(row => row.excluded || row.concentration === selectedLevel ||
+  const shown = single && selectedLevel ? rows.filter((row) => row.excluded || row.concentration === selectedLevel ||
     (dissolved && feedback(responseField(row.row.id)).error)) : rows;
   const factor = value.type === 'Factor';
   const manual = value.type === 'SlopeIntercept';
-  const measurementById = new Map(preview?.points.map(point => [point.rowId, point]) ?? []);
+  const measurementById = new Map(preview?.points.map((point) => [point.rowId, point]) ?? []);
   const totals = new Map<string, number>();
   const labels = new Map<string, string>();
   for (const { row } of rows) totals.set(row.sampleId, (totals.get(row.sampleId) ?? 0) + 1);
@@ -169,64 +304,179 @@ export function MethodCalibrationSection({ value, onChange, inputRef, feedback, 
     nextOrder.set(row.sampleId, order);
     labels.set(row.id, total === 1 ? row.sampleId : `${row.sampleId} (${order}/${total})`);
   }
-  const numeric = (key: 'factor' | 'slope' | 'intercept', label: string) => <NumberInput label={label} required
-    value={value[key]} allowScientificNotation inputRef={inputRef(calibrationField(key))}
-    {...feedback(calibrationField(key))} onChange={text => onChange({ ...value, [key]: text })} />;
-  return <Stack spacing={1.5}>
-    <Typography variant="h2" ref={inputRef('calibration')} tabIndex={-1}>{t('calibration.title')}</Typography>
-    {(factor || manual) && <FormSection title={factor ? t('calibration.formulaFactor') : t('calibration.formulaSlopeIntercept')}>
-      <FormGrid>{factor ? numeric('factor', t('calibration.factor')) : <>{numeric('slope', t('calibration.slope'))}{numeric('intercept', t('calibration.intercept'))}</>}</FormGrid>
-    </FormSection>}
-    <FormSection title={t('calibration.standardsSection')}>
-      {single && levels.length > 0 && <SearchSelect label={t('calibration.standardLevel', { unit: units })} clearable={false} value={selectedLevel}
-        warning={explicitPreparedLevel && !selectedLevel ? t('calibration.explicitPreparedLevelWarning') : undefined}
-        options={levels.map(value => ({ value, label: value }))} inputRef={inputRef(calibrationField('standardLevel'))}
-        {...feedback(calibrationField('standardLevel'))} onChange={standardLevel => {
-          if (standardLevel !== null) onChange({ ...value, standardLevel });
-        }} />}
-      {shown.length === 0 ? <Typography variant="body2" color="text.secondary">{t('calibration.emptyStandards')}</Typography> :
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label={t('calibration.standardResponsesLabel')}>
-            <TableHead><TableRow>
-              <TableCell>{t('calibration.colSampleId')}</TableCell><TableCell align="right">{t('calibration.colConcentration', { unit: units })}</TableCell>
-              <TableCell>{t('calibration.colResponse')}</TableCell><TableCell align="right">{t('calibration.colResidual')}</TableCell><TableCell align="center">{t('calibration.colExclude')}</TableCell>
-            </TableRow></TableHead>
-            <TableBody>{shown.map(({ row, response, excluded, concentration }) => {
+  const enteredCount = shown.filter(({ response }) => response.trim() !== '').length;
+
+  function handlePasteResponses(event: React.ClipboardEvent, startIndex: number) {
+    if (readOnly) return;
+    const text = event.clipboardData.getData('text/plain');
+    if (!/[\r\n\t]/.test(text)) return;
+    event.preventDefault();
+    const cells = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+    if (
+      text.includes('\t') ||
+      cells.length > shown.length - startIndex ||
+      cells.some((cell) => exactCalibrationNumber(cell.trim()) === null)
+    ) {
+      setPasteFeedback({ severity: 'warning', message: t('calibration.pasteError') });
+      return;
+    }
+    let next = value;
+    cells.forEach((raw, offset) => {
+      const target = shown[startIndex + offset]!;
+      next = setStandard(next, target.row.id, { response: raw.trim() }, preserveEmptyResponseIds?.has(target.row.id));
+    });
+    onChange(next);
+    setPasteFeedback({ severity: 'info', message: t('calibration.pastedCount', { count: cells.length }) });
+  }
+
+  const numeric = (key: 'factor' | 'slope' | 'intercept', label: string) => {
+    const fb = feedback(calibrationField(key));
+    return (
+      <FormNumberInput
+        id={'cal-' + key}
+        label={label}
+        disabled={readOnly}
+        value={value[key]}
+        inputRef={inputRef(calibrationField(key))}
+        error={fb.helperText ?? fb.error}
+        onValueChange={(text) => onChange({ ...value, [key]: text })}
+      />
+    );
+  };
+
+  return (
+    <Stack spacing={2}>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1.5 }}>
+        <Typography variant="h2" ref={inputRef('calibration')} tabIndex={-1}>{t('curves.calibration.title')}</Typography>
+        {onOpenSamples && (
+          <Button variant="outlined" onClick={onOpenSamples}>{t('curves.calibration.openSampleInfo')}</Button>
+        )}
+      </Stack>
+
+      {(factor || manual) && (
+        <FormSectionCard title={factor ? t('curves.calibration.factorFormula') : t('curves.calibration.slopeFormula')}>
+          <FormGrid>
+            {factor ? numeric('factor', t('curves.calibration.factor')) : (
+              <>
+                {numeric('slope', t('curves.calibration.slope'))}
+                {numeric('intercept', t('curves.calibration.intercept'))}
+              </>
+            )}
+          </FormGrid>
+        </FormSectionCard>
+      )}
+
+      <FormSectionCard
+        title={t('curves.calibration.standardsTitle')}
+        tooltip={t('curves.calibration.standardsTooltip')}
+        meta={t('curves.calibration.responsesCount', { entered: enteredCount, total: shown.length })}
+        contentSx={{ overflowX: 'auto' }}
+      >
+        {pasteFeedback && (
+          <Alert severity={pasteFeedback.severity} onClose={() => setPasteFeedback(null)}>
+            {pasteFeedback.message}
+          </Alert>
+        )}
+        {single && levels.length > 0 && (
+          <FormSelect<string>
+            label={t('curves.calibration.standardLevel', { unit: units })}
+            numeric
+            disabled={readOnly}
+            value={selectedLevel ?? ''}
+            options={levels.map((level) => ({ value: level, label: level }))}
+            inputRef={inputRef(calibrationField('standardLevel'))}
+            error={feedback(calibrationField('standardLevel')).helperText ?? feedback(calibrationField('standardLevel')).error}
+            onChange={(standardLevel) => {
+              if (standardLevel) onChange({ ...value, standardLevel });
+            }}
+          />
+        )}
+        <Table
+          size="small"
+          aria-label={t('curves.calibration.standardsTitle')}
+          sx={{
+            tableLayout: 'fixed',
+            minWidth: 315,
+            '& td, & th': { px: 0.5 },
+            '& td': { overflowWrap: 'anywhere' },
+            '& th:nth-of-type(2)': { width: '26%' },
+            '& th:nth-of-type(3)': { width: '29%' },
+            '& td:not(:first-of-type)': { textAlign: 'right', fontVariantNumeric: 'tabular-nums lining-nums' },
+            '& th:not(:first-of-type)': { textAlign: 'right' },
+          }}
+        >
+          <TableHead>
+            <TableRow>
+              <TableCell>{t('curves.calibration.sampleIdCol')}</TableCell>
+              <TableCell aria-label={t('curves.calibration.concColAria', { unit: units })}>{t('curves.calibration.concCol', { unit: units })}</TableCell>
+              <TableCell>{t('curves.calibration.responseCol')}</TableCell>
+              <TableCell>{t('curves.calibration.residualCol')}</TableCell>
+              <TableCell align="center" sx={{ width: 64 }}>{t('calibration.colExclude')}</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {shown.map(({ row, response, excluded, concentration }, index) => {
               const field = responseField(row.id);
               const sample = labels.get(row.id)!;
               const residual = measurementById.get(row.id)?.residual;
               const preserveEmpty = preserveEmptyResponseIds?.has(row.id);
-              return <TableRow key={row.id}>
-                <TableCell component="th" scope="row">{sample}</TableCell>
-                <TableCell align="right" sx={typography.scientificNumber}>{(dissolved ? concentration : row.concentration) || '—'}</TableCell>
-                <TableCell sx={{ minWidth: 136, '& .MuiFormLabel-root': {
-                  position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
-                } }}>
-                  <NumberInput label={t('calibration.responseInputLabel', { sample })} value={response} disabled={excluded} allowScientificNotation
-                    inputRef={inputRef(field)} {...feedback(field)}
-                    onChange={response => onChange(setStandard(value, row.id, { response }, preserveEmpty))} />
-                </TableCell>
-                <TableCell align="right" sx={typography.scientificNumber}>{residual == null ? '—' : readable(residual)}</TableCell>
-                <TableCell align="center"><Checkbox checked={excluded}
-                  slotProps={{ input: { 'aria-label': t('calibration.excludeAria', { sample }) } }}
-                  onChange={(_, excluded) => onChange(setStandard(value, row.id, { excluded }, preserveEmpty))} /></TableCell>
-              </TableRow>;
-            })}</TableBody>
-          </Table>
-        </Box>}
-    </FormSection>
-    <FormSection title={t('calibration.previewSection')}>
-      {preview?.coefficients ? <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap' }}>
-        {preview.coefficients.map((v, i) => <Typography key={i} variant="body2" sx={typography.scientificNumber}>a{i} = {readable(v)}</Typography>)}
-        <Typography variant="body2" color={preview.rSquaredMeetsLimit === false ? 'error' : undefined}>
-          R² = {preview.rSquared?.toFixed(6) ?? '—'}
-          {preview.rSquaredMeetsLimit === false ? t('calibration.belowLimit') : ''}
-        </Typography>
-      </Stack> : <Typography variant="body2" color="text.secondary" role="status">
-        {preview ? (messageKeys[preview.status] ? t(messageKeys[preview.status]) : t('calibration.noPreview'))
-          : previewReady ? t('calibration.checkConfig') : t('calibration.checkingConfig')}
-      </Typography>}
-      {preview && (preview.curve.length > 0 || preview.points.length > 0) && <CalibrationPlot preview={preview} units={units} />}
-    </FormSection>
-  </Stack>;
+              const fb = feedback(field);
+              return (
+                <TableRow key={row.id}>
+                  <TableCell>{sample}</TableCell>
+                  <TableCell>{(dissolved ? concentration : row.concentration) || '—'}</TableCell>
+                  <TableCell onPaste={(event) => handlePasteResponses(event, index)}>
+                    <FormNumberInput
+                      id={`cal-response-input-${index}`}
+                      ariaLabel={t('curves.calibration.responseInputAria', { sampleId: sample })}
+                      value={response}
+                      disabled={readOnly || excluded}
+                      inputRef={inputRef(field)}
+                      error={fb.helperText ?? fb.error}
+                      onKeyDown={(event) => advanceResponseRow(event, `cal-response-input-${index + (event.shiftKey ? -1 : 1)}`)}
+                      onValueChange={(nextResponse) => {
+                        setPasteFeedback(null);
+                        onChange(setStandard(value, row.id, { response: nextResponse }, preserveEmpty));
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell>{residual == null ? '—' : readable(residual)}</TableCell>
+                  <TableCell align="center">
+                    <Checkbox
+                      checked={excluded}
+                      disabled={readOnly}
+                      slotProps={{ input: { 'aria-label': t('calibration.excludeAria', { sample }) } }}
+                      onChange={(_, nextExcluded) => onChange(setStandard(value, row.id, { excluded: nextExcluded }, preserveEmpty))}
+                    />
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+        {!shown.length && <Typography variant="body2">{t('curves.calibration.emptyStandards')}</Typography>}
+      </FormSectionCard>
+
+      <FormSectionCard
+        title={t('curves.calibration.curveTitle')}
+        meta={single ? t('curves.calibration.singleStandard') : !manual && !factor ? t(`beerLawQuant.curve${value.curveType}` as const, { defaultValue: value.curveType }) : undefined}
+      >
+        {preview?.coefficients ? (
+          <Box className="tabular-nums" sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+            {preview.coefficients.map((v, i) => <span key={i}>a{i} = {readable(v)}</span>)}
+            <Typography color={preview.rSquaredMeetsLimit === false ? 'error' : 'inherit'}>
+              R² = {preview.rSquared?.toFixed(6) ?? '—'}
+              {preview.rSquaredMeetsLimit === false ? t('calibration.belowLimit') : ''}
+            </Typography>
+          </Box>
+        ) : (
+          <Typography color="text.secondary" role="status">
+            {preview ? (messageKeys[preview.status] ? t(messageKeys[preview.status]) : t('calibration.noPreview'))
+              : previewReady ? t('calibration.checkConfig') : t('calibration.checkingConfig')}
+          </Typography>
+        )}
+        {preview && (preview.curve.length > 0 || preview.points.length > 0) && <CalibrationPlot preview={preview} units={units} />}
+      </FormSectionCard>
+    </Stack>
+  );
 }

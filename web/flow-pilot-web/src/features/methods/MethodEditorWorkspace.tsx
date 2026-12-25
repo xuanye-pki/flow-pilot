@@ -39,10 +39,9 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'zustand';
 import { spacing, typography } from '../../shared/tokens/designTokens';
-import { FormCardGrid, FormGrid, FormInput, FormSection, FormSectionCard } from '../../shared/ui/form';
+import { FormCardGrid, FormInput, FormSectionCard } from '../../shared/ui/form';
 import { PanelToggle, ResizeGroup, ResizeHandle, useWorkspacePanels } from '../../shared/ui/layout/ResizePanels';
 import { saveDocumentSession } from '../../workbench/sessions/useDocumentSessions';
-import { NumberInput } from '../../shared/ui/inputs/NumberInput';
 import { ApiError, TransportError } from '../../infrastructure/http/apiError';
 import type { components } from '../../infrastructure/http/generated/schema';
 import type { AutoZeroInstrumentRequest, AutoZeroInstrumentResponse } from '../instruments/instrumentApi';
@@ -65,9 +64,9 @@ import { MethodCorrectionsSection, MethodOutputOptionsSection } from './MethodSe
 import { MethodSampleInfoSection } from './MethodSampleInfoSection';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
 import { canGrowPreparedSampleGroups, EMPTY_SAMPLE_TEMPLATE, hasSamplePreparation, isCleanManualConcentration, isManualDormantConcentration, isMultiSampleTemplate, isQuant, manualSampleResizeUnavailable, SAMPLE_PATH, samplePreparationCopyUnavailable, supportsDilutionPreparation, usesPreparedConcentration } from './methodSampleTemplate';
-import { WavelengthProgramPreview, WavelengthProgramSection, type WavelengthBatchDraft } from './WavelengthProgramSection';
+import { WavelengthProgramPreview, WavelengthProgramSection, WavelengthQuantPreview, type WavelengthBatchDraft } from './WavelengthProgramSection';
 import { wavelengthPath } from './wavelengthProgram';
-import { TimeDriveSchedulePreview, TimeDriveSection } from './TimeDriveSection';
+import { TimeDriveSection } from './TimeDriveSection';
 import { readTimeSchedule, timeFields, timePath } from './timeDriveDraft';
 import { MethodThermalRampSection } from './MethodThermalRampSection';
 import { thermalPath, thermalWavelengthPath } from './thermalRamp';
@@ -84,7 +83,7 @@ import { ScanDataCollectionSection } from './ScanDataCollectionSection';
 import { ScanSpectrumPreview } from './ScanSpectrumPreview';
 import { cyclePaths, parseCycleDraft } from './scanCycleDraft';
 import { compareNumberDrafts } from '../../shared/ui/inputs/numberDraft';
-import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection } from './ScanningQuantSection';
+import { ScanningQuantAcquisition, ScanningQuantAcquisitionPreview, ScanningQuantSection, ScanningQuantSignalPreview } from './ScanningQuantSection';
 import { estimateScanningQuantAcquisition, legacyAnalyticalPath, quantPaths } from './scanningQuantDraft';
 import { analyticalIdPath, defaultWavelengthQuantSettings, referencedWavelengthIds } from './wavelengthQuantDraft';
 import { WavelengthQuantSection } from './WavelengthQuantSection';
@@ -131,6 +130,8 @@ function fieldSection(field: string): EditorSection | 'global' {
     field.startsWith('configuration.baselineCorrection.')
   ) return 'corrections';
   if (field === 'configuration.outputOptions' || field.startsWith('configuration.outputOptions.')) return 'output';
+  if (field === 'configuration.optics' || field.startsWith('configuration.optics.')) return 'acquisition';
+  if (field === 'configuration.cycles' || field.startsWith('configuration.cycles.')) return 'acquisition';
   if (field.startsWith('configuration.rate.')) return 'rate';
   const calibration = calibrationSection(field);
   if (calibration) return calibration;
@@ -491,8 +492,8 @@ export function MethodEditorWorkspace({
   const cellCounts = peltier?.enabled && peltier.kind === 'PTCK' && temperature?.controllerKind === 'PTCK'
     ? temperature.linkedCellChangerSlotCounts : baseCellCounts;
   const availableAccessories: AccessoryPane[] = [];
-  if (baseCellCounts.length || cellChanger) availableAccessories.push('cellChanger');
   if (samplerCapability || legacyAutoSampler) availableAccessories.push('autoSampler');
+  if (baseCellCounts.length || cellChanger) availableAccessories.push('cellChanger');
   if (temperature) availableAccessories.push('peltier');
   if (fluidicCapability?.sipperAvailable || sipper) availableAccessories.push('sipper');
   if (fluidicCapability?.stirrerSpeeds?.length || stirrer) availableAccessories.push('stirrer');
@@ -504,7 +505,6 @@ export function MethodEditorWorkspace({
     stirrer: stirrer?.enabled === true,
   };
   const selectedAccessory = (accessoryPane && availableAccessories.includes(accessoryPane) ? accessoryPane : undefined) ??
-    (availableAccessories.includes('peltier') && accessoryEnabledMap.peltier ? 'peltier' : undefined) ??
     availableAccessories.find((item) => accessoryEnabledMap[item]) ??
     availableAccessories[0];
   const invalidResizeHolder = cellChanger?.enabled && (!cellCounts.includes(cellChanger.slotCount)
@@ -611,17 +611,33 @@ export function MethodEditorWorkspace({
         ? t('editor.publishDisabled.alreadyPublished', { version: latestPublishedRevNumber })
         : '';
 
-  function renderScanningQuantPreview() {
-    return quant && <ScanningQuantAcquisitionPreview plan={quantPlan}
-      analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
-      concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit} />;
+  const thermalRows = fields.wavelengthRows ?? (fields.thermalWavelengthInput !== undefined
+    ? [{ id: '00000000-0000-0000-0000-000000000001', input: fields.thermalWavelengthInput }]
+    : []);
+
+  function renderScanningQuantPreview(showChart = false) {
+    const dualLamp = fields.uvLampEnabled && fields.visibleLampEnabled;
+    const lampSwitch = dualLamp && fields.lampSwitchWavelengthInput.trim()
+      ? Number(fields.lampSwitchWavelengthInput)
+      : null;
+    return quant && (
+      <ScanningQuantAcquisitionPreview
+        plan={quantPlan}
+        analyte={fieldFeedback(quantPaths.componentName).error ? '' : quant.componentName.trim()}
+        concentrationUnit={fieldFeedback(quantPaths.concentrationUnit).error ? undefined : quant.concentrationUnit}
+        measurementMode={fields.measurementMode}
+        slitBandwidthNm={fields.slitBandwidthNm}
+        intervalInput={fields.intervalInput}
+        uvLampEnabled={fields.uvLampEnabled}
+        visibleLampEnabled={fields.visibleLampEnabled}
+        lampSwitchWavelengthNm={lampSwitch !== null && Number.isFinite(lampSwitch) ? lampSwitch : null}
+        showChart={showChart}
+      />
+    );
   }
 
-  // Sample Preview uses MethodSectionPreview (Sequence summary) for Scan methods, matching spectrum-uv.
+  // Sample Preview uses MethodSectionPreview (Sequence summary) for all 6 method types, matching spectrum-uv.
   function renderSamplePreview() {
-    if (quant) return renderScanningQuantPreview();
-    if (wavelengthProgram) return <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />;
-    if (timeDrive) return <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel} />;
     return undefined;
   }
 
@@ -1164,7 +1180,7 @@ export function MethodEditorWorkspace({
               </IconButton>
             </Tooltip>
           )}
-          <Typography variant="h2" component="h1" noWrap title={detail.name} sx={{ maxWidth: 260, fontSize: 16 }}>
+          <Typography variant="h2" component="h1" noWrap title={detail.name} sx={{ maxWidth: 240, fontSize: 16 }}>
             {detail.name}
           </Typography>
           <Typography variant="body2" sx={{ color: 'var(--wb-muted)' }} className="tabular-nums wb-mono">
@@ -1512,21 +1528,44 @@ export function MethodEditorWorkspace({
               overflowY: 'auto',
               p: 'var(--wb-workspace-inset)',
               bgcolor: 'var(--wb-bg)',
-              ...(section === 'samples' && { display: 'flex', flexDirection: 'column' }),
+              ...(section === 'samples' || currentChain ? { display: 'flex', flexDirection: 'column' } : {}),
             }}>
+              {methodFolderApi && !unsaved && preparedCopyUnavailable && (
+                <Typography
+                  id={preparedCopyReasonId}
+                  component="span"
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    width: 1,
+                    height: 1,
+                    p: 0,
+                    overflow: 'hidden',
+                    clipPath: 'inset(50%)',
+                    whiteSpace: 'nowrap',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {preparedCopyUnavailable}
+                </Typography>
+              )}
               <Stack spacing={2} sx={{
-                ...(section === 'samples' && { flex: 1, minHeight: 0 }),
-                maxWidth: section === 'samples' ? 'none' : section === 'accessories' ? 1160 : section === 'ramp' ? 1000 : currentChain ? 1280 : 960,
+                ...(section === 'samples' || currentChain ? { flex: 1, minHeight: 0, height: '100%' } : {}),
+                maxWidth: section === 'samples' || section === 'ramp' || section === 'calibration' || currentChain
+                  ? 'none'
+                  : section === 'accessories'
+                    ? 1160
+                    : section === 'acquisition' || section === 'quant' || section === 'rate'
+                      ? 1080
+                      : 960,
               }}>
                 {commandAlert && (
                   <Alert severity={commandAlert.severity} role="alert" onClose={() => setCommandAlert(null)}>
                     {commandAlert.message}
                   </Alert>
-                )}
-                {methodFolderApi && !unsaved && preparedCopyUnavailable && (
-                  <Typography id={preparedCopyReasonId} variant="caption" color="text.secondary">
-                    {preparedCopyUnavailable}
-                  </Typography>
                 )}
                 {conflict && !conflictDialogOpen && (
                   <Alert
@@ -1552,7 +1591,7 @@ export function MethodEditorWorkspace({
                   {t('editor.stagedCloneBanner', { version: detail.origin?.sourceDraftVersion })}
                 </Alert>}
 
-                {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
+                {editableSectionActive && <Box component="fieldset" disabled={readOnly} sx={{ border: 0, p: 0, m: 0, minWidth: 0, ...(currentChain ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : {}) }}>
                 {section === 'general' && (
                   <FormSectionCard title={t('editor.generalSection')}>
                     <FormCardGrid minTwoColWidth={560}>
@@ -1604,53 +1643,152 @@ export function MethodEditorWorkspace({
                 )}
 
             {section === 'acquisition' && wavelengthProgram && (
-              <WavelengthProgramSection rows={fields.wavelengthRows ?? []}
+              <WavelengthProgramSection
+                rows={fields.wavelengthRows ?? []}
                 referencedIds={discreteQuant ? referencedWavelengthIds(discreteQuant) : undefined}
                 onChange={rows => controller.setField('wavelengthRows', rows)}
-                batch={wavelengthBatch} onBatchChange={setWavelengthBatch}
+                batch={wavelengthBatch}
+                onBatchChange={setWavelengthBatch}
                 fieldErrors={fieldErrors}
                 batchInputRef={setFieldRef(wavelengthPath)}
                 rowInputRef={id => setFieldRef(methodIssueAnchor({ path: wavelengthPath,
                   target: { kind: 'wavelength', id, field: 'wavelengthNm' } }))}
+                showCycles
+                readOnly={readOnly}
+                opticsFields={fields}
+                capabilities={capabilities}
+                referenceProfile={referenceProfile}
+                onFieldChange={controller.setField}
+                inputRef={setFieldRef}
               />
             )}
 
-            {timeDrive && (section === 'acquisition' || section === 'rate') &&
-              <TimeDriveSection fields={timeDrive} group={section} native={model === nativeScanModel}
-                setFieldRef={setFieldRef} errors={fieldErrors} onChange={value => controller.setField('timeDrive', value)} />}
+            {timeDrive && (section === 'acquisition' || section === 'rate') && (
+              <TimeDriveSection
+                fields={timeDrive}
+                group={section}
+                native={model === nativeScanModel}
+                readOnly={readOnly}
+                opticsFields={fields}
+                capabilities={capabilities}
+                referenceProfile={referenceProfile}
+                onOpticsChange={controller.setField}
+                setFieldRef={setFieldRef}
+                errors={fieldErrors}
+                onChange={value => controller.setField('timeDrive', value)}
+              />
+            )}
 
-            {section === 'acquisition' && quant && <ScanningQuantAcquisition
-              fields={fields} value={quant} plan={quantPlan} inputRef={setFieldRef} feedback={fieldFeedback} onChange={controller.setField}
-              onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })} />}
-            {section === 'quant' && calibration && <Stack spacing={1.5}>
-              {quant && <ScanningQuantSection value={quant} range={quantRange}
-                inputRef={setFieldRef} feedback={fieldFeedback}
-                onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })} />}
-              {discreteQuant && <WavelengthQuantSection value={discreteQuant} rows={fields.wavelengthRows ?? []}
-                inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('wavelengthQuant', next)} />}
-              <CalibrationModel value={calibration} inputRef={setFieldRef} feedback={fieldFeedback}
-                onChange={next => controller.setField('calibration', next)} />
-            </Stack>}
-            {section === 'calibration' && calibration && <MethodCalibrationSection value={calibration}
-              inputRef={setFieldRef} feedback={fieldFeedback} onChange={next => controller.setField('calibration', next)}
-              template={fields.sampleTemplate} units={concentrationUnit} preview={calibrationResult?.calibrationPreview} previewReady={!!currentCalibration}
-              effective={calibrationResult?.effectiveSampleConcentrations ?? undefined} preserveEmptyResponseIds={preparedResponseCopyIds}
-              explicitPreparedLevel={explicitPreparedLevel} />}
+            {section === 'acquisition' && quant && (
+              <ScanningQuantAcquisition
+                fields={fields}
+                value={quant}
+                plan={quantPlan}
+                readOnly={readOnly}
+                opticsFields={fields}
+                capabilities={capabilities}
+                referenceProfile={referenceProfile}
+                preview={scanPreview}
+                fieldErrors={fieldErrors}
+                inputRef={setFieldRef}
+                feedback={fieldFeedback}
+                onChange={controller.setField}
+                onFieldChange={controller.setField}
+                onSpeedChange={speedInput => controller.setField('scanningQuant', { ...quant, speedInput })}
+              />
+            )}
+            {section === 'quant' && calibration && (
+              <>
+                {quant && (
+                  <ScanningQuantSection
+                    value={quant}
+                    range={quantRange}
+                    readOnly={readOnly}
+                    inputRef={setFieldRef}
+                    feedback={fieldFeedback}
+                    onChange={(key, raw) => controller.setField('scanningQuant', { ...quant, [key]: raw })}
+                    calibrationCards={
+                      <CalibrationModel
+                        value={calibration}
+                        readOnly={readOnly}
+                        inputRef={setFieldRef}
+                        feedback={fieldFeedback}
+                        onOpenCalibration={() => setSection('calibration')}
+                        onChange={next => controller.setField('calibration', next)}
+                      />
+                    }
+                  />
+                )}
+                {discreteQuant && (
+                  <WavelengthQuantSection
+                    value={discreteQuant}
+                    rows={fields.wavelengthRows ?? []}
+                    readOnly={readOnly}
+                    inputRef={setFieldRef}
+                    feedback={fieldFeedback}
+                    onChange={next => controller.setField('wavelengthQuant', next)}
+                    calibrationCards={
+                      <CalibrationModel
+                        value={calibration}
+                        readOnly={readOnly}
+                        inputRef={setFieldRef}
+                        feedback={fieldFeedback}
+                        onOpenCalibration={() => setSection('calibration')}
+                        onChange={next => controller.setField('calibration', next)}
+                      />
+                    }
+                  />
+                )}
+              </>
+            )}
+            {section === 'calibration' && calibration && (
+              <MethodCalibrationSection
+                value={calibration}
+                readOnly={readOnly}
+                inputRef={setFieldRef}
+                feedback={fieldFeedback}
+                onOpenSamples={() => setSection('samples')}
+                onChange={next => controller.setField('calibration', next)}
+                template={fields.sampleTemplate}
+                units={concentrationUnit}
+                preview={calibrationResult?.calibrationPreview}
+                previewReady={!!currentCalibration}
+                effective={calibrationResult?.effectiveSampleConcentrations ?? undefined}
+                preserveEmptyResponseIds={preparedResponseCopyIds}
+                explicitPreparedLevel={explicitPreparedLevel}
+              />
+            )}
             {thermal && section === 'acquisition' && (
-              <FormSection title={t('editor.thermalAcquisitionTitle')}>
-                <FormGrid>
-                  <NumberInput label={t('editor.wavelengthLabel')} required value={fields.thermalWavelengthInput ?? ''}
-                    inputRef={setFieldRef(thermalWavelengthPath)} {...fieldFeedback(thermalWavelengthPath)}
-                    onChange={value => controller.setField('thermalWavelengthInput', value)} />
-                </FormGrid>
-              </FormSection>
+              <WavelengthProgramSection
+                title={t('wavelengthProgram.titleThermal')}
+                rows={thermalRows}
+                onChange={rows => controller.setField('wavelengthRows', rows)}
+                batch={wavelengthBatch}
+                onBatchChange={setWavelengthBatch}
+                fieldErrors={fieldErrors}
+                batchInputRef={setFieldRef(wavelengthPath)}
+                rowInputRef={id => setFieldRef(methodIssueAnchor({ path: wavelengthPath,
+                  target: { kind: 'wavelength', id, field: 'wavelengthNm' } }))}
+                showCycles={false}
+                readOnly={readOnly}
+                opticsFields={fields}
+                capabilities={capabilities}
+                referenceProfile={referenceProfile}
+                onFieldChange={controller.setField}
+                inputRef={setFieldRef}
+              />
             )}
 
             {detail.configuration.methodType === 'ThermalDenaturation' && section === 'ramp' && (
-              <MethodThermalRampSection rows={fields.thermalRows ?? []} storedStages={detail.configuration.ramp}
-                onChange={rows => controller.setField('thermalRows', rows)} fieldErrors={fieldErrors}
+              <MethodThermalRampSection
+                rows={fields.thermalRows ?? []}
+                storedStages={detail.configuration.ramp}
+                readOnly={readOnly}
+                onChange={rows => controller.setField('thermalRows', rows)}
+                fieldErrors={fieldErrors}
                 addRef={setFieldRef(thermalPath)}
-                inputRef={(id, field) => setFieldRef(methodIssueAnchor({ path: thermalPath, target: { kind: 'ramp', id, field } }))} />
+                inputRef={(id, field) => setFieldRef(methodIssueAnchor({ path: thermalPath, target: { kind: 'ramp', id, field } }))}
+              />
             )}
 
             {section === 'acquisition' && scan && (
@@ -1918,14 +2056,84 @@ export function MethodEditorWorkspace({
                       availableAccessories={availableAccessories}
                       temperature={temperature}
                       fluidicCapability={fluidicCapability}
+                      calibrationPreview={calibrationResult?.calibrationPreview}
+                      analyteName={quant?.componentName ?? discreteQuant?.quant?.componentName}
                     />
                   }
                   preview={section === 'samples' ? (samplePreviewSelected ? renderSamplePreview() : undefined)
-                    : timeDrive && (section === 'acquisition' || section === 'rate')
-                    ? <TimeDriveSchedulePreview fields={timeDrive} native={model === nativeScanModel}
-                      onChange={!readOnly && section === 'rate' ? (value => controller.setField('timeDrive', value)) : undefined} />
-                    : section === 'acquisition' ? (wavelengthProgram ? <WavelengthProgramPreview rows={fields.wavelengthRows ?? []} />
-                      : scan ? <ScanSpectrumPreview
+                    : timeDrive && section === 'rate'
+                    ? <MethodSectionPreview section="rate" detail={detail} fields={fields} />
+                    : timeDrive && section === 'acquisition'
+                    ? (
+                      <Box className="tabular-nums" sx={{ pt: 1.5, borderTop: '1px solid var(--wb-rule)' }}>
+                        <Stack spacing={0.75}>
+                          <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+                            <Typography variant="body2" color="text.secondary">{t('rightDock.spectrum.wavelength')}</Typography>
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                              {timeDrive.values.wavelengthNm ? `${timeDrive.values.wavelengthNm} nm` : '—'}
+                            </Typography>
+                          </Stack>
+                          <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+                            <Typography variant="body2" color="text.secondary">{t('rightDock.spectrum.ordinate')}</Typography>
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                              {fields.measurementMode === 'PercentTransmittance' ? 'Transmittance' : fields.measurementMode === 'PercentReflectance' ? 'Reflectance' : fields.measurementMode}
+                            </Typography>
+                          </Stack>
+                          <Stack direction="row" sx={{ justifyContent: 'space-between' }}>
+                            <Typography variant="body2" color="text.secondary">{t('rightDock.spectrum.slitInterval')}</Typography>
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                              {fields.slitBandwidthNm} nm / {timeDrive.values.intervalSeconds} s
+                            </Typography>
+                          </Stack>
+                        </Stack>
+                      </Box>
+                    )
+                    : section === 'quant' && quant
+                    ? (
+                      <ScanningQuantSignalPreview
+                        startWavelengthInput={fields.startWavelengthInput}
+                        endWavelengthInput={fields.endWavelengthInput}
+                        value={quant}
+                        measurementMode={fields.measurementMode}
+                        slitBandwidthNm={fields.slitBandwidthNm}
+                        intervalInput={fields.intervalInput}
+                        invalidQuant={issues.some(i => i.sectionId === 'quant' || i.path.startsWith('configuration.acquisition.'))}
+                      />
+                    )
+                    : section === 'quant' && discreteQuant
+                    ? (
+                      <WavelengthQuantPreview
+                        rows={fields.wavelengthRows ?? []}
+                        analyticalWavelengthId={discreteQuant.analyticalWavelengthId}
+                        signalEndWavelengthId={discreteQuant.quant?.signalEndWavelengthId}
+                        basePoint1WavelengthId={discreteQuant.quant?.basePoint1WavelengthId}
+                        basePoint2WavelengthId={discreteQuant.quant?.basePoint2WavelengthId}
+                        ordinateMode={discreteQuant.quant?.ordinateMode}
+                        baselineMode={discreteQuant.quant?.baselineMode}
+                        measurementMode={fields.measurementMode}
+                        slitBandwidthNm={fields.slitBandwidthNm}
+                        analyte={discreteQuant.quant?.componentName}
+                        concentrationUnit={discreteQuant.quant?.concentrationUnit}
+                      />
+                    )
+                    : section === 'acquisition' ? (
+                      thermal ? (
+                        <WavelengthProgramPreview
+                          rows={thermalRows}
+                          measurementMode={fields.measurementMode}
+                          slitBandwidthNm={fields.slitBandwidthNm}
+                          showChart={false}
+                        />
+                      ) : wavelengthProgram ? (
+                        <WavelengthProgramPreview
+                          rows={fields.wavelengthRows ?? []}
+                          measurementMode={fields.measurementMode}
+                          slitBandwidthNm={fields.slitBandwidthNm}
+                          analyte={discreteQuant?.quant?.componentName}
+                          concentrationUnit={discreteQuant?.quant?.concentrationUnit}
+                          showChart
+                        />
+                      ) : scan ? <ScanSpectrumPreview
                         preview={scanPreview}
                         measurementMode={fields.measurementMode}
                         slitBandwidthNm={fields.slitBandwidthNm}
@@ -1936,7 +2144,8 @@ export function MethodEditorWorkspace({
                         visibleLampEnabled={fields.visibleLampEnabled}
                         multiple={multipleCycles}
                       />
-                      : renderScanningQuantPreview()) : undefined}
+                      : renderScanningQuantPreview(true)
+                    ) : undefined}
                   canLocate={({ sectionId }) => stagedPreparedClone ? sectionId === 'general' : sectionId !== 'global'}
                 />
               </Panel>

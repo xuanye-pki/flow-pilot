@@ -67,4 +67,41 @@ internal static class ScanCycleRules
             ? null : validation.EffectiveLampSwitchWavelengthNm;
         return new(start, end, scan, total, lowerBound, points, lampSwitch);
     }
+
+    public static MethodScanPreview? EstimateScanningQuant(
+        ScanningQuantMethodConfiguration configuration,
+        bool cyclesValid,
+        List<MethodValidationIssue> issues)
+    {
+        if (configuration.Acquisition is not { } a) return null;
+        if (issues.Any(issue => issue.Field.StartsWith("configuration.acquisition.", StringComparison.Ordinal)))
+            return null;
+
+        var rawPoints = decimal.Floor(Math.Abs(a.EndWavelengthNm - a.StartWavelengthNm) / a.IntervalNm) + 1;
+        if (rawPoints < 1 || rawPoints > int.MaxValue) return null;
+
+        var start = (double)a.StartWavelengthNm;
+        var end = (double)a.EndWavelengthNm;
+        var speed = (double)a.SpeedNmPerMin;
+        var scan = Math.Abs(end - start) / speed * 60;
+        if (!double.IsFinite(scan) || scan <= 0) return null;
+
+        var total = cyclesValid ? scan : (double?)null;
+        var lowerBound = false;
+        if (cyclesValid && configuration.Cycles is { Count: > 1 } cycles)
+        {
+            var period = cycles.Mode == Timed ? cycles.Interval!.Value * (cycles.Unit == "min" ? 60 : 1) : scan;
+            var estimate = (cycles.Count - 1) * Math.Max(period, scan) + scan;
+            if (double.IsFinite(estimate))
+            {
+                total = estimate;
+                lowerBound = cycles.Mode == Timed && period <= scan;
+            }
+            else total = null;
+        }
+
+        var lampSwitch = issues.Any(issue => issue.Field == "configuration.optics.lampSwitchWavelengthNm")
+            ? null : MethodOpticsRules.EffectiveLampSwitch(configuration.Optics);
+        return new(start, end, scan, total, lowerBound, (int)rawPoints, lampSwitch);
+    }
 }

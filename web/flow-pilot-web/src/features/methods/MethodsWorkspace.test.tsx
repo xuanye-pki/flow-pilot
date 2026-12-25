@@ -376,7 +376,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(section).toHaveAttribute('aria-current', 'page');
 
     const output = within(editor.getByRole('region', { name: 'Output & Display Options' }));
-    expect(output.getByRole('status')).toHaveTextContent(/not yet consumed by execution or report generation/u);
+    expect(output.queryByText(/not yet consumed by execution or report generation/u)).not.toBeInTheDocument();
     expect(output.getByText('Report & Archiving')).toBeVisible();
     expect(output.getByText('Numeric Precision & Interpolation')).toBeVisible();
     expect(output.getByText('12.3456789 → 12.3457')).toBeVisible();
@@ -418,7 +418,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(button('Corrections')).toHaveAttribute('aria-current', 'page');
     expect(button('Corrections')).toHaveAccessibleDescription('1 validation issue(s)');
     expect(dark()).toHaveFocus();
-    expect(editor.getByText(/not yet used during execution/u)).toBeVisible();
+    expect(editor.queryByText(/not yet used during execution/u)).not.toBeInTheDocument();
 
     await user.click(full());
     await user.click(dark());
@@ -593,16 +593,15 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
     const dock = within(editor.getByRole('complementary', { name: 'Method inspector' }));
     const preview = within(dock.getByRole('tabpanel', { name: 'Preview' }));
-    expect(preview.getByText('200.125 nm')).toBeVisible();
-    expect(preview.getByText('470.75 nm')).toBeVisible();
-    expect(preview.getByText('Analyte: dsDNA (ng/µL)')).toBeVisible();
+    expect(preview.getByText('Sequence')).toBeVisible();
+    expect(preview.getByText('Total rows')).toBeVisible();
+    expect(preview.getByText('Excluded')).toBeVisible();
     expect(preview.queryByRole('img')).not.toBeInTheDocument();
-    expect(preview.getByText(/does not represent measured data/)).toBeVisible();
 
     await user.click(dock.getByRole('tab', { name: 'Inspector' }));
     expect(dock.getByText('No sample selected')).toBeVisible();
     await user.click(dock.getByRole('tab', { name: 'Preview' }));
-    expect(preview.getByText('200.125 nm')).toBeVisible();
+    expect(preview.getByText('Sequence')).toBeVisible();
     expect(previewScan).not.toHaveBeenCalled();
     expect(previewCalibration).not.toHaveBeenCalled();
     expect(api.create).not.toHaveBeenCalled();
@@ -698,6 +697,8 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await editor.findByRole('button', { name: /^Accessories/ }));
     const menu = within(editor.getByRole('group', { name: 'Accessory selection' }));
     const temperature = () => editor.getByRole('textbox', { name: 'Target Temperature' });
+    expect(menu.getByRole('button', { name: /Cell Changer/i })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(menu.getByRole('button', { name: /Peltier/i }));
     expect(menu.getByRole('button', { name: /Peltier/i })).toHaveAttribute('aria-pressed', 'true');
     expect(temperature()).toHaveValue('-4');
     expect(editor.queryByRole('combobox', { name: 'Cell Changer Model' })).not.toBeInTheDocument();
@@ -841,7 +842,7 @@ describe('Method Library and Editor Workspaces', () => {
 
     await user.click(screen.getByRole('button', { name: 'New method' }));
     dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
-    expect(dialog.getByRole('radio', { name: 'Scanning quant' })).toBeEnabled();
+    expect(dialog.getByRole('radio', { name: 'Scanning Quant' })).toBeEnabled();
     expect(dialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
     await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
     await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '首个扫描');
@@ -1064,7 +1065,7 @@ describe('Method Library and Editor Workspaces', () => {
     fireEvent.change(lampSwitch, { target: { value: '350' } });
     await user.click(uvLamp);
     expect(lampSwitch).toBeDisabled();
-    expect(lampSwitch).toHaveAccessibleDescription('Inactive in single-lamp mode');
+    expect(lampSwitch).toBeDisabled();
     await user.click(uvLamp);
     expect(lampSwitch).toBeEnabled();
     expect(lampSwitch).toHaveValue('350');
@@ -1780,7 +1781,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     const model = within(dialog.getByRole('group', { name: 'Target instrument model' }));
-    const thermal = () => dialog.getByRole('radio', { name: 'Thermal denaturation' });
+    const thermal = () => dialog.getByRole('radio', { name: 'Thermal Denaturation' });
     const offlineMessage = 'Drafts can be created, edited, and validated; Flow Pilot cannot publish or execute this combination yet.';
 
     expect(thermal()).toBeDisabled();
@@ -1789,12 +1790,12 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(model.getByRole('button', { name: 'Lambda 365+' }));
     expect(thermal()).toBeEnabled();
     expect(dialog.getByText(`Scan: ${offlineMessage}`)).toBeInTheDocument();
-    await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
-    expect(dialog.getByText(`Wavelength program: ${offlineMessage}`)).toBeInTheDocument();
+    await user.click(dialog.getByRole('radio', { name: 'Wavelength Program' }));
+    expect(dialog.getByText(`Wavelength Program: ${offlineMessage}`)).toBeInTheDocument();
     await user.click(model.getByRole('button', { name: 'Lambda 35 Peak' }));
     expect(thermal()).toBeDisabled();
-    expect(dialog.getByRole('radio', { name: 'Wavelength program' })).toBeChecked();
-    expect(dialog.getByText(`Wavelength program: ${offlineMessage}`)).toBeInTheDocument();
+    expect(dialog.getByRole('radio', { name: 'Wavelength Program' })).toBeChecked();
+    expect(dialog.getByText(`Wavelength Program: ${offlineMessage}`)).toBeInTheDocument();
     await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
     await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '离线波长程序');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
@@ -1819,7 +1820,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(activity.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const createDialog = within(await screen.findByRole('dialog', { name: 'New method' }));
-    expect(createDialog.getByRole('radio', { name: 'Wavelength program' })).toBeEnabled();
+    expect(createDialog.getByRole('radio', { name: 'Wavelength Program' })).toBeEnabled();
     expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
     await user.clear(createDialog.getByRole('textbox', { name: 'Method name' }));
     await user.type(createDialog.getByRole('textbox', { name: 'Method name' }), '透射率方法');
@@ -2107,11 +2108,11 @@ describe('Method Library and Editor Workspaces', () => {
     const cellChangerTab = accessoryMenu.getByRole('button', { name: /Cell Changer/i });
     expect(routineTab).toBeEnabled();
     expect(cellChangerTab).toBeEnabled();
-    expect(routineTab).toHaveAttribute('aria-pressed', 'true');
-    expect(editor.getByRole('textbox', { name: 'Target Temperature' })).toBeDisabled();
-
-    await user.click(cellChangerTab);
     expect(cellChangerTab).toHaveAttribute('aria-pressed', 'true');
     expect(editor.getByRole('switch', { name: 'Enable Cell Changer' })).toBeDisabled();
+
+    await user.click(routineTab);
+    expect(routineTab).toHaveAttribute('aria-pressed', 'true');
+    expect(editor.getByRole('textbox', { name: 'Target Temperature' })).toBeDisabled();
   }, 20_000);
 });

@@ -127,7 +127,7 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     const user = userEvent.setup();
     render(<Harness />);
     const table = within(screen.getByRole('table', { name: 'Temperature program' }));
-    expect(table.getByRole('button', { name: 'Delete stage 1' })).toBeDisabled();
+    expect(table.getByRole('button', { name: 'Delete ramp 1' })).toBeDisabled();
     expect(screen.getByText(/70\.00 min/)).toBeInTheDocument();
     const rate = table.getByRole('textbox', { name: 'Stage 1 Rate (°C/min)' });
     fireEvent.change(rate, { target: { value: '2' } });
@@ -137,10 +137,28 @@ describe('Thermal ramp at the pinned Spectrum UV reference', () => {
     expect(tolerance).toHaveAttribute('aria-invalid', 'true');
     expect(screen.queryByRole('img', { name: 'Planned temperature vs. time curve' })).not.toBeInTheDocument();
     fireEvent.change(tolerance, { target: { value: '0.2' } });
-    await user.click(screen.getByRole('button', { name: 'Add stage' }));
+    await user.click(screen.getByRole('button', { name: /Add Ramp|Add stage/ }));
     expect(table.getByRole('textbox', { name: 'Stage 2 Start (°C)' })).toHaveValue('95');
     expect(screen.getByText(/70\.00 min/)).toBeInTheDocument();
-    await user.click(table.getByRole('button', { name: 'Delete stage 2' }));
+    await user.click(table.getByRole('button', { name: 'Delete ramp 2' }));
     expect(screen.getByText(/35\.00 min/)).toBeInTheDocument();
+  });
+
+  it('supports duplicating stages', async () => {
+    function Harness() {
+      const [rows, setRows] = useState<readonly ThermalDraftRow[]>([
+        defaultRow(),
+        { ...defaultRow(), id: 'stage-2', startTemperatureC: '95', targetTemperatureC: '25', rampRateCPerMin: '2' },
+      ]);
+      return <MethodThermalRampSection rows={rows} onChange={setRows} fieldErrors={{}} inputRef={() => noop} addRef={noop} />;
+    }
+    const user = userEvent.setup();
+    render(<Harness />);
+    const table = within(screen.getByRole('table', { name: 'Temperature program' }));
+    await user.click(table.getByRole('button', { name: 'Duplicate ramp 1' }));
+    expect(table.getAllByRole('row')).toHaveLength(4);
+    expect(table.getByRole('textbox', { name: 'Stage 1 Start (°C)' })).toHaveValue('25');
+    expect(table.getByRole('textbox', { name: 'Stage 2 Start (°C)' })).toHaveValue('25');
+    expect(table.getByRole('textbox', { name: 'Stage 3 Start (°C)' })).toHaveValue('95');
   });
 });

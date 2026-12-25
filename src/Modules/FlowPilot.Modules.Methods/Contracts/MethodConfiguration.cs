@@ -22,6 +22,16 @@ public abstract record MethodConfiguration(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MethodAccessories? Accessories { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Use100Baseline { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Use0Baseline { get; init; }
+
+    /// <summary>Draft-only baseline collection mode and expiration policy; not yet wired into execution.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodBaselineCorrectionSettings? BaselineCorrection { get; init; }
+
     /// <summary>Draft-only output/report options; not yet wired into execution or report generation.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MethodOutputOptionsSettings? OutputOptions { get; init; }
@@ -44,18 +54,19 @@ public abstract record MethodConfiguration(
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record MethodOpticsSettings(
+    [property: JsonRequired] string MeasurementMode,
+    [property: JsonRequired] decimal SlitBandwidthNm,
+    [property: JsonRequired] bool UvLampEnabled,
+    [property: JsonRequired] bool VisibleLampEnabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? LampSwitchWavelengthNm = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MpWavelengthScanParameters? Acquisition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReferenceScanAcquisition? ReferenceAcquisition = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use100Baseline = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Use0Baseline = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanCycleSettings? Cycles = null)
-    : MethodConfiguration(SchemaVersion, InstrumentModel)
-{
-    /// <summary>Draft-only baseline collection mode and expiration policy; not yet wired into execution.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public MethodBaselineCorrectionSettings? BaselineCorrection { get; init; }
-}
+    : MethodConfiguration(SchemaVersion, InstrumentModel);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodBaselineCorrectionSettings(
@@ -104,7 +115,14 @@ public sealed record ScanningQuantMethodConfiguration(int SchemaVersion, string 
     [property: JsonRequired] decimal AnalyticalWavelengthNm,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScanningQuantSettings? Quant = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodCalibrationSettings? Calibration = null)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOpticsSettings? Optics { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScanCycleSettings? Cycles { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ScanningQuantSettings(
@@ -120,7 +138,14 @@ public sealed record ScanningQuantSettings(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WavelengthProgramMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonRequired] IReadOnlyList<MethodWavelength> Wavelengths)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOpticsSettings? Optics { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScanCycleSettings? Cycles { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WavelengthQuantMethodConfiguration(int SchemaVersion, string InstrumentModel,
@@ -128,7 +153,14 @@ public sealed record WavelengthQuantMethodConfiguration(int SchemaVersion, strin
     [property: JsonRequired] Guid AnalyticalWavelengthId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WavelengthQuantSettings? Quant = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MethodCalibrationSettings? Calibration = null)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOpticsSettings? Optics { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScanCycleSettings? Cycles { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WavelengthQuantSettings(
@@ -148,7 +180,11 @@ public sealed record TimeDriveMethodConfiguration(int SchemaVersion, string Inst
     [property: JsonRequired] decimal ResponseSeconds,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DurationDisplayUnit = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TimeDriveRateSettings? Rate = null)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOpticsSettings? Optics { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record TimeDriveRateSettings(
@@ -175,7 +211,14 @@ public sealed record TimeDriveRateSettings(
 public sealed record ThermalDenaturationMethodConfiguration(int SchemaVersion, string InstrumentModel,
     [property: JsonRequired] decimal WavelengthNm,
     [property: JsonRequired] IReadOnlyList<MethodThermalRampStage> Ramp)
-    : MethodConfiguration(SchemaVersion, InstrumentModel);
+    : MethodConfiguration(SchemaVersion, InstrumentModel)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<MethodWavelength>? Wavelengths { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MethodOpticsSettings? Optics { get; init; }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ContinuousWavelengthSettings(

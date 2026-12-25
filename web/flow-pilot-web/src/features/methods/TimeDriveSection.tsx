@@ -1,21 +1,47 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getActiveLocale } from '../../shared/i18n';
 import Box from '@mui/material/Box';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
-import OutlinedInput from '@mui/material/OutlinedInput';
 import Slider from '@mui/material/Slider';
 import Stack from '@mui/material/Stack';
-import ToggleButton from '@mui/material/ToggleButton';
-import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { NumberInput } from '../../shared/ui/inputs/NumberInput';
-import { FormField, FormGrid, FormSection } from '../../shared/ui/form';
-import { SearchSelect } from '../../shared/ui/inputs/SearchSelect';
-import { formControlSx } from '../../shared/ui/forms/formStyles';
-import { activeRateFields, changeTimeUnit, durationInUnit, editDuration, rateTime, readRateWindow, readTimeSchedule, scheduledBoundary, scheduledTime,
-  supportedEndpoint, textProblem, timePath, type RateTextField, type TimeDriveFields, type TimeField } from './timeDriveDraft';
+import {
+  FormCardGrid,
+  FormInput,
+  FormNumberInput,
+  FormSectionCard,
+  FormSegmented,
+  FormSelect,
+} from '../../shared/ui/form';
+import type { Lambda35PeakCapabilities, ReferenceScanProfile } from './methodApi';
+import type { MethodFormFields } from './methodEditorStore';
+import {
+  AcquisitionHeaderBar,
+  EnergyModeAlert,
+  LightSourceCard,
+  opticsPaths,
+  OrdinateModeField,
+  SlitWidthField,
+} from './MethodAcquisitionCards';
+import {
+  activeRateFields,
+  changeTimeUnit,
+  durationInUnit,
+  editDuration,
+  rateTime,
+  readRateWindow,
+  readTimeSchedule,
+  scheduledBoundary,
+  scheduledTime,
+  supportedEndpoint,
+  textProblem,
+  timePath,
+  type RateTextField,
+  type TimeDriveFields,
+  type TimeField,
+} from './timeDriveDraft';
 
 interface Props {
   fields: TimeDriveFields;
@@ -23,10 +49,45 @@ interface Props {
   errors: Readonly<Record<string, string>>;
   setFieldRef: (path: string) => (element: HTMLElement | null) => void;
   onChange: (fields: TimeDriveFields) => void;
+  readOnly?: boolean;
+  opticsFields?: Pick<
+    MethodFormFields,
+    'measurementMode' | 'slitBandwidthNm' | 'uvLampEnabled' | 'visibleLampEnabled' | 'lampSwitchWavelengthInput'
+  >;
+  capabilities?: Lambda35PeakCapabilities | null;
+  referenceProfile?: ReferenceScanProfile | null;
+  onOpticsChange?: <K extends 'measurementMode' | 'slitBandwidthNm' | 'uvLampEnabled' | 'visibleLampEnabled' | 'lampSwitchWavelengthInput'>(
+    key: K,
+    value: MethodFormFields[K],
+  ) => void;
 }
 
-export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange, group }: Props & { group: 'acquisition' | 'rate' }) {
+function FieldPair({ children }: { children: React.ReactNode }) {
+  return (
+    <Box sx={{ containerType: 'inline-size' }}>
+      <Box sx={{ display: 'grid', gap: 'var(--wb-field-gap)',
+        '@container (min-width: 316px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } }}>
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
+export function TimeDriveSection({
+  fields,
+  native,
+  errors,
+  setFieldRef,
+  onChange,
+  group,
+  readOnly = false,
+  opticsFields,
+  capabilities,
+  referenceProfile,
+  onOpticsChange,
+}: Props & { group: 'acquisition' | 'rate' }) {
   const { t } = useTranslation('methods');
+  const titleId = useId();
   const units = [
     { value: 's', label: t('timeDrive.units.s') },
     { value: 'min', label: t('timeDrive.units.min') },
@@ -42,93 +103,224 @@ export function TimeDriveSection({ fields, native, errors, setFieldRef, onChange
     { value: 'Manual', label: t('timeDrive.endpointModes.Manual') },
     { value: 'BaselineCorrected', label: t('timeDrive.endpointModes.BaselineCorrected') },
   ] as const;
+
   function feedback(field: string) {
     const id = timePath(field);
-    return { inputRef: setFieldRef(id), error: Boolean(errors[id]), helperText: errors[id] };
+    return { inputRef: setFieldRef(id), error: errors[id] ?? false };
   }
-  function numeric(field: TimeField, label: string) {
-    return <NumberInput label={label} required allowScientificNotation value={fields.values[field]}
-      {...feedback(field)} onChange={value => onChange({ ...fields, values: { ...fields.values, [field]: value } })} />;
+  function numeric(field: TimeField, label: string, unit?: string) {
+    return (
+      <FormNumberInput
+        id={'td-' + field}
+        label={label}
+        unit={unit}
+        disabled={readOnly}
+        value={fields.values[field]}
+        {...feedback(field)}
+        onValueChange={(value) => onChange({ ...fields, values: { ...fields.values, [field]: value } })}
+      />
+    );
   }
   function resultText(field: RateTextField, label: string, active: boolean) {
-    const { inputRef, error, helperText } = feedback(`rate.${field}`);
+    const { inputRef, error } = feedback(`rate.${field}`);
     const problem = textProblem(field, fields[field]);
     if (!active && !problem) return null;
-    return <FormField key={field} label={label} error={error || Boolean(problem)} helperText={helperText ?? problem} required={active}>
-      {attrs => <OutlinedInput id={attrs.id} inputProps={attrs} inputRef={inputRef} size="small" fullWidth
-        sx={formControlSx} error={error || Boolean(problem)} required={active} value={fields[field]}
-        onChange={event => onChange({ ...fields, [field]: event.target.value })} />}
-    </FormField>;
+    return (
+      <FormInput
+        key={field}
+        id={'td-rate-' + field}
+        label={label}
+        disabled={readOnly}
+        inputRef={inputRef}
+        error={(typeof error === 'string' && error) || problem || false}
+        value={fields[field]}
+        onChange={(event) => onChange({ ...fields, [field]: event.target.value })}
+      />
+    );
   }
   function toggle(field: 'useBaseline' | 'calculateEnzyme' | 'calculateSubstrate', label: string) {
-    return <FormControlLabel control={<Checkbox checked={fields[field]}
-      onChange={(_, checked) => onChange({ ...fields, [field]: checked })} />} label={label} />;
+    return (
+      <FormControlLabel
+        control={
+          <Checkbox
+            checked={fields[field]}
+            disabled={readOnly}
+            onChange={(_, checked) => onChange({ ...fields, [field]: checked })}
+          />
+        }
+        label={label}
+      />
+    );
   }
 
   const unit = fields.durationDisplayUnit ?? 's';
   if (group === 'acquisition') {
-    return <FormSection title={t('timeDrive.acquisitionTitle')}>
-      <FormGrid>
-        {numeric('wavelengthNm', t('timeDrive.wavelength'))}
-        <SearchSelect label={t('timeDrive.durationUnit')} value={unit} options={units} clearable={false} {...feedback('durationDisplayUnit')}
-          onChange={value => { if (value) onChange(changeTimeUnit(fields, value)); }} />
-        <NumberInput label={t('timeDrive.duration', { unit })} required allowScientificNotation value={fields.durationInput}
-          {...feedback('durationSeconds')} onChange={value => onChange(editDuration(fields, value))} />
-        <NumberInput label={t('timeDrive.interval')} required allowScientificNotation value={fields.values.intervalSeconds}
-          {...feedback('intervalSeconds')} helperText={errors[timePath('intervalSeconds')] ?? (native ? '0.05–60 s' : '1–100 s')}
-          onChange={value => onChange({ ...fields, values: { ...fields.values, intervalSeconds: value } })} />
-        {numeric('responseSeconds', t('timeDrive.responseTime'))}
-      </FormGrid>
-    </FormSection>;
+    const schedule = readTimeSchedule(fields, native);
+    return (
+      <Stack component="section" aria-labelledby={titleId} spacing={2} sx={{ maxWidth: 1080 }}>
+        <AcquisitionHeaderBar
+          titleId={titleId}
+          title={t('dataCollection.title')}
+          estimateLabel={t('timeDrive.preview.ariaLabel')}
+          items={[
+            {
+              label: t('dataCollection.estPoints'),
+              value: schedule ? schedule.count.toLocaleString(getActiveLocale()) : '—',
+            },
+          ]}
+        />
+
+        {opticsFields && <EnergyModeAlert measurementMode={opticsFields.measurementMode} />}
+
+        <FormCardGrid>
+          <FormSectionCard step={1} title={t('dataCollection.cardTimeDrive')} meta="190 – 1100 nm">
+            {numeric('wavelengthNm', t('dataCollection.wavelength'), 'nm')}
+            {opticsFields && onOpticsChange && (
+              <OrdinateModeField
+                value={opticsFields.measurementMode}
+                disabled={readOnly}
+                error={errors[opticsPaths.measurementMode]}
+                inputRef={setFieldRef(opticsPaths.measurementMode)}
+                onChange={(val) => onOpticsChange('measurementMode', val)}
+              />
+            )}
+          </FormSectionCard>
+
+          <FormSectionCard step={2} title={t('dataCollection.cardAcquisition')}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(148px, 1fr))', gap: 1.5 }}>
+              {opticsFields && onOpticsChange && (
+                <SlitWidthField
+                  value={opticsFields.slitBandwidthNm}
+                  capabilities={capabilities}
+                  referenceProfile={referenceProfile}
+                  disabled={readOnly}
+                  error={errors[opticsPaths.slitBandwidthNm]}
+                  inputRef={setFieldRef(opticsPaths.slitBandwidthNm)}
+                  onChange={(val) => onOpticsChange('slitBandwidthNm', val)}
+                />
+              )}
+              <FormNumberInput
+                id="td-duration"
+                label={t('timeDrive.duration')}
+                disabled={readOnly}
+                value={fields.durationInput}
+                {...feedback('durationSeconds')}
+                onValueChange={(value) => onChange(editDuration(fields, value))}
+              />
+              <FormSelect<'s' | 'min' | 'h'>
+                id="td-unit"
+                label={t('timeDrive.durationUnit')}
+                value={unit}
+                disabled={readOnly}
+                options={units.map((u) => ({ ...u }))}
+                {...feedback('durationDisplayUnit')}
+                onChange={(value) => onChange(changeTimeUnit(fields, value))}
+              />
+              {numeric('intervalSeconds', t('timeDrive.interval'), 's')}
+              {numeric('responseSeconds', t('timeDrive.responseTime'), 's')}
+            </Box>
+          </FormSectionCard>
+
+          {opticsFields && onOpticsChange && (
+            <LightSourceCard
+              step={3}
+              fields={opticsFields}
+              capabilities={capabilities}
+              referenceProfile={referenceProfile}
+              fieldErrors={errors}
+              readOnly={readOnly}
+              setField={onOpticsChange}
+              inputRef={setFieldRef}
+            />
+          )}
+        </FormCardGrid>
+      </Stack>
+    );
   }
 
   const mode = fields.rateMode ?? 'None';
   const modeFeedback = feedback('rate.mode');
-  const unknownMode = !analysisModes.some(option => option.value === mode);
+  const unknownMode = !analysisModes.some((option) => option.value === mode);
   const active = activeRateFields(fields);
   const enzyme = [resultText('enzymeName', t('timeDrive.enzymeName'), active.enzyme), resultText('enzymeUnit', t('timeDrive.enzymeUnit'), active.enzyme)];
   const substrate = [resultText('substrateName', t('timeDrive.substrateName'), active.substrate), resultText('substrateUnit', t('timeDrive.substrateUnit'), active.substrate)];
-  return <FormSection title={t('timeDrive.rateTitle')}>
-    <Box sx={{ display: 'grid', gap: 2, alignItems: 'start',
-      gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' }}>
-      <FormSection title={t('timeDrive.analysisSection')}>
-        <Stack spacing={1.5}>
-          <FormGrid>
-            <FormField label={t('timeDrive.analysisMode')} error={modeFeedback.error || unknownMode}
-              helperText={unknownMode ? t('timeDrive.unknownMode', { message: modeFeedback.helperText ?? t('timeDrive.selectValidMode'), value: JSON.stringify(mode) }) : modeFeedback.helperText}>
-              {({ id, ...attrs }) => <ToggleButtonGroup size="small" color="primary" exclusive fullWidth
-                aria-label={t('timeDrive.analysisMode')} value={mode} onChange={(_, next: unknown) => {
-                  if (next === 'None' || next === 'Slope' || next === 'Endpoint') onChange({ ...fields, rateMode: next });
-                }}>
-                {analysisModes.map(({ value, label }, index) => <ToggleButton key={value} value={value} aria-label={label} {...attrs}
-                  id={index === 0 ? id : undefined} ref={index === 0 ? modeFeedback.inputRef : undefined}>{label}</ToggleButton>)}
-              </ToggleButtonGroup>}
-            </FormField>
-            {(active.endpoint || fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode)) &&
-              <SearchSelect<string> label={t('timeDrive.endpointMode')} value={fields.endpointMode ?? 'Automatic'} options={endpointModes}
-                clearable={false} {...feedback('rate.endpointMode')}
-                onChange={value => { if (value) onChange({ ...fields, endpointMode: value }); }} />}
-            {active.slope && <>{numeric('rate.startSeconds', t('timeDrive.slopeStart'))}{numeric('rate.endSeconds', t('timeDrive.slopeEnd'))}</>}
-            {active.manual && numeric('rate.endpointSeconds', t('timeDrive.manualEndpoint'))}
-          </FormGrid>
-          {active.slope && toggle('useBaseline', t('timeDrive.useBaseline'))}
-          {active.baseline && <FormGrid>{numeric('rate.baselineStartSeconds', t('timeDrive.baselineStart'))}
-            {numeric('rate.baselineEndSeconds', t('timeDrive.baselineEnd'))}</FormGrid>}
-        </Stack>
-      </FormSection>
-      {(active.slope || active.endpoint || enzyme.some(Boolean) || substrate.some(Boolean)) &&
-        <FormSection title={t('timeDrive.calculationSection')}>
-          <Stack spacing={1.5}>
+  const showCalculations = active.slope || active.endpoint || enzyme.some(Boolean) || substrate.some(Boolean);
+
+  return (
+    <Stack spacing={2} sx={{ maxWidth: 1080 }}>
+      <Typography variant="h2">{t('timeDrive.rateTitle')}</Typography>
+      <FormCardGrid minTwoColWidth={800} sx={{ alignItems: 'start' }}>
+        <FormSectionCard title={t('timeDrive.analysisSection')}>
+          <FormSegmented<string>
+            label={t('timeDrive.analysisMode')}
+            disabled={readOnly}
+            value={mode}
+            inputRef={modeFeedback.inputRef}
+            error={unknownMode ? t('timeDrive.unknownMode', { message: (typeof modeFeedback.error === 'string' && modeFeedback.error) || t('timeDrive.selectValidMode'), value: JSON.stringify(mode) }) : modeFeedback.error}
+            options={analysisModes.map((option) => ({ ...option }))}
+            onChange={(next) => {
+              if (next === 'None' || next === 'Slope' || next === 'Endpoint') {
+                onChange({ ...fields, rateMode: next });
+              }
+            }}
+          />
+          {active.slope && (
+            <>
+              <FieldPair>
+                {numeric('rate.startSeconds', t('timeDrive.slopeStart'), 's')}
+                {numeric('rate.endSeconds', t('timeDrive.slopeEnd'), 's')}
+              </FieldPair>
+              {toggle('useBaseline', t('timeDrive.useBaseline'))}
+            </>
+          )}
+          {(active.endpoint || (fields.endpointMode !== undefined && !supportedEndpoint(fields.endpointMode))) && (
+            <FormSelect<string>
+              label={t('timeDrive.endpointMode')}
+              value={fields.endpointMode ?? 'Automatic'}
+              disabled={readOnly}
+              options={endpointModes.map((option) => ({ ...option }))}
+              {...feedback('rate.endpointMode')}
+              onChange={(value) => onChange({ ...fields, endpointMode: value })}
+            />
+          )}
+          {active.manual && numeric('rate.endpointSeconds', t('timeDrive.manualEndpoint'), 's')}
+          {active.baseline && (
+            <FieldPair>
+              {numeric('rate.baselineStartSeconds', t('timeDrive.baselineStart'), 's')}
+              {numeric('rate.baselineEndSeconds', t('timeDrive.baselineEnd'), 's')}
+            </FieldPair>
+          )}
+        </FormSectionCard>
+
+        {showCalculations && (
+          <FormSectionCard title={t('timeDrive.calculationSection')}>
             {active.slope && toggle('calculateEnzyme', t('timeDrive.calculateEnzyme'))}
-            {enzyme.some(Boolean) && <FormGrid>{active.enzyme && numeric('rate.enzymeFactor', t('timeDrive.enzymeFactor'))}{enzyme}</FormGrid>}
+            {enzyme.some(Boolean) && (
+              <>
+                {active.enzyme && numeric('rate.enzymeFactor', t('timeDrive.enzymeFactor'))}
+                <FieldPair>{enzyme}</FieldPair>
+              </>
+            )}
             {active.endpoint && toggle('calculateSubstrate', t('timeDrive.calculateSubstrate'))}
-            {substrate.some(Boolean) && <FormGrid>{substrate}{active.substrate && <>
-              {numeric('rate.substrateMolarMass', t('timeDrive.substrateMolarMass'))}{numeric('rate.substratePathLengthCm', t('timeDrive.substratePathLength'))}
-              {numeric('rate.substrateExtinction', t('timeDrive.substrateExtinction'))}</>}</FormGrid>}
-          </Stack>
-        </FormSection>}
-    </Box>
-  </FormSection>;
+            {substrate.some(Boolean) && (
+              <>
+                <FieldPair>{substrate}</FieldPair>
+                {active.substrate && (
+                  <>
+                    <FieldPair>
+                      {numeric('rate.substrateMolarMass', t('timeDrive.substrateMolarMass'), 'g/mol')}
+                      {numeric('rate.substratePathLengthCm', t('timeDrive.substratePathLength'), 'cm')}
+                    </FieldPair>
+                    {numeric('rate.substrateExtinction', t('timeDrive.substrateExtinction'), 'L/(mmol·cm)')}
+                  </>
+                )}
+              </>
+            )}
+          </FormSectionCard>
+        )}
+      </FormCardGrid>
+    </Stack>
+  );
 }
 
 export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Props, 'fields' | 'native'> & { onChange?: Props['onChange'] }) {
@@ -179,7 +371,6 @@ export function TimeDriveSchedulePreview({ fields, native, onChange }: Pick<Prop
   function window(start: TimeField, end: TimeField, minimum: number, label: string, axisLabel: string, color: 'primary.main' | 'info.main') {
     const selected = readRateWindow(fields.values[start], fields.values[end], plan, minimum);
     const valid = selected.status === 'valid';
-    // Do not collapse previously separate touch handles onto a single included tick.
     const distinctTicks = valid && selected.first !== selected.last;
     return <Stack spacing={0.5}>
       <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>

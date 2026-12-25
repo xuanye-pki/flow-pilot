@@ -53,6 +53,21 @@ export function consistentThermalProjection(config: ThermalConfiguration, projec
     ? text == null : typeof text === 'string' && normalizeThermalDecimal(text) === text && Number(text) === value;
   if (!projection || !Array.isArray(projection.ramp) || projection.ramp.length !== config.ramp.length ||
       !matches(projection.wavelengthNm, config.wavelengthNm)) return false;
+  if (config.wavelengths != null) {
+    if (projection.wavelengths != null) {
+      if (!Array.isArray(projection.wavelengths) || projection.wavelengths.length !== config.wavelengths.length) return false;
+      const waveById = new Map<string, string>();
+      for (const item of projection.wavelengths) {
+        if (!item || typeof item.id !== 'string' || !item.id || waveById.has(item.id)) return false;
+        waveById.set(item.id, item.text);
+      }
+      if (!config.wavelengths.every(wave => wave != null && waveById.has(wave.id) && matches(waveById.get(wave.id), wave.wavelengthNm))) {
+        return false;
+      }
+    }
+  } else if (projection.wavelengths != null) {
+    return false;
+  }
   const byId = new Map<string, ThermalRampDecimalText>();
   for (const row of projection.ramp) {
     if (!row || typeof row.id !== 'string' || !row.id || byId.has(row.id)) return false;

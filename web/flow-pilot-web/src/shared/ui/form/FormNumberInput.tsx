@@ -76,6 +76,7 @@ export interface FormNumberInputProps {
   disabled?: boolean;
   readOnly?: boolean;
   required?: boolean;
+  hideRequiredIndicator?: boolean;
   autoFocus?: boolean;
   unit?: string;
   prefix?: string;
@@ -120,6 +121,7 @@ export function FormNumberInput({
   disabled,
   readOnly,
   required,
+  hideRequiredIndicator,
   autoFocus,
   unit,
   prefix,
@@ -138,6 +140,7 @@ export function FormNumberInput({
   const autoId = useId();
   const inputId = id ?? autoId;
   const errorId = `${inputId}-error`;
+  const hintId = `${inputId}-hint`;
   const [editing, setEditing] = useState(false);
   const [visited, setVisited] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -161,7 +164,7 @@ export function FormNumberInput({
       name={name}
       label={label}
       ariaLabel={ariaLabel}
-      ariaDescribedBy={ariaDescribedBy ?? (!label && effectiveErrorMessage && !hideErrorText ? errorId : undefined)}
+      ariaDescribedBy={ariaDescribedBy ?? (!label ? (effectiveErrorMessage && !hideErrorText ? errorId : hint ? hintId : undefined) : undefined)}
       type="text"
       inputMode={inputMode}
       numeric
@@ -196,7 +199,7 @@ export function FormNumberInput({
       inputRef={inputRef}
       disabled={disabled}
       readOnly={readOnly}
-      required={required}
+      required={required && !hideRequiredIndicator}
       autoFocus={autoFocus}
       unit={unit}
       prefix={prefix}
@@ -218,7 +221,7 @@ export function FormNumberInput({
   }
 
   return (
-    <FormField error={effectiveErrorMessage} errorId={errorId} sx={sx}>
+    <FormField error={effectiveErrorMessage} errorId={errorId} hint={hint} hintId={hintId} sx={sx}>
       {input}
     </FormField>
   );

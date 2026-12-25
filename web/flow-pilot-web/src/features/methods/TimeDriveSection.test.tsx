@@ -151,9 +151,9 @@ describe('Rate form groups', () => {
         onChange={next => { onChange(next); update(next); }} />;
     }
     render(<Harness />);
-    const segments = within(screen.getByRole('group', { name: 'Analysis mode' }));
+    const segments = within(screen.getByRole('group', { name: 'Calculation' }));
     const none = segments.getByRole('button', { name: 'None' });
-    const slope = segments.getByRole('button', { name: 'Slope' });
+    const slope = segments.getByRole('button', { name: /Slope/ });
     expect(none).toHaveAttribute('aria-invalid', 'true');
     expect(none).toHaveAccessibleDescription(`Invalid analysis mode Current value: ${JSON.stringify(raw)}`);
     segments.getAllByRole('button').forEach(button => expect(button).toHaveAttribute('aria-pressed', 'false'));
@@ -177,17 +177,17 @@ describe('Rate form groups', () => {
     const props = { group: 'rate' as const, native: false, errors: {}, setFieldRef: () => () => {}, onChange };
     const slope = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Slope', useBaseline: true, calculateEnzyme: true } });
     const { rerender } = render(<TimeDriveSection {...props} fields={slope} />);
-    const analysis = () => within(screen.getByRole('region', { name: /^Analysis$/ }));
-    const calculations = () => within(screen.getByRole('region', { name: /^Calculation$/ }));
-    expect(analysis().getByLabelText('Slope start (s)', { exact: false })).toBeVisible();
-    expect(analysis().getByLabelText('Baseline start (s)', { exact: false })).toBeVisible();
-    expect(calculations().getByRole('checkbox', { name: 'Configure enzyme activity' })).toBeChecked();
+    const analysis = () => within(screen.getByRole('region', { name: /Analysis$/ }));
+    const calculations = () => within(screen.getByRole('region', { name: /Calculations$/ }));
+    expect(analysis().getByLabelText('Slope Start', { exact: false })).toBeVisible();
+    expect(analysis().getByLabelText('Baseline Start', { exact: false })).toBeVisible();
+    expect(calculations().getByRole('checkbox', { name: 'Calculate Enzyme Activity' })).toBeChecked();
     const endpoint = timeDriveFieldsFromConfiguration({ ...method, rate: { mode: 'Endpoint', endpointMode: 'BaselineCorrected', calculateSubstrate: true } });
     rerender(<TimeDriveSection {...props} fields={endpoint} />);
-    expect(analysis().getByRole('combobox', { name: 'Endpoint mode' })).toBeVisible();
-    expect(analysis().getByLabelText('Baseline start (s)', { exact: false })).toBeVisible();
-    expect(calculations().getByRole('checkbox', { name: 'Configure substrate concentration' })).toBeChecked();
-    expect(calculations().queryByRole('checkbox', { name: 'Configure enzyme activity' })).not.toBeInTheDocument();
+    expect(analysis().getByRole('combobox', { name: /Endpoint/ })).toBeVisible();
+    expect(analysis().getByLabelText('Baseline Start', { exact: false })).toBeVisible();
+    expect(calculations().getByRole('checkbox', { name: 'Calculate Substrate Concentration' })).toBeChecked();
+    expect(calculations().queryByRole('checkbox', { name: 'Calculate Enzyme Activity' })).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -200,14 +200,14 @@ describe('Rate form groups', () => {
     const props = { group: 'rate' as const, native: false, errors: {}, onChange,
       setFieldRef: (key: string) => (node: HTMLElement | null) => { if (key === target) input = node; } };
     const { rerender } = render(<TimeDriveSection {...props} fields={fields} />);
-    const repair = within(screen.getByRole('region', { name: /^Calculation$/ })).getByRole('textbox', { name: 'Enzyme activity name' });
+    const repair = within(screen.getByRole('region', { name: /Calculations$/ })).getByRole('textbox', { name: 'Enzyme Component' });
     expect(repair).toHaveValue(invalid);
     expect(repair).toHaveAttribute('aria-invalid', 'true');
     expect(input).toBe(repair);
     repair.focus();
     expect(repair).toHaveFocus();
     rerender(<TimeDriveSection {...props} fields={{ ...fields, enzymeName: '' }} />);
-    expect(screen.queryByRole('region', { name: /^Calculation$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Calculations$/ })).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 });

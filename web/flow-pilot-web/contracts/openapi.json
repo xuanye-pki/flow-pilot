@@ -8125,14 +8125,6 @@
               }
             ]
           },
-          "use100Baseline": {
-            "type": "boolean",
-            "default": false
-          },
-          "use0Baseline": {
-            "type": "boolean",
-            "default": false
-          },
           "cycles": {
             "oneOf": [
               {
@@ -8140,16 +8132,6 @@
               },
               {
                 "$ref": "#/components/schemas/ScanCycleSettings"
-              }
-            ]
-          },
-          "baselineCorrection": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8187,6 +8169,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8255,6 +8253,26 @@
               }
             ]
           },
+          "optics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOpticsSettings"
+              }
+            ]
+          },
+          "cycles": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanCycleSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -8289,6 +8307,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8340,6 +8374,25 @@
               "$ref": "#/components/schemas/MethodThermalRampStage"
             }
           },
+          "wavelengths": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelength"
+            }
+          },
+          "optics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOpticsSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -8374,6 +8427,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8449,6 +8518,16 @@
               }
             ]
           },
+          "optics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOpticsSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -8483,6 +8562,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8529,6 +8624,26 @@
               "$ref": "#/components/schemas/MethodWavelength"
             }
           },
+          "optics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOpticsSettings"
+              }
+            ]
+          },
+          "cycles": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanCycleSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -8563,6 +8678,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -8634,6 +8765,26 @@
               }
             ]
           },
+          "optics": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodOpticsSettings"
+              }
+            ]
+          },
+          "cycles": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScanCycleSettings"
+              }
+            ]
+          },
           "schemaVersion": {
             "type": "integer",
             "format": "int32"
@@ -8668,6 +8819,22 @@
               },
               {
                 "$ref": "#/components/schemas/MethodAccessories"
+              }
+            ]
+          },
+          "use100Baseline": {
+            "type": "boolean"
+          },
+          "use0Baseline": {
+            "type": "boolean"
+          },
+          "baselineCorrection": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MethodBaselineCorrectionSettings"
               }
             ]
           },
@@ -9349,6 +9516,38 @@
             "$ref": "#/components/schemas/MethodLifecycleEvent"
           }
         }
+      },
+      "MethodOpticsSettings": {
+        "required": [
+          "measurementMode",
+          "slitBandwidthNm",
+          "uvLampEnabled",
+          "visibleLampEnabled"
+        ],
+        "type": "object",
+        "properties": {
+          "measurementMode": {
+            "type": "string"
+          },
+          "slitBandwidthNm": {
+            "type": "number",
+            "format": "double"
+          },
+          "uvLampEnabled": {
+            "type": "boolean"
+          },
+          "visibleLampEnabled": {
+            "type": "boolean"
+          },
+          "lampSwitchWavelengthNm": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
       },
       "MethodOutputOptionsSettings": {
         "required": [
@@ -13266,6 +13465,15 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MethodThermalRampDecimalText"
+            }
+          },
+          "wavelengths": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/MethodWavelengthDecimalText"
             }
           }
         },

@@ -267,13 +267,9 @@ describe('ScanDataCollectionSection', () => {
     // Cycle interval is required when timed, preserves incomplete draft until blur, and shows a single alert.
     await user.clear(cycleInterval);
     await user.type(cycleInterval, '0.');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.tab();
     expect(cycleInterval).toHaveValue('0.');
-    const ciAlerts = screen.getAllByRole('alert');
-    expect(ciAlerts).toHaveLength(1);
-    expect(ciAlerts[0]).toHaveTextContent('Enter a complete number.');
-    expect(cycleInterval).toHaveAttribute('aria-describedby', ciAlerts[0].id);
+    expect(cycleInterval).toHaveAttribute('aria-invalid', 'true');
 
     // Cycle count preserves 0/negative/decimal instead of clamping silently to 1.
     await user.clear(cycleCount);
@@ -331,7 +327,6 @@ describe('ScanDataCollectionSection', () => {
     });
 
     expect(screen.getByText('Off')).toBeInTheDocument();
-    expect(screen.getByText('No lamps enabled; switch wavelength is inactive')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Start Wavelength' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'End Wavelength' })).toBeDisabled();
     expect(screen.getByRole('combobox', { name: 'Scan Speed' })).toHaveAttribute('aria-disabled', 'true');

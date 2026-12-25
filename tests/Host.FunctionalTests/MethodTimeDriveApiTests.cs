@@ -207,4 +207,34 @@ public sealed partial class MethodApiTests
 
     private static JsonObject TimeDriveConfig(string model, string duration, string interval) => JsonNode.Parse(
         $$"""{"methodType":"TimeDrive","schemaVersion":1,"instrumentModel":"{{model}}","wavelengthNm":340,"durationSeconds":{{duration}},"intervalSeconds":{{interval}},"responseSeconds":0.05}""")!.AsObject();
+
+    [FolderDeleteAcceptanceFact]
+    public async Task TimeDriveOpticsAndBaselineRoundTripAndRejectCycles()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var config = TimeDriveConfig("Lambda 365+", "120", "10");
+        config["durationDisplayUnit"] = "min";
+        config["optics"] = new JsonObject
+        {
+            ["measurementMode"] = "Absorbance", ["slitBandwidthNm"] = 1,
+            ["uvLampEnabled"] = true, ["visibleLampEnabled"] = true, ["lampSwitchWavelengthNm"] = 319.2m,
+        };
+        config["use100Baseline"] = true;
+        config["baselineCorrection"] = new JsonObject
+        {
+            ["collectionType"] = "AsRequiredTaskStart", ["neverExpire"] = false, ["expireUnit"] = "days", ["expireTime"] = 7,
+        };
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "TD optics", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saved = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal("min", saved["configuration"]!["durationDisplayUnit"]!.GetValue<string>());
+        Assert.Equal(319.2m, saved["effectiveLampSwitchWavelengthNm"]!.GetValue<decimal>());
+        Assert.True(saved["configuration"]!["use100Baseline"]!.GetValue<bool>());
+
+        var withCycles = config.DeepClone().AsObject();
+        withCycles["cycles"] = new JsonObject { ["count"] = 2, ["mode"] = "Immediate" };
+        using var rejected = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "TD cycles", configuration = withCycles });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
 }

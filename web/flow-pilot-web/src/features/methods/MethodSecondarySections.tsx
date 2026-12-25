@@ -24,7 +24,8 @@ import {
 
 export interface MethodCorrectionsSectionProps {
   fields: MethodFormFields;
-  scan: boolean;
+  /** @deprecated Baseline corrections are now available across all method types. */
+  scan?: boolean;
   readOnly: boolean;
   fieldErrors: Record<string, string>;
   inputRef: (field: string) => (el: HTMLElement | null) => void;
@@ -34,7 +35,6 @@ export interface MethodCorrectionsSectionProps {
 
 export function MethodCorrectionsSection({
   fields,
-  scan,
   readOnly,
   fieldErrors,
   inputRef,
@@ -91,118 +91,110 @@ export function MethodCorrectionsSection({
     >
       <Typography variant="h2">{t('corrections.title')}</Typography>
 
-      {!scan ? (
-        <Alert severity="info">{t('corrections.unsupported')}</Alert>
-      ) : (
-        <>
-          {isEnergy && (
-            <Alert severity="info">
-              {t('corrections.energyAlert', { ordinate: fields.measurementMode })}
-            </Alert>
-          )}
-
-          <FormCardGrid minTwoColWidth={680} sx={{ alignItems: 'start' }}>
-            <FormSectionCard title={t('corrections.cardDetermination')} contentSx={{ containerType: 'inline-size' }}>
-              <FormSelect
-                label={t('corrections.collectionMode')}
-                disabled={disabled}
-                inputRef={inputRef('configuration.baselineCorrection.collectionType')}
-                value={correction.collectionType}
-                options={[
-                  { value: 'AlwaysTaskStart', label: t('corrections.alwaysStart') },
-                  { value: 'AsRequiredTaskStart', label: t('corrections.asRequiredStart') },
-                  { value: 'Import', label: t('corrections.importExisting') },
-                ]}
-                onChange={(collectionType) => updateCorrection({ collectionType })}
-              />
-
-              <Divider />
-
-              <Stack sx={{ gap: 1.5, '@container (min-width: 510px)': { flexDirection: 'row', flexWrap: 'wrap' } }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      disabled={disabled}
-                      checked={fields.use100Baseline && !isEnergy}
-                      slotProps={{ input: { ref: isEnergy ? undefined : inputRef('use100Baseline') } }}
-                      onChange={(_, checked) => setField('use100Baseline', checked)}
-                    />
-                  }
-                  label={t('corrections.use100Baseline')}
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      disabled={disabled}
-                      checked={fields.use0Baseline && !isEnergy}
-                      slotProps={{ input: { ref: isEnergy ? undefined : inputRef('use0Baseline') } }}
-                      onChange={(_, checked) => setField('use0Baseline', checked)}
-                    />
-                  }
-                  label={t('corrections.use0Baseline')}
-                />
-              </Stack>
-            </FormSectionCard>
-
-            <FormSectionCard title={t('corrections.cardExpiration')} contentSx={{ containerType: 'inline-size' }}>
-              <Box
-                sx={{
-                  display: 'grid',
-                  gap: 1.5,
-                  alignItems: 'start',
-                  '@container (min-width: 350px)': {
-                    gridTemplateColumns: 'auto minmax(0, 240px)',
-                    justifyContent: 'start',
-                    '& .MuiFormControlLabel-root': {
-                      mt: 'calc(18px + var(--wb-label-gap))',
-                      minHeight: 'var(--wb-control)',
-                    },
-                  },
-                }}
-              >
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      disabled={disabled}
-                      checked={correction.neverExpire}
-                      slotProps={{ input: { ref: inputRef('configuration.baselineCorrection.neverExpire') } }}
-                      onChange={(_, neverExpire) => updateCorrection({ neverExpire }, true)}
-                    />
-                  }
-                  label={t('corrections.neverExpire')}
-                />
-
-                <FormUnitInput
-                  id="baseline-expiration"
-                  label={t('corrections.expiresIn')}
-                  disabled={disabled || correction.neverExpire}
-                  integer
-                  positive
-                  min={1}
-                  inputRef={inputRef('configuration.baselineCorrection.expireTime')}
-                  value={
-                    disabled || correction.neverExpire
-                      ? correction.expireTime ?? 8
-                      : fields.baselineExpirationDraft ?? correction.expireTime ?? 8
-                  }
-                  error={expirationError}
-                  onValueChange={handleExpirationChange}
-                  unitValue={correction.expireUnit}
-                  onUnitChange={(expireUnit) => updateCorrection({ expireUnit })}
-                  unitOptions={[
-                    { value: 'hours', label: t('corrections.unitHours') },
-                    { value: 'days', label: t('corrections.unitDays') },
-                  ]}
-                  unitWidth={102}
-                  sx={{ maxWidth: 240 }}
-                />
-              </Box>
-            </FormSectionCard>
-          </FormCardGrid>
-        </>
+      {isEnergy && (
+        <Alert severity="info">
+          {t('corrections.energyAlert', { ordinate: fields.measurementMode })}
+        </Alert>
       )}
 
-      <Alert severity="info">{t('corrections.draftOnlyNote')}</Alert>
+      <FormCardGrid minTwoColWidth={680} sx={{ alignItems: 'start' }}>
+        <FormSectionCard title={t('corrections.cardDetermination')} contentSx={{ containerType: 'inline-size' }}>
+          <FormSelect
+            label={t('corrections.collectionMode')}
+            disabled={disabled}
+            inputRef={inputRef('configuration.baselineCorrection.collectionType')}
+            value={correction.collectionType}
+            options={[
+              { value: 'AlwaysTaskStart', label: t('corrections.alwaysStart') },
+              { value: 'AsRequiredTaskStart', label: t('corrections.asRequiredStart') },
+              { value: 'Import', label: t('corrections.importExisting') },
+            ]}
+            onChange={(collectionType) => updateCorrection({ collectionType })}
+          />
+
+          <Divider />
+
+          <Stack sx={{ gap: 1.5, '@container (min-width: 510px)': { flexDirection: 'row', flexWrap: 'wrap' } }}>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  disabled={disabled}
+                  checked={fields.use100Baseline && !isEnergy}
+                  slotProps={{ input: { ref: isEnergy ? undefined : inputRef('use100Baseline') } }}
+                  onChange={(_, checked) => setField('use100Baseline', checked)}
+                />
+              }
+              label={t('corrections.use100Baseline')}
+            />
+            <FormControlLabel
+              control={
+                <Checkbox
+                  disabled={disabled}
+                  checked={fields.use0Baseline && !isEnergy}
+                  slotProps={{ input: { ref: isEnergy ? undefined : inputRef('use0Baseline') } }}
+                  onChange={(_, checked) => setField('use0Baseline', checked)}
+                />
+              }
+              label={t('corrections.use0Baseline')}
+            />
+          </Stack>
+        </FormSectionCard>
+
+        <FormSectionCard title={t('corrections.cardExpiration')} contentSx={{ containerType: 'inline-size' }}>
+          <Box
+            sx={{
+              display: 'grid',
+              gap: 1.5,
+              alignItems: 'start',
+              '@container (min-width: 350px)': {
+                gridTemplateColumns: 'auto minmax(0, 240px)',
+                justifyContent: 'start',
+                '& .MuiFormControlLabel-root': {
+                  mt: 'calc(18px + var(--wb-label-gap))',
+                  minHeight: 'var(--wb-control)',
+                },
+              },
+            }}
+          >
+            <FormControlLabel
+              control={
+                <Checkbox
+                  disabled={disabled}
+                  checked={correction.neverExpire}
+                  slotProps={{ input: { ref: inputRef('configuration.baselineCorrection.neverExpire') } }}
+                  onChange={(_, neverExpire) => updateCorrection({ neverExpire }, true)}
+                />
+              }
+              label={t('corrections.neverExpire')}
+            />
+
+            <FormUnitInput
+              id="baseline-expiration"
+              label={t('corrections.expiresIn')}
+              disabled={disabled || correction.neverExpire}
+              integer
+              positive
+              min={1}
+              inputRef={inputRef('configuration.baselineCorrection.expireTime')}
+              value={
+                disabled || correction.neverExpire
+                  ? correction.expireTime ?? 8
+                  : fields.baselineExpirationDraft ?? correction.expireTime ?? 8
+              }
+              error={expirationError}
+              onValueChange={handleExpirationChange}
+              unitValue={correction.expireUnit}
+              onUnitChange={(expireUnit) => updateCorrection({ expireUnit })}
+              unitOptions={[
+                { value: 'hours', label: t('corrections.unitHours') },
+                { value: 'days', label: t('corrections.unitDays') },
+              ]}
+              unitWidth={102}
+              sx={{ maxWidth: 240 }}
+            />
+          </Box>
+        </FormSectionCard>
+      </FormCardGrid>
     </Stack>
   );
 }
@@ -333,10 +325,6 @@ export function MethodOutputOptionsSection({ fields, readOnly, setField }: Metho
           />
         </FormSectionCard>
       </FormCardGrid>
-
-      <Alert severity="info" role="status">
-        {t('outputOptions.draftOnlyNote')}
-      </Alert>
     </Stack>
   );
 }

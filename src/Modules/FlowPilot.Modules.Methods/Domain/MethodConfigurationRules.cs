@@ -81,7 +81,25 @@ internal static class MethodConfigurationRules
             return combined with { ScanPreview = ScanCycleRules.Estimate(scan, combined, cyclesValid) };
         }
 
-        MethodDraftMetadataRules.Validate(configuration, scanMeasurementMode: null, issues);
+        var optics = configuration switch
+        {
+            ScanningQuantMethodConfiguration q => q.Optics,
+            WavelengthProgramMethodConfiguration p => p.Optics,
+            WavelengthQuantMethodConfiguration q => q.Optics,
+            TimeDriveMethodConfiguration t => t.Optics,
+            ThermalDenaturationMethodConfiguration th => th.Optics,
+            _ => null,
+        };
+        MethodOpticsRules.Validate(optics, configuration.InstrumentModel, draftOnly, issues);
+        var opticsMode = optics?.MeasurementMode;
+        if (opticsMode is "E1" or "E2")
+        {
+            if (configuration.Use100Baseline)
+                issues.Add(new("use100Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 100%T / 0A 基线。"));
+            if (configuration.Use0Baseline)
+                issues.Add(new("use0Baseline", "BaselineUnavailableInEnergyMode", "E1/E2 模式不支持 0%T 基线。"));
+        }
+        MethodDraftMetadataRules.Validate(configuration, scanMeasurementMode: opticsMode, issues);
 
         void Check(bool condition, string field, string message)
         {
@@ -99,6 +117,7 @@ internal static class MethodConfigurationRules
                 return;
             }
             // All three supported models at the pinned reference share this discrete range.
+            // Duplicate numeric values with distinct IDs are permitted; batch entry skips duplicates.
             var ids = new HashSet<Guid>();
             for (var i = 0; i < wavelengths.Count; i++)
             {
@@ -111,40 +130,57 @@ internal static class MethodConfigurationRules
         }
 
         MethodCalibrationSettings? calibration = null;
+        MethodScanPreview? scanPreview = null;
         switch (configuration)
         {
             case ScanningQuantMethodConfiguration quant:
                 ScanningQuantRules.Validate(quant, issues);
+                var quantCyclesValid = ScanCycleRules.Validate(quant.Cycles, issues);
+                scanPreview = ScanCycleRules.EstimateScanningQuant(quant, quantCyclesValid, issues);
                 calibration = quant.Calibration;
                 break;
             case WavelengthProgramMethodConfiguration program:
                 CheckWavelengths(program.Wavelengths);
+                ScanCycleRules.Validate(program.Cycles, issues);
                 break;
             case WavelengthQuantMethodConfiguration quant:
                 CheckWavelengths(quant.Wavelengths);
                 WavelengthQuantRules.Validate(quant, issues);
+                ScanCycleRules.Validate(quant.Cycles, issues);
                 calibration = quant.Calibration;
                 break;
             case TimeDriveMethodConfiguration time:
                 var count = TimeDriveRules.Validate(time, issues);
-                return new(issues.Count == 0, count, null, issues);
+                return new(issues.Count == 0, count, MethodOpticsRules.EffectiveLampSwitch(time.Optics), issues);
             case ThermalDenaturationMethodConfiguration thermal:
-                Check(ValidNm(thermal.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
+                if (thermal.Wavelengths is not null)
+                {
+                    CheckWavelengths(thermal.Wavelengths);
+                    if (thermal.Wavelengths.Count > 0 && thermal.Wavelengths[0] is { } first && thermal.WavelengthNm != first.WavelengthNm)
+                        Check(false, "wavelengthNm", "热变性主波长必须与首个波长一致。");
+                }
+                else
+                {
+                    Check(ValidNm(thermal.WavelengthNm), "wavelengthNm", "波长必须在 190 到 1100 nm 之间。");
+                }
                 MethodThermalRampRules.Validate(thermal.Ramp, issues);
                 break;
         }
 
+        var effectiveLampSwitch = MethodOpticsRules.EffectiveLampSwitch(optics);
         if (calibration is not null)
         {
             var standards = configuration.SampleTemplate?.Rows?.Where(row => row is { Type: "Standard" }).ToArray() ?? [];
             MethodCalibrationRules.Validate(calibration, standards, issues);
             if (issues.Count == 0 && !draftOnly)
-                return new(true, null, null, issues,
+                return new(true, null, effectiveLampSwitch, issues,
+                    ScanPreview: scanPreview,
                     CalibrationPreview: MethodCalibrationRules.Preview(calibration, standards, preparedConcentrations),
                     EffectiveSampleConcentrations: MethodSamplePreparationRules.Project(preparedConcentrations));
         }
 
-        return new(issues.Count == 0, null, null, issues,
+        return new(issues.Count == 0, null, effectiveLampSwitch, issues,
+            ScanPreview: scanPreview,
             EffectiveSampleConcentrations: !draftOnly ? MethodSamplePreparationRules.Project(preparedConcentrations) : null);
     }
 }

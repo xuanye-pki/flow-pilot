@@ -36,6 +36,7 @@ export type MethodLifecycleTransitionRequest = Schemas['MethodLifecycleTransitio
 export type MethodLifecycleTransitionResponse = Schemas['MethodLifecycleTransitionResponse'];
 export type MethodLifecycleConflict = Schemas['MethodLifecycleConflict'];
 export type MethodBaselineCorrectionSettings = Schemas['MethodBaselineCorrectionSettings'];
+export type MethodOpticsSettings = Schemas['MethodOpticsSettings'];
 export type MethodOutputOptionsSettings = Schemas['MethodOutputOptionsSettings'];
 export type MethodSopSettings = Schemas['MethodSopSettings'];
 

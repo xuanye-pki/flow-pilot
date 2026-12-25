@@ -16,7 +16,17 @@ export interface ScanSpectrumPreviewProps {
   endWavelengthInput: string;
   uvLampEnabled: boolean;
   visibleLampEnabled: boolean;
-  multiple: boolean;
+  multiple?: boolean;
+  analyte?: string;
+  concentrationUnit?: string;
+}
+
+function ordinateSummaryLabel(mode: string): string {
+  switch (mode) {
+    case 'PercentTransmittance': return 'Transmittance';
+    case 'PercentReflectance': return 'Reflectance';
+    default: return mode;
+  }
 }
 
 function resolveOrdinateLabel(mode: string): string {
@@ -101,6 +111,7 @@ export function buildScanChartOption({
   const palette = colors[themeMode];
   const isDark = themeMode === 'dark';
   const primaryCurve = isDark ? colors.series.tealDark : colors.series.teal;
+  const rawCurve = isDark ? colors.series.slateDark : colors.series.slate;
   const changeoverColor = isDark ? colors.series.amberDark : colors.series.amber;
 
   const axisText = {
@@ -112,6 +123,12 @@ export function buildScanChartOption({
   const splitLine = { lineStyle: { color: palette.border, width: spacing.chart.gridLine } };
 
   const points = buildSyntheticAcquisitionSeries(minWl, maxWl, measurementMode);
+  const rawPoints: Array<[number, number]> = points.map(([x, y], i) => {
+    const ripple = (measurementMode === 'PercentTransmittance' || measurementMode === 'PercentReflectance')
+      ? 1.5 * Math.sin(i * 0.45)
+      : 0.018 * Math.sin(i * 0.45);
+    return [x, Number((y + ripple).toFixed(5))];
+  });
   const markLineData: Array<Record<string, unknown>> = [];
   if (
     uvLampEnabled &&
@@ -195,6 +212,16 @@ export function buildScanChartOption({
     },
     series: [
       {
+        name: i18n.t('common:chart.rawSpectrum'),
+        type: 'line',
+        z: 3,
+        data: rawPoints,
+        showSymbol: false,
+        lineStyle: { width: spacing.chart.line, type: 'dashed', color: rawCurve },
+        itemStyle: { color: rawCurve },
+        smooth: false,
+      },
+      {
         name: i18n.t('common:chart.referenceSpectrum'),
         type: 'line',
         data: points,
@@ -216,7 +243,8 @@ export function ScanSpectrumPreview({
   endWavelengthInput,
   uvLampEnabled,
   visibleLampEnabled,
-  multiple,
+  analyte,
+  concentrationUnit,
 }: ScanSpectrumPreviewProps) {
   const { t } = useTranslation('methods');
   const theme = useTheme();
@@ -278,7 +306,7 @@ export function ScanSpectrumPreview({
               {t('rightDock.spectrum.ordinate')}
             </Typography>
             <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 600 }}>
-              {measurementMode}
+              {ordinateSummaryLabel(measurementMode)}
             </Typography>
           </Stack>
           <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
@@ -289,37 +317,15 @@ export function ScanSpectrumPreview({
               {slitBandwidthNm} nm / {intervalInput} nm
             </Typography>
           </Stack>
-          {preview && (
-            <>
-              <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
-                <Typography component="dt" variant="body2" color="text.secondary">
-                  {t('dataCollection.estPoints')}
-                </Typography>
-                <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 600 }}>
-                  {preview.pointsPerScan}
-                </Typography>
-              </Stack>
-              <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
-                <Typography component="dt" variant="body2" color="text.secondary">
-                  {multiple ? t('dataCollection.perScan') : t('dataCollection.estScanTime')}
-                </Typography>
-                <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 600 }}>
-                  {preview.scanSeconds.toFixed(1)} s
-                </Typography>
-              </Stack>
-              {multiple && (
-                <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
-                  <Typography component="dt" variant="body2" color="text.secondary">
-                    {t('dataCollection.estTotal')}
-                  </Typography>
-                  <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 600 }}>
-                    {preview.totalSeconds == null
-                      ? '—'
-                      : `${preview.totalIsLowerBound ? '≥ ' : ''}${preview.totalSeconds.toFixed(1)} s`}
-                  </Typography>
-                </Stack>
-              )}
-            </>
+          {analyte && (
+            <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1 }}>
+              <Typography component="dt" variant="body2" color="text.secondary">
+                {t('rightDock.spectrum.analyte')}
+              </Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 600 }}>
+                {analyte}{concentrationUnit ? ` (${concentrationUnit})` : ''}
+              </Typography>
+            </Stack>
           )}
         </Stack>
       </Box>

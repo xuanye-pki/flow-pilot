@@ -201,4 +201,37 @@ public sealed partial class MethodApiTests
         Assert.Equal("260.125", savedProgram["wavelengthDecimalText"]![0]!["text"]!.GetValue<string>());
         Assert.Null(savedProgram["scanningQuantDecimalText"]);
     }
+
+    [FolderDeleteAcceptanceFact]
+    public async Task ScanningQuantOpticsCyclesAndPreviewRoundTrip()
+    {
+        await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());
+        using var client = fixture.CreateClient();
+        var config = new JsonObject
+        {
+            ["methodType"] = "ScanningQuant", ["schemaVersion"] = 1, ["instrumentModel"] = "Lambda 365+",
+            ["acquisition"] = new JsonObject { ["startWavelengthNm"] = 200, ["endWavelengthNm"] = 400, ["intervalNm"] = 1, ["speedNmPerMin"] = 480 },
+            ["analyticalWavelengthNm"] = 260,
+            ["optics"] = new JsonObject
+            {
+                ["measurementMode"] = "Absorbance", ["slitBandwidthNm"] = 2,
+                ["uvLampEnabled"] = true, ["visibleLampEnabled"] = true, ["lampSwitchWavelengthNm"] = 319.2m,
+            },
+            ["cycles"] = new JsonObject { ["count"] = 3, ["mode"] = "Timed", ["interval"] = 40, ["unit"] = "s" },
+            ["use100Baseline"] = true,
+        };
+        using var validate = await client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "SQ preview", configuration = config });
+        Assert.Equal(HttpStatusCode.OK, validate.StatusCode);
+        var report = (await validate.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.True(report["isValid"]!.GetValue<bool>());
+        Assert.Equal(105, report["scanPreview"]!["totalSeconds"]!.GetValue<double>());
+        Assert.Equal(319.2m, report["scanPreview"]!["lampSwitchWavelengthNm"]!.GetValue<decimal>());
+
+        using var created = await client.PostAsJsonAsync(MethodsUrl, new { requestId = Guid.NewGuid(), name = "SQ optics", configuration = config });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var saved = (await created.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(saved["acquisitionType"]);
+        Assert.Equal(3, saved["configuration"]!["cycles"]!["count"]!.GetValue<int>());
+        Assert.Equal(319.2m, saved["effectiveLampSwitchWavelengthNm"]!.GetValue<decimal>());
+    }
 }

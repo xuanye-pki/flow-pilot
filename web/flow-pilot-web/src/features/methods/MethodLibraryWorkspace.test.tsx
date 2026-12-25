@@ -71,7 +71,7 @@ const tree = () => within(screen.getByRole('tree', { name: 'Method library folde
 const path = () => within(screen.getByRole('navigation', { name: 'Current folder path' }));
 const findRow = async (button: string) =>
   (await screen.findByRole('button', { name: button })).closest<HTMLElement>('[role="row"]')!;
-const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includes('Visible scan') ? 'Scan' : 'Scanning quant').closest<HTMLElement>('[role="gridcell"]')!;
+const cell = (row: HTMLElement) => within(row).getByText(row.textContent?.includes('Visible scan') ? 'Scan' : 'Scanning Quant').closest<HTMLElement>('[role="gridcell"]')!;
 
 
 describe('C5 local Blank and Clone dialog defaults', () => {
@@ -96,10 +96,10 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     expect(dialog.getAllByRole('button', { name: /^Lambda / }).map(button => button.textContent))
       .toEqual(['Lambda 35 Peak', 'Lambda 365+', 'Lambda 365']);
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
-    expect(dialog.getByRole('radio', { name: 'Thermal denaturation' })).toBeDisabled();
+    expect(dialog.getByRole('radio', { name: 'Thermal Denaturation' })).toBeDisabled();
     const getName = () => dialog.getByRole('textbox', { name: 'Method name' });
     expect(getName()).toHaveValue('New_Scan');
-    await user.click(dialog.getByRole('radio', { name: 'Wavelength program' }));
+    await user.click(dialog.getByRole('radio', { name: 'Wavelength Program' }));
     expect(getName()).toHaveValue('New_WavelengthProgram');
     await user.clear(getName());
     await user.type(getName(), 'My working name');
@@ -705,7 +705,7 @@ describe('C1 method-library navigation and inspection', () => {
     expect(api.create).not.toHaveBeenCalled();
 
     dialog = await menu();
-    expect(await dialog.findByText(/M-001 · r1 · Scanning quant · Lambda 365\+/)).toBeInTheDocument();
+    expect(await dialog.findByText(/M-001 · r1 · Scanning Quant · Lambda 365\+/)).toBeInTheDocument();
     const accept = dialog.getByRole('button', { name: 'Clone and open editor' });
     await waitFor(() => expect(accept).toBeEnabled());
     await user.click(accept);

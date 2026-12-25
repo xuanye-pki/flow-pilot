@@ -13,7 +13,7 @@ import {
 } from './methodApi';
 import { ApiError } from '../../infrastructure/http/apiError';
 import { createApiClient } from '../../infrastructure/http/client';
-import { createMethodEditorController, currentCalibrationSnapshot, getMethodDraftIssues, ordinaryPreparedSaveAsUnavailableReason, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
+import { adaptConfigurationForModel, createMethodEditorController, currentCalibrationSnapshot, fieldsFromDetail, getMethodDraftIssues, isMethodDirty, ordinaryPreparedSaveAsUnavailableReason, readMethodLibraryClone, scanConfiguration, type ScanMethodDetail } from './methodEditorStore';
 import { addSampleRow, EMPTY_SAMPLE_TEMPLATE } from './methodSampleTemplate';
 import { defaultScanningQuant } from './scanningQuantDraft';
 import { defaultTimeDrive } from './timeDriveDraft';
@@ -4087,5 +4087,201 @@ describe('Slice 20a conflict precision and pending command error handling', () =
     expect(publish).not.toHaveBeenCalled();
     expect(validate).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('tracks dirty state and round-trips non-Scan optics, cycles, and baseline corrections on saveDraft', async () => {
+    const baseDetail = makeMethodDetail();
+    const wpDetail: WavelengthScanMethodDetail = {
+      ...baseDetail,
+      acquisitionType: null,
+      wavelengthDecimalText: [
+        { id: '11111111-1111-4111-8111-111111111111', text: '260' },
+        { id: '22222222-2222-4222-8222-222222222222', text: '280' },
+      ],
+      configuration: {
+        methodType: 'WavelengthProgram',
+        schemaVersion: 1,
+        instrumentModel: 'Lambda 365+',
+        wavelengths: [
+          { id: '11111111-1111-4111-8111-111111111111', wavelengthNm: 260 },
+          { id: '22222222-2222-4222-8222-222222222222', wavelengthNm: 280 },
+        ],
+        optics: {
+          measurementMode: 'Absorbance',
+          slitBandwidthNm: 1,
+          uvLampEnabled: true,
+          visibleLampEnabled: true,
+          lampSwitchWavelengthNm: 319.2,
+        },
+        cycles: { count: 2, mode: 'Timed', interval: 1, unit: 'min' },
+        use100Baseline: true,
+        use0Baseline: false,
+      },
+    };
+    const initial = fieldsFromDetail(wpDetail);
+    expect(isMethodDirty(wpDetail, initial)).toBe(false);
+    expect(isMethodDirty(wpDetail, { ...initial, slitBandwidthNm: 2 })).toBe(true);
+    expect(isMethodDirty(wpDetail, { ...initial, cycleCountInput: '3' })).toBe(true);
+    expect(isMethodDirty(wpDetail, { ...initial, use0Baseline: true })).toBe(true);
+
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>(async (_id, payload) => ({
+      ...wpDetail,
+      draftVersion: 2,
+      configuration: payload.configuration,
+      wavelengthDecimalText: payload.wavelengthDecimalText ?? wpDetail.wavelengthDecimalText,
+    }));
+    const controller = createMethodEditorController(wpDetail.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => wpDetail),
+      create: vi.fn(),
+      list: vi.fn(),
+      saveDraft,
+      validate: vi.fn(async () => ({ isValid: true, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null, issues: [], scanPreview: null })),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await controller.load();
+    controller.setField('slitBandwidthNm', 2);
+    controller.setField('cycleCountInput', '4');
+    controller.setField('use0Baseline', true);
+    expect(await controller.saveDraft()).toBe(true);
+    const saved = saveDraft.mock.calls[0]![1].configuration;
+    expect(saved).toMatchObject({
+      methodType: 'WavelengthProgram',
+      optics: { measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true, lampSwitchWavelengthNm: 319.2 },
+      cycles: { count: 4, mode: 'Timed', interval: 1, unit: 'min' },
+      use100Baseline: true,
+      use0Baseline: true,
+    });
+  });
+
+  it('keeps legacy single-wavelength Thermal drafts lossless and round-trips multi-wavelength lists', async () => {
+    const legacyThermal: WavelengthScanMethodDetail = {
+      ...makeMethodDetail(),
+      acquisitionType: null,
+      thermalDecimalText: {
+        wavelengthNm: '260',
+        ramp: [{
+          id: '33333333-3333-4333-8333-333333333333',
+          startTemperatureC: '25',
+          targetTemperatureC: '95',
+          rampRateCPerMin: '1',
+          intervalTemperatureC: '1',
+          toleranceTemperatureC: '0.2',
+          waitSeconds: '0',
+          holdSeconds: '0',
+        }],
+      },
+      configuration: {
+        methodType: 'ThermalDenaturation',
+        schemaVersion: 1,
+        instrumentModel: 'Lambda 365+',
+        wavelengthNm: 260,
+        ramp: [{
+          id: '33333333-3333-4333-8333-333333333333',
+          startTemperatureC: 25,
+          targetTemperatureC: 95,
+          rampRateCPerMin: 1,
+          intervalTemperatureC: 1,
+          toleranceTemperatureC: 0.2,
+          waitSeconds: 0,
+          holdSeconds: 0,
+          cycles: 1,
+        }],
+      },
+    };
+    const fields = fieldsFromDetail(legacyThermal);
+    expect(isMethodDirty(legacyThermal, fields)).toBe(false);
+    expect(fields.wavelengthRows).toHaveLength(1);
+    expect(fields.wavelengthRows?.[0]?.input).toBe('260');
+
+    const saveDraft = vi.fn<MethodApiClient['saveDraft']>(async (_id, payload) => ({
+      ...legacyThermal,
+      draftVersion: 2,
+      configuration: payload.configuration,
+      thermalDecimalText: payload.thermalDecimalText ?? legacyThermal.thermalDecimalText,
+    }));
+    const controller = createMethodEditorController(legacyThermal.methodId, {
+      getCapabilities: vi.fn(async () => capabilitiesFixture),
+      getMethod: vi.fn(async () => legacyThermal),
+      create: vi.fn(),
+      list: vi.fn(),
+      saveDraft,
+      validate: vi.fn(async () => ({ isValid: true, expectedPointCount: null, effectiveLampSwitchWavelengthNm: null, issues: [], scanPreview: null })),
+      publish: vi.fn(),
+      listRevisions: vi.fn(),
+      getRevision: vi.fn(),
+    });
+    await controller.load();
+    controller.setField('wavelengthRows', [
+      { id: '11111111-1111-4111-8111-111111111111', input: '260' },
+      { id: '22222222-2222-4222-8222-222222222222', input: '280' },
+    ]);
+    expect(await controller.saveDraft()).toBe(true);
+    const saved = saveDraft.mock.calls[0]![1].configuration;
+    expect(saved).toMatchObject({
+      methodType: 'ThermalDenaturation',
+      wavelengthNm: 260,
+      wavelengths: [
+        { id: '11111111-1111-4111-8111-111111111111', wavelengthNm: 260 },
+        { id: '22222222-2222-4222-8222-222222222222', wavelengthNm: 280 },
+      ],
+    });
+  });
+
+  it('adapts non-Scan optics slit, lamp switch, and TimeDrive interval across instrument models', () => {
+    const tdConfig = {
+      methodType: 'TimeDrive',
+      schemaVersion: 1,
+      instrumentModel: 'Lambda 365+',
+      wavelengthNm: 340,
+      durationSeconds: 60,
+      intervalSeconds: 5,
+      responseSeconds: 1,
+      optics: {
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 5,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 319.2,
+      },
+    } as WavelengthScanMethodDetail['configuration'];
+
+    const toNative = adaptConfigurationForModel(tdConfig, 'Lambda 35 Peak');
+    expect(toNative.configuration).toMatchObject({
+      instrumentModel: 'Lambda 35 Peak',
+      optics: { slitBandwidthNm: 2, lampSwitchWavelengthNm: 340 },
+    });
+    expect(toNative.droppedItems).toEqual(expect.arrayContaining([
+      expect.stringContaining('Slit bandwidth 5 nm'),
+      expect.stringContaining('Lamp switch wavelength 319.2 nm'),
+    ]));
+
+    const fastNative = {
+      ...tdConfig,
+      instrumentModel: 'Lambda 35 Peak',
+      intervalSeconds: 0.5,
+      responseSeconds: 0.5,
+      optics: {
+        measurementMode: 'Absorbance',
+        slitBandwidthNm: 4,
+        uvLampEnabled: true,
+        visibleLampEnabled: true,
+        lampSwitchWavelengthNm: 400,
+      },
+    } as WavelengthScanMethodDetail['configuration'];
+    const toRef = adaptConfigurationForModel(fastNative, 'Lambda 365+');
+    expect(toRef.configuration).toMatchObject({
+      instrumentModel: 'Lambda 365+',
+      intervalSeconds: 1,
+      responseSeconds: 0.5,
+      optics: { slitBandwidthNm: 1, lampSwitchWavelengthNm: 319.2 },
+    });
+    expect(toRef.droppedItems).toEqual(expect.arrayContaining([
+      expect.stringContaining('Slit bandwidth 4 nm'),
+      expect.stringContaining('Lamp switch wavelength 400 nm'),
+      expect.stringContaining('TimeDrive interval 0.5 s'),
+    ]));
   });
 });

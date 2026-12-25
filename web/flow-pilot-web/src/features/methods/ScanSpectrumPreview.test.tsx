@@ -21,7 +21,10 @@ describe('buildScanChartOption', () => {
     expect(option.yAxis).toMatchObject({ name: 'Absorbance (A)' });
     expect(option.grid).toEqual({ left: 62, right: 16, top: 38, bottom: 40 });
 
-    const series = (option.series as Array<Record<string, unknown>>)[0]!;
+    const rawSeries = (option.series as Array<Record<string, unknown>>)[0]!;
+    const series = (option.series as Array<Record<string, unknown>>)[1]!;
+    expect(rawSeries.name).toBe('Raw Spectrum');
+    expect(series.name).toBe('Reference Spectrum');
     expect(series.lineStyle).toMatchObject({ color: colors.series.teal });
     const markLine = series.markLine as { data: Array<{ xAxis: number; lineStyle: { color: string; type: string }; label: { formatter: string } }> };
     expect(markLine.data).toHaveLength(1);
@@ -42,7 +45,7 @@ describe('buildScanChartOption', () => {
     });
 
     expect(option.yAxis).toMatchObject({ name: 'Transmittance (%T)' });
-    const series = (option.series as Array<Record<string, unknown>>)[0]!;
+    const series = (option.series as Array<Record<string, unknown>>)[1]!;
     expect(series.lineStyle).toMatchObject({ color: colors.series.tealDark });
     expect(series.markLine).toBeUndefined();
   });
@@ -58,7 +61,7 @@ describe('buildScanChartOption', () => {
       themeMode: 'light',
     });
 
-    const series = (option.series as Array<Record<string, unknown>>)[0]!;
+    const series = (option.series as Array<Record<string, unknown>>)[1]!;
     expect(series.markLine).toBeUndefined();
   });
 
@@ -107,9 +110,7 @@ describe('ScanSpectrumPreview', () => {
     expect(screen.getByText('Synthetic preview')).toBeInTheDocument();
     expect(screen.getByText('600 – 200 nm')).toBeInTheDocument();
     expect(screen.getByText('2 nm / 1 nm')).toBeInTheDocument();
-    expect(screen.getByText('401')).toBeInTheDocument();
-    expect(screen.getByText('50.0 s')).toBeInTheDocument();
-    expect(screen.getByText('100.0 s')).toBeInTheDocument();
+    expect(screen.getByText('Absorbance')).toBeInTheDocument();
   });
 
   it('shows paused warning alert when preview is null', () => {

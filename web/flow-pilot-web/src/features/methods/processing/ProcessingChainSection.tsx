@@ -696,7 +696,7 @@ export function ProcessingChainSection({
     }),
   ] : [];
 
-  return <Stack spacing={1.5} tabIndex={-1} ref={(node) => { sectionRef.current = node; focusRef?.(node); }} sx={{ containerType: 'inline-size', outlineOffset: 3 }}>
+  return <Stack spacing={1.5} tabIndex={-1} ref={(node) => { sectionRef.current = node; focusRef?.(node); }} sx={{ height: '100%', flex: 1, minHeight: 0, outlineOffset: 3 }}>
     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
       <Typography variant="h2">{label}</Typography>
       <Typography variant="caption" color="text.secondary" className="tabular-nums">{activeCount} / {steps.length} active</Typography>
@@ -706,15 +706,16 @@ export function ProcessingChainSection({
         key={field} size="small" color="error" sx={{ display: 'block', textAlign: 'left', whiteSpace: 'normal', p: 0 }}
         onClick={() => { setSelectedId(steps[Number(field.match(/\[(\d+)\]/)?.[1])]?.id); }}>{issue}</Button>)}
     </Alert>}
+    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', containerType: 'inline-size' }}>
     <Box
       sx={
         showInlinePreview
           ? {
+              flex: 1,
               minHeight: 400,
               display: 'grid',
               gridTemplateColumns: 'minmax(0, 1fr)',
               gap: 1.5,
-              alignItems: 'start',
               '@container (min-width: 640px) and (max-width: 959px)': {
                 gridTemplateColumns: 'minmax(230px, 270px) minmax(0, 1fr)',
                 '& > :nth-of-type(3)': { gridColumn: '1 / -1' },
@@ -724,11 +725,11 @@ export function ProcessingChainSection({
               },
             }
           : {
+              flex: 1,
               minHeight: 400,
               display: 'grid',
               gridTemplateColumns: 'minmax(0, 1fr)',
               gap: 1.5,
-              alignItems: 'start',
               '@container (min-width: 600px)': {
                 gridTemplateColumns: 'minmax(225px, 260px) minmax(0, 1fr)',
               },
@@ -1129,6 +1130,7 @@ export function ProcessingChainSection({
           <Box sx={{ p: 'var(--wb-inset)' }}>{previewBody}</Box>
         </Paper>
       )}
+    </Box>
     </Box>
     {!showInlinePreview && previewDock?.target && createPortal(previewBody, previewDock.target)}
     <Menu anchorEl={addMenu?.anchor ?? null} open={Boolean(addMenu?.anchor.isConnected) && beforeIndex !== -1}

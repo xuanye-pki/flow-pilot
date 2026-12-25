@@ -148,8 +148,11 @@ export interface FormSectionCardProps {
 
 export function FormSectionCard({ step, title, meta, tooltip, children, sx, contentSx }: FormSectionCardProps) {
   const { t } = useTranslation('common');
+  const titleId = useId();
   return (
     <Paper
+      component="section"
+      aria-labelledby={titleId}
       variant="outlined"
       sx={[
         {
@@ -176,13 +179,13 @@ export function FormSectionCard({ step, title, meta, tooltip, children, sx, cont
         }}
       >
         <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
-          <Typography variant="h3" noWrap>
+          <Typography variant="h3" sx={{ lineHeight: 1.35 }}>
             {step !== undefined && (
               <Box component="span" className="tabular-nums" sx={{ color: 'var(--wb-muted)', fontWeight: 400, mr: 1 }}>
                 {String(step).padStart(2, '0')}
               </Box>
             )}
-            {title}
+            <Box component="span" id={titleId}>{title}</Box>
           </Typography>
           {tooltip && (
             <Tooltip title={tooltip} placement="top">

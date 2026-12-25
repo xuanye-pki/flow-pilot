@@ -169,7 +169,8 @@ public sealed record MethodTimeDriveDecimalText(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ThermalDecimalText(
     [property: JsonRequired] string WavelengthNm,
-    [property: JsonRequired] IReadOnlyList<MethodThermalRampDecimalText> Ramp);
+    [property: JsonRequired] IReadOnlyList<MethodThermalRampDecimalText> Ramp,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<MethodWavelengthDecimalText>? Wavelengths = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MethodThermalRampDecimalText(

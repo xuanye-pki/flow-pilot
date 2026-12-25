@@ -11,10 +11,18 @@ internal static class ThermalDecimalWire
     public static WavelengthScanMethodDetail Project(WavelengthScanMethodDetail detail) =>
         detail.Configuration is ThermalDenaturationMethodConfiguration { Ramp: { } ramp } thermal
             && ramp.All(row => row is not null)
-            ? detail with { ThermalDecimalText = new(Format(thermal.WavelengthNm), ramp.Select(row =>
-                new MethodThermalRampDecimalText(row.Id, Format(row.TargetTemperatureC), Format(row.RampRateCPerMin),
-                    FormatOptional(row.HoldSeconds), FormatOptional(row.StartTemperatureC), FormatOptional(row.IntervalTemperatureC),
-                    FormatOptional(row.ToleranceTemperatureC), FormatOptional(row.WaitSeconds))).ToArray()) }
+            ? detail with
+            {
+                ThermalDecimalText = new(
+                    Format(thermal.WavelengthNm),
+                    ramp.Select(row =>
+                        new MethodThermalRampDecimalText(row.Id, Format(row.TargetTemperatureC), Format(row.RampRateCPerMin),
+                            FormatOptional(row.HoldSeconds), FormatOptional(row.StartTemperatureC), FormatOptional(row.IntervalTemperatureC),
+                            FormatOptional(row.ToleranceTemperatureC), FormatOptional(row.WaitSeconds))).ToArray(),
+                    thermal.Wavelengths is { } wavelengths && wavelengths.All(row => row is not null)
+                        ? wavelengths.Select(row => new MethodWavelengthDecimalText(row.Id, Format(row.WavelengthNm))).ToArray()
+                        : null),
+            }
             : detail;
 
     public static (MethodConfiguration Configuration, MethodValidationIssue? Issue) Read(
@@ -26,6 +34,36 @@ internal static class ThermalDecimalWire
             return Invalid("configuration.ramp");
         if (!ReadValue(text.WavelengthNm, thermal.WavelengthNm, out var wavelength))
             return Invalid("configuration.wavelengthNm");
+
+        MethodWavelength[]? exactWavelengths = null;
+        if (thermal.Wavelengths is null)
+        {
+            if (text.Wavelengths is not null)
+                return Invalid("configuration.wavelengths");
+        }
+        else if (text.Wavelengths is { } projectedWaves)
+        {
+            if (thermal.Wavelengths.Count is < 1 or > 1000 || projectedWaves.Count != thermal.Wavelengths.Count)
+                return Invalid("configuration.wavelengths");
+
+            var waveById = new Dictionary<Guid, string>();
+            foreach (var item in projectedWaves)
+                if (item is null || item.Id == Guid.Empty || !waveById.TryAdd(item.Id, item.Text))
+                    return Invalid("configuration.wavelengths");
+
+            exactWavelengths = new MethodWavelength[thermal.Wavelengths.Count];
+            for (var i = 0; i < exactWavelengths.Length; i++)
+            {
+                if (thermal.Wavelengths[i] is not { } wave || !waveById.Remove(wave.Id, out var waveText))
+                    return Invalid($"configuration.wavelengths[{i}].id");
+                if (!ReadValue(waveText, wave.WavelengthNm, out var exactWave))
+                    return Invalid($"configuration.wavelengths[{i}].wavelengthNm");
+                exactWavelengths[i] = wave with { WavelengthNm = exactWave!.Value };
+            }
+
+            if (wavelength!.Value != exactWavelengths[0].WavelengthNm)
+                return Invalid("configuration.wavelengthNm");
+        }
 
         var byId = new Dictionary<Guid, MethodThermalRampDecimalText>();
         foreach (var row in projected)
@@ -52,7 +90,12 @@ internal static class ThermalDecimalWire
                 StartTemperatureC = start, IntervalTemperatureC = interval, ToleranceTemperatureC = tolerance, WaitSeconds = wait,
             };
         }
-        return (thermal with { WavelengthNm = wavelength!.Value, Ramp = rows }, null);
+        return (thermal with
+        {
+            WavelengthNm = wavelength!.Value,
+            Wavelengths = exactWavelengths ?? thermal.Wavelengths,
+            Ramp = rows,
+        }, null);
 
         (MethodConfiguration, MethodValidationIssue) Invalid(string path) =>
             (configuration, new(path, "InvalidThermalDecimalText", "热变性的精确数值无效、缺失或与提交值不符。"));

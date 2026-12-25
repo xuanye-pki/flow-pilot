@@ -79,6 +79,7 @@
       "E2": "Energy (E2)"
     },
     "switchLabel": "Switch {{wavelength}} nm",
+    "rawSpectrum": "Raw Spectrum",
     "referenceSpectrum": "Reference Spectrum"
   }
 }
