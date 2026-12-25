@@ -2,10 +2,10 @@ using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using FlowPilot.Modules.Measurement.Application;
 using FlowPilot.Modules.Measurement.Application.Ports;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Measurement.Domain;
-using FlowPilot.Modules.Measurement.Infrastructure;
 using FlowPilot.Modules.Measurement.Infrastructure.Persistence;
 
 namespace FlowPilot.Modules.Measurement.Tests;
@@ -243,6 +243,164 @@ public sealed class MeasurementAcquisitionTransactionTests
         Assert.True(commitIndex > beginIndex, "Settlement tx must commit.");
         Assert.True(eventIndex > commitIndex, "Event publication must happen after commit.");
         Assert.True(releaseIndex > commitIndex, "Releasing active operation slot must happen after commit.");
+    }
+
+    [Fact]
+    public async Task StopAcquisition_WhenTimedOutIsolatedAndNonTerminal_MarksOperationUnknownAndSignals()
+    {
+        var request = CreateValidRequest("idem-stop-timeout-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var running = CreateAcquisitionRecord(AcquisitionState.Running, snapshot, request.InstrumentId!, opId);
+        var harness = new Harness();
+        harness.ReadQueries.ById = running;
+        harness.InstrumentPort.StopResult = new StopInstrumentScanOutcome(
+            PortStopStatus.TimedOutIsolated,
+            EvidenceGap: true,
+            ObservedPoints: 12,
+            Detail: "Stop timed out.");
+        harness.InstrumentPort.Evidence = new InstrumentOperationEvidence(
+            opId,
+            running.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 2,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Running,
+            Version: 4,
+            StatusDetail: null);
+
+        var result = await harness.Service.StopAcquisitionAsync(running.AcquisitionId, "Abort scan");
+
+        Assert.Equal(StopAcquisitionStatus.StopRequested, result.Status);
+        var advance = Assert.Single(harness.InstrumentPort.AdvanceCommands);
+        Assert.Equal(PortOperationExecutionState.Unknown, advance.TargetState);
+        Assert.Equal(4, advance.ExpectedVersion);
+        Assert.Contains("signal.work", harness.Trace);
+    }
+
+    [Fact]
+    public async Task AdvancePending_WhenArmedAndAlreadyFoundOnHost_ReconcilesWithoutReplayingDispatch()
+    {
+        var request = CreateValidRequest("idem-ft13-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var armed = CreateAcquisitionRecord(AcquisitionState.Armed, snapshot, request.InstrumentId!, opId);
+        var harness = new Harness();
+        harness.ReadQueries.Pending = [armed];
+        harness.UnitOfWork.StoredAcquisition = armed;
+        harness.InstrumentPort.Evidence = new InstrumentOperationEvidence(
+            opId,
+            armed.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 1,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Armed,
+            Version: 2,
+            StatusDetail: null);
+        harness.InstrumentPort.QueryResult = new QueryInstrumentOperationOutcome(
+            Reachable: true,
+            Found: true,
+            PortOperationExecutionState.Running,
+            HostGeneration: 3,
+            ConnectionGeneration: 5,
+            ObservedPoints: 4,
+            UnackedChunkCount: 0,
+            EvidenceGap: false);
+
+        var count = await harness.Service.AdvancePendingAcquisitionsOnceAsync();
+
+        Assert.Equal(1, count);
+        Assert.Equal(0, harness.InstrumentPort.DispatchCount);
+        var advance = Assert.Single(harness.InstrumentPort.AdvanceCommands);
+        Assert.Equal(PortOperationExecutionState.Running, advance.TargetState);
+        Assert.Equal(3, advance.HostGeneration);
+        Assert.Contains("storage.ensure_commit", harness.Trace);
+        Assert.Contains("transition.state", harness.Trace);
+    }
+
+    [Fact]
+    public async Task AdvancePending_WhenCompletingWithZeroPointsAndCompletedEvidence_DowngradesToFailedAndClosesCommit()
+    {
+        var request = CreateValidRequest("idem-empty-complete-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var completing = CreateAcquisitionRecord(AcquisitionState.Completing, snapshot, request.InstrumentId!, opId);
+        var harness = new Harness();
+        harness.ReadQueries.Pending = [completing];
+        harness.UnitOfWork.StoredAcquisition = completing;
+        harness.InstrumentPort.Evidence = new InstrumentOperationEvidence(
+            opId,
+            completing.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 1,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Completed,
+            Version: 5,
+            StatusDetail: null);
+        harness.ScientificDataPort.StagedPoints = [];
+
+        var count = await harness.Service.AdvancePendingAcquisitionsOnceAsync();
+
+        Assert.Equal(1, count);
+        Assert.Contains("storage.close_failed", harness.Trace);
+        Assert.DoesNotContain("storage.seal", harness.Trace);
+        Assert.DoesNotContain("instrument.release_slot", harness.Trace);
+        Assert.Equal(AcquisitionState.Failed, harness.UnitOfWork.StoredAcquisition?.State);
+        Assert.Equal(SpectrumCoverageState.None, harness.UnitOfWork.StoredAcquisition?.CoverageState);
+        Assert.Equal("No spectrum points received.", harness.UnitOfWork.StoredAcquisition?.FailureReason);
+    }
+
+    [Fact]
+    public async Task AdvancePending_WhenDispatchRejectedAndVersionStale_TreatsRefreshedTerminalOperationAsSettled()
+    {
+        var request = CreateValidRequest("idem-dispatch-reject-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var armed = CreateAcquisitionRecord(AcquisitionState.Armed, snapshot, request.InstrumentId!, opId);
+        var harness = new Harness();
+        harness.ReadQueries.Pending = [armed];
+        harness.UnitOfWork.StoredAcquisition = armed;
+        var initialEvidence = new InstrumentOperationEvidence(
+            opId,
+            armed.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 1,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Armed,
+            Version: 2,
+            StatusDetail: null);
+        harness.InstrumentPort.EvidenceSequence.Enqueue(initialEvidence);
+        harness.InstrumentPort.EvidenceSequence.Enqueue(initialEvidence with
+        {
+            State = PortOperationExecutionState.Unknown,
+            Version = 3,
+        });
+        harness.InstrumentPort.QueryResult = new QueryInstrumentOperationOutcome(
+            Reachable: true,
+            Found: false,
+            PortOperationExecutionState.Prepared,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            ObservedPoints: 0,
+            UnackedChunkCount: 0,
+            EvidenceGap: false);
+        harness.InstrumentPort.DispatchResult = new DispatchInstrumentScanOutcome(
+            PortDispatchStatus.RejectedNotExecuted,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            Detail: "Rejected before start.");
+        harness.InstrumentPort.AdvanceResult = new AdvanceInstrumentOperationOutcome(false, "Version conflict");
+
+        var count = await harness.Service.AdvancePendingAcquisitionsOnceAsync();
+
+        Assert.Equal(1, count);
+        Assert.Equal(1, harness.InstrumentPort.DispatchCount);
+        Assert.Equal(AcquisitionState.Failed, harness.UnitOfWork.StoredAcquisition?.State);
+        Assert.Equal("Rejected before start.", harness.UnitOfWork.StoredAcquisition?.FailureReason);
     }
 
     [Theory]
@@ -510,11 +668,12 @@ public sealed class MeasurementAcquisitionTransactionTests
 
     private sealed class FakeReadQueries(List<string> trace) : IMeasurementReadQueries
     {
+        public AcquisitionRecord? ById { get; set; }
         public AcquisitionRecord? ByIdempotencyKey { get; set; }
         public IReadOnlyList<AcquisitionRecord> Pending { get; set; } = [];
 
         public Task<AcquisitionRecord?> GetByIdAsync(Guid acquisitionId, CancellationToken ct = default) =>
-            Task.FromResult<AcquisitionRecord?>(null);
+            Task.FromResult(ById);
 
         public Task<AcquisitionRecord?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default)
         {
@@ -542,6 +701,13 @@ public sealed class MeasurementAcquisitionTransactionTests
         public ArmInstrumentOperationOutcome ArmResult { get; set; } = new(PortArmStatus.Armed, 1, 1);
         public Exception? ArmException { get; set; }
         public InstrumentOperationEvidence? Evidence { get; set; }
+        public Queue<InstrumentOperationEvidence> EvidenceSequence { get; } = new();
+        public QueryInstrumentOperationOutcome QueryResult { get; set; } = new(false, false, PortOperationExecutionState.Prepared, 0, 0, 0, 0, false);
+        public DispatchInstrumentScanOutcome DispatchResult { get; set; } = new(PortDispatchStatus.Accepted, 1, 1);
+        public StopInstrumentScanOutcome StopResult { get; set; } = new(PortStopStatus.Stopped, false, 0);
+        public AdvanceInstrumentOperationOutcome AdvanceResult { get; set; } = new(true);
+        public List<AdvanceInstrumentOperationCommand> AdvanceCommands { get; } = [];
+        public int DispatchCount { get; private set; }
 
         public string? GetReconciliationInstrumentId(string defaultInstrumentId) => null;
 
@@ -565,17 +731,30 @@ public sealed class MeasurementAcquisitionTransactionTests
         public Task<InstrumentOperationEvidence?> GetOperationEvidenceAsync(Guid operationId, CancellationToken cancellationToken = default)
         {
             Assert.Equal(0, unitOfWork.ActiveTransactionCount);
-            return Task.FromResult(Evidence);
+            return Task.FromResult(EvidenceSequence.Count > 0 ? EvidenceSequence.Dequeue() : Evidence);
         }
 
-        public Task<DispatchInstrumentScanOutcome> DispatchScanAsync(DispatchInstrumentScanCommand command, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<DispatchInstrumentScanOutcome> DispatchScanAsync(DispatchInstrumentScanCommand command, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            DispatchCount++;
+            trace.Add("instrument.dispatch");
+            return Task.FromResult(DispatchResult);
+        }
 
-        public Task<StopInstrumentScanOutcome> DispatchStopAsync(StopInstrumentScanCommand command, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<StopInstrumentScanOutcome> DispatchStopAsync(StopInstrumentScanCommand command, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            trace.Add("instrument.stop");
+            return Task.FromResult(StopResult);
+        }
 
-        public Task<QueryInstrumentOperationOutcome> QueryOperationAsync(Guid operationId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<QueryInstrumentOperationOutcome> QueryOperationAsync(Guid operationId, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            trace.Add("instrument.query");
+            return Task.FromResult(QueryResult);
+        }
 
         public Task<FetchSpoolBatchOutcome> FetchSpoolChunksAsync(Guid operationId, string streamId, uint fromChunkIndex, uint maxChunks = 64, uint maxBytes = 1048576, string? measurementMode = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -586,8 +765,13 @@ public sealed class MeasurementAcquisitionTransactionTests
         public Task<ReconciliationCompletionOutcome> TryCompleteReconciliationAsync(string instrumentId, bool hasPendingAcquisitions, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ReconciliationCompletionOutcome(false));
 
-        public Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(AdvanceInstrumentOperationCommand command, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<AdvanceInstrumentOperationOutcome> AdvanceOperationStateAsync(AdvanceInstrumentOperationCommand command, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            AdvanceCommands.Add(command);
+            trace.Add("instrument.advance");
+            return Task.FromResult(AdvanceResult);
+        }
 
         public Task<bool> ReleaseActiveOperationSlotAsync(string instrumentId, Guid operationId, CancellationToken cancellationToken = default)
         {
@@ -611,8 +795,12 @@ public sealed class MeasurementAcquisitionTransactionTests
             return Task.FromResult(Readiness);
         }
 
-        public Task EnsureCommitOperationAsync(Guid commitOperationId, Guid operationId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task EnsureCommitOperationAsync(Guid commitOperationId, Guid operationId, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            trace.Add("storage.ensure_commit");
+            return Task.CompletedTask;
+        }
 
         public Task<StageChunkOutcome> StageChunkAsync(StageChunkCommand command, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -629,8 +817,12 @@ public sealed class MeasurementAcquisitionTransactionTests
                 ContentSha256: "abc"));
         }
 
-        public Task CloseFailedAsync(Guid commitOperationId, string reason, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task CloseFailedAsync(Guid commitOperationId, string reason, CancellationToken cancellationToken = default)
+        {
+            Assert.Equal(0, unitOfWork.ActiveTransactionCount);
+            trace.Add("storage.close_failed");
+            return Task.CompletedTask;
+        }
 
         public Task<ReadSpectrumOutcome?> ReadArtifactSpectrumAsync(Guid artifactId, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
