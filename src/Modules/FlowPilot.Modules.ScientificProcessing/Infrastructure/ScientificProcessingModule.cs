@@ -16,6 +16,8 @@ public static class ScientificProcessingModule
         services.TryAddSingleton<ICalculationEvidenceVerifier, CalculationEvidenceVerifier>();
         services.TryAddSingleton<IMethodEquationPreview, MethodEquationPreviewService>();
         services.TryAddSingleton<ISpectralFilterPreview, SpectralFilterPreviewService>();
+        services.TryAddSingleton<IRecordedSpectrumPreview>(provider =>
+            new PreviewRecordedSpectrumHandler(provider.GetRequiredService<ISpectralFilterPreview>()));
         return services;
     }
 
