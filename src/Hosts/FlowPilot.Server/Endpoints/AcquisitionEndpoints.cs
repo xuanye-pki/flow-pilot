@@ -817,8 +817,6 @@ public static class AcquisitionEndpoints
         string InstrumentLinkState,
         string? Detail);
 
-    internal sealed record ApiErrorResponse(string Code, string Message);
-
     internal sealed record SystemStatusHttpResponse(
         string InstrumentId,
         bool CanAcceptNewWork,
