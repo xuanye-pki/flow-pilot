@@ -1,8 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
-using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Mvc;
 
 namespace FlowPilot.Server.Endpoints;
@@ -57,29 +54,18 @@ internal static class WorkflowFormulaTraceEndpoints
         Guid runId,
         string nodeId,
         [FromServices] IWorkflowFormulaTraceQueries traceQueries,
-        [FromServices] IScientificCalculations calculations,
-        [FromServices] ICalculationEvidenceVerifier evidenceVerifier,
+        [FromServices] IWorkflowCalculationEvidenceReader evidenceReader,
         CancellationToken ct) =>
-        MapResult(await traceQueries.GetRunTraceAsync(
-            runId,
-            nodeId,
-            new CalculationEvidenceReader(calculations, evidenceVerifier),
-            ct));
+        MapResult(await traceQueries.GetRunTraceAsync(runId, nodeId, evidenceReader, ct));
 
     private static async Task<IResult> GetResultAsync(
         Guid runId,
         Guid calculationId,
         int stepNumber,
         [FromServices] IWorkflowFormulaTraceQueries traceQueries,
-        [FromServices] IScientificCalculations calculations,
-        [FromServices] ICalculationEvidenceVerifier evidenceVerifier,
+        [FromServices] IWorkflowCalculationEvidenceReader evidenceReader,
         CancellationToken ct) =>
-        MapResult(await traceQueries.GetRegisteredResultTraceAsync(
-            runId,
-            calculationId,
-            stepNumber,
-            new CalculationEvidenceReader(calculations, evidenceVerifier),
-            ct));
+        MapResult(await traceQueries.GetRegisteredResultTraceAsync(runId, calculationId, stepNumber, evidenceReader, ct));
 
     private static IResult MapResult(WorkflowFormulaTraceResult result) => result.Status switch
     {
@@ -132,54 +118,6 @@ internal static class WorkflowFormulaTraceEndpoints
 
     private static IResult NotFound(string code, string message) =>
         Results.NotFound(new ApiErrorResponse(code, message));
-
-    private sealed class CalculationEvidenceReader(
-        IScientificCalculations calculations,
-        ICalculationEvidenceVerifier evidenceVerifier) : IWorkflowCalculationEvidenceReader
-    {
-        public async Task<WorkflowCalculationEvidence?> FindWorkflowCalculationAsync(
-            Guid runId,
-            string nodeId,
-            WorkflowProcessingConfigSnapshot expectedSnapshot,
-            CancellationToken ct = default)
-        {
-            var calculation = await calculations.FindWorkflowCalculationAsync(runId, nodeId, ct);
-            if (calculation is null)
-            {
-                return null;
-            }
-
-            var expectedConfig = WorkflowFormulaAdapter.MapSnapshot(expectedSnapshot);
-            var configMatches = JsonSerializer.Serialize(calculation.Config) == JsonSerializer.Serialize(expectedConfig);
-            var sampleInput = calculation.Input.SampleInput is { } input
-                ? new WorkflowCalculationSampleInputEvidence(
-                    input.AnalysisScopeId,
-                    input.RowId,
-                    input.InputRevisionId,
-                    input.Fields is null
-                        ? null!
-                        : input.Fields.Select(f => f is null ? null! : new WorkflowCalculationSampleFieldValue(f.Name, f.Unit, f.Value)).ToArray())
-                : null;
-            var provenance = calculation.Provenance;
-            var executedVersions = provenance?.Steps.Select(step => new WorkflowFormulaTraceVersion(
-                step.ProcessorId,
-                step.ProcessorVersion,
-                step.ParserVersion,
-                step.ExpressionSemanticsVersion,
-                step.Functions.Select(f => new WorkflowFormulaTraceFunction(f.Name, f.Arity, f.Version)).ToArray())).ToArray();
-
-            return new WorkflowCalculationEvidence(
-                calculation.CalculationId,
-                calculation.Workflow?.RunId,
-                calculation.Workflow?.CalculationNodeId,
-                calculation.Status,
-                configMatches,
-                sampleInput,
-                provenance is not null,
-                provenance is not null && evidenceVerifier.MatchesVersionBasis(calculation, provenance),
-                executedVersions);
-        }
-    }
 }
 
 internal record WorkflowFormulaTrace(string NodeId, FormulaTraceSpectrum Spectrum,

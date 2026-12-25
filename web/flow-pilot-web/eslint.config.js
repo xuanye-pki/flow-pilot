@@ -57,13 +57,11 @@ const STORE_RESTRICTED_PATHS = [
 
 const STORE_RESTRICTED_PATTERNS = [
   {
-    group: [
-      '**/*Api',
-      '**/*Api.ts',
-      './*Api',
-      './*Api.ts',
-      '**/infrastructure/http/**',
-    ],
+    regex: '(?:^|/)[^/]+Api(?:\\.tsx?)?$',
+    message: STORE_API_MESSAGE,
+  },
+  {
+    group: ['**/infrastructure/http/**'],
     message: STORE_API_MESSAGE,
   },
 ];
@@ -302,13 +300,13 @@ export default [
       'no-restricted-syntax': buildRestrictedSyntax({ allowFetch: true, allowOpenApiFetch: true }),
     },
   },
-  // L2 (error): src/infrastructure/realtime/** owns @microsoft/signalr, but must not call fetch() or import openapi-fetch.
+  // L2 (error): src/infrastructure/realtime/** owns @microsoft/signalr, but must not call fetch(), import openapi-fetch, or import generated schema.
   {
     files: ['src/infrastructure/realtime/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': buildRestrictedImports({ allowSignalR: true }),
-      'no-restricted-syntax': buildRestrictedSyntax({ allowSignalR: true }),
+      'no-restricted-imports': buildRestrictedImports({ allowSignalR: true, forbidGeneratedSchema: true }),
+      'no-restricted-syntax': buildRestrictedSyntax({ allowSignalR: true, forbidGeneratedSchema: true }),
     },
   },
   // L3 (error): feature modules must access browser storage through src/infrastructure/storage.
@@ -320,18 +318,19 @@ export default [
       'no-restricted-globals': ['error', ...STORAGE_RESTRICTED_GLOBALS],
     },
   },
-  // L2 (error): forbid importing generated OpenAPI schema outside *Api.ts / *Types.ts in features.
+  // L2 (error): forbid importing generated OpenAPI schema outside *Api.ts, *Types.ts, and src/infrastructure/http/**.
   {
-    files: ['src/features/**/*.{ts,tsx}'],
-    ignores: ['**/*Api.ts', '**/*Types.ts', '**/*.test.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/infrastructure/http/**', 'src/infrastructure/realtime/**', '**/*Api.ts', '**/*Types.ts', '**/*.test.{ts,tsx}'],
     rules: {
       'no-restricted-imports': buildRestrictedImports({ forbidGeneratedSchema: true }),
       'no-restricted-syntax': buildRestrictedSyntax({ forbidGeneratedSchema: true }),
     },
   },
-  // L3 (error): Zustand *Store.ts must not import react-query, *Api modules, generated schema, or infrastructure/http.
+  // L3 (error): Zustand *Store.ts and src/**/store/** modules must not import react-query, *Api modules, generated schema, or infrastructure/http.
   {
-    files: ['src/**/*Store.ts'],
+    files: ['src/**/*Store.ts', 'src/**/store/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}'],
     rules: {
       'no-restricted-imports': buildRestrictedImports({ forbidGeneratedSchema: true, forbidStoreDeps: true }),
       'no-restricted-syntax': buildRestrictedSyntax({ forbidGeneratedSchema: true, forbidStoreDeps: true }),

@@ -218,13 +218,25 @@ describe('ESLint L2 HTTP, SignalR, fetch, and generated schema rules', () => {
     ];
 
     for (const [label, code] of importForms) {
-      const errors = await lintRuleErrors(eslint, 'src/features/methods/domain/badSchema.ts', code, l2Rules);
-      expect(errors.length, `generated schema (${label}) should fail L2 at error severity`).toBeGreaterThan(0);
+      for (const forbiddenFile of [
+        'src/features/methods/domain/badSchema.ts',
+        'src/app/badSchema.ts',
+        'src/workbench/badSchema.ts',
+        'src/shared/badSchema.ts',
+        'src/infrastructure/query/badSchema.ts',
+        'src/infrastructure/realtime/badSchema.ts',
+      ]) {
+        const errors = await lintRuleErrors(eslint, forbiddenFile, code, l2Rules);
+        expect(errors.length, `${forbiddenFile} generated schema (${label}) should fail L2 at error severity`).toBeGreaterThan(0);
+      }
     }
 
     for (const allowedFile of [
       'src/features/methods/api/methodContractApi.ts',
       'src/features/methods/api/methodContractTypes.ts',
+      'src/app/contractApi.ts',
+      'src/shared/contractTypes.ts',
+      'src/infrastructure/http/clientProbe.ts',
     ]) {
       const errors = await lintRuleErrors(
         eslint,
@@ -234,6 +246,14 @@ describe('ESLint L2 HTTP, SignalR, fetch, and generated schema rules', () => {
       );
       expect(errors, `${allowedFile} should be allowed to import generated schema`).toEqual([]);
     }
+
+    const realtimeAllowed = await lintRuleErrors(
+      eslint,
+      'src/infrastructure/realtime/hubProbe.ts',
+      "import { HubConnectionBuilder } from '@microsoft/signalr';\nexport { HubConnectionBuilder };",
+      l2Rules,
+    );
+    expect(realtimeAllowed, 'realtime/** must still be allowed to import @microsoft/signalr').toEqual([]);
   });
 });
 
@@ -253,10 +273,33 @@ describe('ESLint L3 store and browser storage rules', () => {
       ['generated schema in *Store.ts', "import type { components } from '../../../infrastructure/http/generated/schema';\nexport type P = components;"],
     ];
 
-    for (const [label, code] of cases) {
-      const errors = await lintRuleErrors(eslint, 'src/features/methods/store/badStore.ts', code, l3ImportRules);
-      expect(errors.length, `*Store.ts ${label} should fail L3 at error severity`).toBeGreaterThan(0);
+    for (const storeFile of [
+      'src/features/methods/store/badStore.ts',
+      'src/features/methods/store/methodEditorPersistence.ts',
+      'src/features/methods/store/methodEditorConflictActions.ts',
+      'src/features/methods/store/methodEditorController.ts',
+    ]) {
+      for (const [label, code] of cases) {
+        const errors = await lintRuleErrors(eslint, storeFile, code, l3ImportRules);
+        expect(errors.length, `${storeFile} ${label} should fail L3 at error severity`).toBeGreaterThan(0);
+      }
     }
+
+    const storeTypesAllowed = await lintRuleErrors(
+      eslint,
+      'src/features/methods/store/methodEditorPersistence.ts',
+      "import type { WavelengthScanMethodDetail } from '../api/methodContractTypes';\nexport type D = WavelengthScanMethodDetail;",
+      l3ImportRules,
+    );
+    expect(storeTypesAllowed, 'store modules may import type-only *Types from ../api/').toEqual([]);
+
+    const storeTestAllowed = await lintRuleErrors(
+      eslint,
+      'src/features/methods/store/methodEditorPersistence.test.ts',
+      "import { QueryClient } from '@tanstack/react-query';\nexport { QueryClient };",
+      l3ImportRules,
+    );
+    expect(storeTestAllowed, 'store test files should be exempt from L3 store restrictions').toEqual([]);
   });
 
   it('rejects direct sessionStorage and localStorage access in src/features/**', async () => {

@@ -2779,6 +2779,7 @@ public sealed class WorkflowRunApiTests
                     ConnectionString = connectionString,
                     StorageRoot = _storageRoot,
                 }, allowDevelopmentUnverifiedWindowsPublication: true);
+                builder.Services.AddSingleton<IWorkflowCalculationEvidenceReader, WorkflowCalculationEvidenceReaderAdapter>();
                 builder.Services.AddHostedService(sp => new WorkflowResultCoordinator(
                     sp.GetRequiredService<FlowPilot.Modules.Workflow.Contracts.IWorkflowRuns>(),
                     sp.GetRequiredService<IScientificCalculations>(),
