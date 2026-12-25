@@ -8,6 +8,10 @@ public sealed record MethodArchiveVersion(
     [property: JsonRequired] Guid? FolderId,
     [property: JsonRequired] Guid? LatestPublishedRevisionId);
 
-public sealed record MethodArchiveSource(Guid MethodId, string Name, MethodArchiveVersion Version, Guid[] PublishedMethodRevisionIds);
+public sealed record MethodArchivePreviewResult(
+    Guid MethodId,
+    string Name,
+    MethodArchiveVersion Version,
+    MethodWorkflowReferences References);
 
 public sealed record MethodArchiveReceipt(Guid MethodId, DateTimeOffset ArchivedAtUtc, string ArchivedBy);

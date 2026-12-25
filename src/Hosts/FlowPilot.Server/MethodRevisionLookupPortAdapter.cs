@@ -3,7 +3,9 @@ using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Server;
 
-internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods methods) : IMethodRevisionLookupPort
+internal sealed class MethodRevisionLookupPortAdapter(
+    IMethodQueries queries,
+    IMethodCapabilities capabilities) : IMethodRevisionLookupPort
 {
     public async Task<MethodRevisionLookupOutcome> LookupRevisionAsync(
         Guid revisionId,
@@ -14,13 +16,13 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
             return new MethodRevisionLookupOutcome(MethodRevisionLookupStatus.NotFound);
         }
 
-        var revision = await methods.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
+        var revision = await queries.GetRevisionAsync(revisionId, cancellationToken).ConfigureAwait(false);
         if (revision is { Parameters: not null, ExpectedPointCount: { } points, ResultUnit: not null, ScanSpeedNmPerMin: not null, MethodType: WavelengthScanMethodConstants.DefaultMethodType, AcquisitionType: WavelengthScanMethodConstants.MpAcquisitionType })
         {
             var publication = revision.Publication;
             // Revisions published before slit position was stored retain the legacy lookup behavior.
             var slitIndex = publication?.SlitPositionIndex
-                ?? (methods.TryResolveSlitPositionIndex(revision.Parameters.SlitBandwidthNm, out var resolvedSlitIndex)
+                ?? (capabilities.TryResolveSlitPositionIndex(revision.Parameters.SlitBandwidthNm, out var resolvedSlitIndex)
                     ? resolvedSlitIndex
                     : -1);
 
@@ -59,7 +61,7 @@ internal sealed class MethodRevisionLookupPortAdapter(IWavelengthScanMethods met
                     publication?.SlitPositionIndex));
         }
 
-        var draftMethod = await methods.GetMethodAsync(revisionId, cancellationToken).ConfigureAwait(false);
+        var draftMethod = await queries.GetMethodAsync(revisionId, cancellationToken).ConfigureAwait(false);
         return draftMethod is not null
             ? new MethodRevisionLookupOutcome(MethodRevisionLookupStatus.DraftOnly, MethodId: draftMethod.MethodId)
             : new MethodRevisionLookupOutcome(MethodRevisionLookupStatus.NotFound);

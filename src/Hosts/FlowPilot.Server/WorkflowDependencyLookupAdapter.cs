@@ -5,7 +5,7 @@ using FlowPilot.Modules.Workflow.Contracts;
 namespace FlowPilot.Server;
 
 internal sealed class WorkflowDependencyLookupAdapter(
-    IWavelengthScanMethods methods,
+    IMethodQueries methods,
     IScientificCalculations calculations,
     ILogger<WorkflowDependencyLookupAdapter> logger) : IWorkflowDependencyLookup
 {

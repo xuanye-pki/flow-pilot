@@ -50,7 +50,7 @@ public static class MethodEndpoints
 
         group.MapGet("/capabilities/lambda35-peak", (HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
-            [FromServices] IWavelengthScanMethods methods) =>
+            [FromServices] IMethodCapabilities methods) =>
         {
             context.Response.Headers.Append("Vary", MethodPeakThresholdPair.HeaderName);
             var capabilities = methods.GetLambda35PeakCapabilities();
@@ -61,13 +61,13 @@ public static class MethodEndpoints
             .WithName("GetLambda35PeakMethodCapabilities")
             .Produces<Lambda35PeakCapabilities>();
 
-        group.MapGet("/capabilities/reference-scan", (string instrumentModel, [FromServices] IWavelengthScanMethods methods) =>
+        group.MapGet("/capabilities/reference-scan", (string instrumentModel, [FromServices] IMethodCapabilities methods) =>
             methods.GetReferenceScanProfile(instrumentModel) is { } profile ? Results.Ok(profile) : Results.NotFound())
             .WithName("GetReferenceScanProfile")
             .Produces<ReferenceScanProfile>()
             .Produces(StatusCodes.Status404NotFound);
 
-        group.MapGet("", async (string? query, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("", async (string? query, [FromServices] IMethodQueries methods, CancellationToken ct) =>
             Results.Ok(await methods.ListAsync(query, ct)))
             .WithName("ListMethods")
             .Produces<IReadOnlyList<WavelengthScanMethodSummary>>();
@@ -80,15 +80,11 @@ public static class MethodEndpoints
             [FromHeader(Name = PreparedSampleSaveAsHeader)] string? preparedSampleSaveAsVersion,
             [FromHeader(Name = ManualDormantCopyHeader)] string? manualDormantCopyVersion,
             HttpContext context,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodDrafts methods,
             CancellationToken ct) =>
         {
             var principal = VerifiedPrincipal(context);
             if (principal is null && HasAuthenticatedIdentity(context)) return CommandIdentityRequired();
-            if (request.Configuration is { } config && InstrumentModelCatalog.Products.Any(p =>
-                p.Model == config.InstrumentModel && p.Tier != request.InstrumentTier))
-                return Results.BadRequest(new MethodValidationError("InvalidMethodDraft",
-                    [new("instrumentTier", "InvalidInstrumentTier", "仪器档次与型号不匹配。")]));
             var attribution = principal is null ? null : AuthenticatedActor(context) ?? principal.Subject;
             var result = await methods.CreateAsync(request, ct, attribution, principal,
                 ReadPreparationSupport(preparationVersion, dilutionVersion), IsPeakThresholdVersion(peakThresholdVersion),
@@ -115,7 +111,7 @@ public static class MethodEndpoints
         group.MapPost("/validate", (ValidateMethodDraftRequest request, HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
-            [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IWavelengthScanMethods methods) =>
+            [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IMethodValidation methods) =>
         {
             var allowPeakThresholdPair = AcknowledgePeakThresholds(peakThresholdVersion, context);
             return Results.Ok(methods.ValidateDraft(request, ReadPreparationSupport(preparationVersion, dilutionVersion), allowPeakThresholdPair));
@@ -126,7 +122,7 @@ public static class MethodEndpoints
         group.MapGet("/{methodId:guid}", async (Guid methodId, HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
-            [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion, [FromServices] IMethodQueries methods, CancellationToken ct) =>
         {
             if (await methods.GetMethodAsync(methodId, ct) is not { } method) return MethodNotFound();
             if (MethodDetailClientProblem(method, preparationVersion, dilutionVersion, peakThresholdVersion, context) is { } incompatible)
@@ -146,7 +142,7 @@ public static class MethodEndpoints
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodDrafts methods,
             CancellationToken ct) =>
         {
             var principal = VerifiedPrincipal(context);
@@ -184,7 +180,7 @@ public static class MethodEndpoints
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodDrafts methods,
             CancellationToken ct) =>
         {
             var result = await methods.ValidateMethodDraftAsync(methodId, request, ct,
@@ -203,7 +199,7 @@ public static class MethodEndpoints
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
             HttpContext context,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodDrafts methods,
             CancellationToken ct) =>
         {
             var principal = VerifiedPrincipal(context);
@@ -236,12 +232,12 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<MethodPublishConflict>(StatusCodes.Status409Conflict);
 
-        group.MapGet("/revisions", async ([FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("/revisions", async ([FromServices] IMethodQueries methods, CancellationToken ct) =>
             Results.Ok(await methods.ListPublishedRevisionsAsync(ct)))
             .WithName("ListMethodRevisions")
             .Produces<IReadOnlyList<WavelengthScanMethodRevisionSummary>>();
 
-        group.MapGet("/revisions/{revisionId:guid}", async (Guid revisionId, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("/revisions/{revisionId:guid}", async (Guid revisionId, [FromServices] IMethodQueries methods, CancellationToken ct) =>
             await methods.GetRevisionAsync(revisionId, ct) is { } revision
                 ? Results.Ok(revision)
                 : RevisionNotFound())
@@ -252,7 +248,7 @@ public static class MethodEndpoints
         group.MapGet("/{methodId:guid}/processing-revisions/{revision}", async (
             Guid methodId, string revision, HttpContext context,
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
-            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            [FromServices] IMethodQueries methods, CancellationToken ct) =>
         {
             if (await methods.GetProcessingRevisionAsync(methodId, revision, ct) is not { } snapshot)
                 return Results.NotFound(new ApiErrorResponse("MethodProcessingRevisionNotFound", "未找到指定的处理配置修订。"));
@@ -275,7 +271,7 @@ public static class MethodEndpoints
             [FromHeader(Name = MethodPeakThresholdPair.HeaderName)] string? peakThresholdVersion,
             [FromHeader(Name = QuantPreparationHeader)] string? preparationVersion,
             [FromHeader(Name = QuantDilutionHeader)] string? dilutionVersion,
-            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            [FromServices] IMethodQueries methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
@@ -292,7 +288,7 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
         group.MapGet("/commands/publish/{requestId:guid}", async (
-            Guid requestId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            Guid requestId, HttpContext context, [FromServices] IMethodQueries methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (VerifiedPrincipal(context) is not { } principal) return ReceiptIdentityRequired();
@@ -366,7 +362,7 @@ public static class MethodEndpoints
     {
         group.MapGet("/library", async (
             [AsParameters] LibrarySearchParameters parameters, HttpContext context,
-            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            [FromServices] IMethodQueries methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             var query = new MethodLibraryQuery(parameters.Query, parameters.FolderOnly ?? false, parameters.FolderId,
@@ -384,7 +380,7 @@ public static class MethodEndpoints
 
         group.MapPut("/{methodId:guid}/favorite", async (
             Guid methodId, SetMethodFavoriteRequest request, HttpContext context,
-            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            [FromServices] IMethodLibrary methods, CancellationToken ct) =>
         {
             if (VerifiedPrincipal(context) is not { } owner)
                 return Results.Json(new ApiErrorResponse("MethodFavoritesRequireVerifiedIdentity", "登录后才能使用个人收藏。"),
@@ -417,39 +413,42 @@ public static class MethodEndpoints
             Results.Conflict(new ApiErrorResponse("MethodStateConflict", "方法状态或版本不匹配，请重新加载。"));
 
         group.MapPost("/{methodId:guid}/restore", async (Guid methodId, RestoreMethodRequest request,
-            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            HttpContext context, [FromServices] IMethodArchive archive, CancellationToken ct) =>
             MethodArchiveActor(context.User) is { } actor
-                ? Outcome(await methods.RestoreAsync(methodId, request, actor, ct))
+                ? Outcome(await archive.RestoreAsync(methodId, request, actor, ct))
                 : ArchivePermissionDenied(context.User)).WithName("RestoreMethod");
         group.MapDelete("/{methodId:guid}/unpublished", async (Guid methodId, long expectedLibraryVersion,
-            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+            HttpContext context, [FromServices] IMethodArchive archive, CancellationToken ct) =>
             MethodArchiveActor(context.User) is not null
-                ? Outcome(await methods.DeleteUnpublishedAsync(methodId, expectedLibraryVersion, ct))
+                ? Outcome(await archive.DeleteUnpublishedAsync(methodId, expectedLibraryVersion, ct))
                 : ArchivePermissionDenied(context.User)).WithName("DeleteUnpublishedMethod");
         group.MapPost("/move", async (MoveMethodsRequest request, HttpContext context,
-            [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            Outcome(await methods.MoveManyAsync(request, AuthenticatedActor(context), ct))).WithName("MoveMethods");
+            [FromServices] IMethodLibrary library, CancellationToken ct) =>
+            Outcome(await library.MoveManyAsync(request, AuthenticatedActor(context), ct))).WithName("MoveMethods");
         group.MapPost("/{methodId:guid}/draft/from-revision", async (Guid methodId, EditRevisionRequest request,
-            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            Outcome(await methods.EditRevisionAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("EditMethodRevision");
+            HttpContext context, [FromServices] IMethodDrafts drafts, CancellationToken ct) =>
+            Outcome(await drafts.EditRevisionAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("EditMethodRevision");
         group.MapPost("/{methodId:guid}/draft/discard", async (Guid methodId, DiscardDraftRequest request,
-            HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
-            Outcome(await methods.DiscardDraftAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("DiscardMethodDraft");
+            HttpContext context, [FromServices] IMethodDrafts drafts, CancellationToken ct) =>
+            Outcome(await drafts.DiscardDraftAsync(methodId, request, AuthenticatedActor(context), ct))).WithName("DiscardMethodDraft");
     }
 
     private static void MapArchive(RouteGroupBuilder group)
     {
         group.MapGet("/{methodId:guid}/archive-preview", async (
-            Guid methodId, HttpContext context, [FromServices] IWavelengthScanMethods methods,
-            [FromServices] IWorkflowRevisions workflows, CancellationToken ct) =>
+            Guid methodId, HttpContext context, [FromServices] IMethodArchive archive, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             if (MethodArchiveActor(context.User) is null)
                 return ArchivePermissionDenied(context.User);
-            var source = await methods.GetArchiveSourceAsync(methodId, ct);
-            if (source.Value is not { } current)
-                return LibraryError(source.Error!.Value);
-            var references = await workflows.FindMethodReferencesAsync(methodId, current.PublishedMethodRevisionIds, ct);
+            var preview = await archive.PreviewArchiveAsync(methodId, ct);
+            if (preview.Value is not { } current)
+                return LibraryError(preview.Error!.Value);
+            var references = new WorkflowMethodReferences(
+                current.References.PublishedWorkflowRevisionIds,
+                current.References.Drafts
+                    .Select(draft => new WorkflowDraftMethodReference(draft.DefinitionId, draft.Version))
+                    .ToArray());
             return Results.Ok(new MethodArchivePreview(current.MethodId, current.Name, current.Version, references));
         })
             .WithName("GetMethodArchivePreview")
@@ -461,7 +460,7 @@ public static class MethodEndpoints
 
         group.MapDelete("/{methodId:guid}", async (
             Guid methodId, [FromBody] ArchiveMethodRequest request, HttpContext context,
-            [FromServices] IWavelengthScanMethods methods, [FromServices] IWorkflowRevisions workflows, CancellationToken ct) =>
+            [FromServices] IMethodArchive archive, CancellationToken ct) =>
         {
             if (MethodArchiveActor(context.User) is not { } actor)
                 return ArchivePermissionDenied(context.User);
@@ -469,21 +468,12 @@ public static class MethodEndpoints
                 request.ExpectedReferences is not { PublishedWorkflowRevisionIds: not null, Drafts: not null } reviewed)
                 return Results.BadRequest(new ApiErrorResponse("InvalidMethodArchivePreview", "缺少此方法的有效归档预览。"));
 
-            var source = await methods.GetArchiveSourceAsync(methodId, ct);
-            if (source.Value is not { } current)
-                return LibraryError(source.Error!.Value);
-            if (current.Version != expected)
-                return LibraryError(MethodLibraryError.MethodArchiveVersionChanged);
-
-            // Reads are owned by Workflow. References known at submission must match the
-            // reviewed set. There is no new-binding fence; existing and concurrent pins
-            // remain valid because archiving never changes a published method revision.
-            var references = await workflows.FindMethodReferencesAsync(methodId, current.PublishedMethodRevisionIds, ct);
-            if (!SameReviewedSet(reviewed.PublishedWorkflowRevisionIds, references.PublishedWorkflowRevisionIds) ||
-                !SameReviewedSet(reviewed.Drafts, references.Drafts))
-                return Results.Conflict(new ApiErrorResponse("MethodArchiveReferencesChanged", "工作流引用已变更，请重新核对归档预览。"));
-
-            return LibraryResult(await methods.ArchiveMethodAsync(methodId, expected, actor, ct));
+            var reviewedReferences = new MethodWorkflowReferences(
+                reviewed.PublishedWorkflowRevisionIds,
+                reviewed.Drafts
+                    .Select(draft => new MethodWorkflowDraftReference(draft.DefinitionId, draft.Version))
+                    .ToArray());
+            return LibraryResult(await archive.ArchiveMethodAsync(methodId, expected, reviewedReferences, actor, ct));
         })
             .WithName("ArchiveMethod")
             .Produces<MethodArchiveReceipt>()
@@ -493,9 +483,6 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
     }
-
-    private static bool SameReviewedSet<T>(T[] reviewed, T[] current) =>
-        reviewed.Length == current.Length && reviewed.ToHashSet().SetEquals(current);
 
     private static string? MethodArchiveActor(ClaimsPrincipal principal)
     {
@@ -518,12 +505,12 @@ public static class MethodEndpoints
 
     private static void MapLibrary(RouteGroupBuilder group)
     {
-        group.MapGet("/folders", async ([FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("/folders", async ([FromServices] IMethodQueries methods, CancellationToken ct) =>
             Results.Ok(await methods.ListFoldersAsync(ct)))
             .WithName("ListMethodFolders")
             .Produces<IReadOnlyList<MethodFolderSummary>>();
 
-        group.MapPost("/folders", async (CreateMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapPost("/folders", async (CreateMethodFolderRequest request, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
         {
             var result = await methods.CreateFolderAsync(request, ct);
             return result.Value is { } folder
@@ -536,7 +523,7 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
-        group.MapPut("/folders/{folderId:guid}", async (Guid folderId, RenameMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapPut("/folders/{folderId:guid}", async (Guid folderId, RenameMethodFolderRequest request, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
             VersionedLibraryResult(await methods.RenameFolderAsync(folderId, request, ct)))
             .WithName("RenameMethodFolder")
             .Produces<MethodFolderSummary>()
@@ -544,7 +531,7 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<MethodLibraryVersionConflict>(StatusCodes.Status409Conflict);
 
-        group.MapPut("/folders/{folderId:guid}/parent", async (Guid folderId, MoveMethodFolderRequest request, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapPut("/folders/{folderId:guid}/parent", async (Guid folderId, MoveMethodFolderRequest request, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
             VersionedLibraryResult(await methods.MoveFolderAsync(folderId, request, ct)))
             .WithName("MoveMethodFolder")
             .Produces<MethodFolderSummary>()
@@ -560,7 +547,7 @@ public static class MethodEndpoints
             .WithName("GetMethodFolderPermissions")
             .Produces<MethodFolderPermissions>();
 
-        group.MapGet("/folders/{folderId:guid}/deletion-preview", async (Guid folderId, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapGet("/folders/{folderId:guid}/deletion-preview", async (Guid folderId, HttpContext context, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "private, no-store";
             return MethodFolderAdministrator(context.User) is not null
@@ -573,7 +560,7 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status403Forbidden)
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
 
-        group.MapDelete("/folders/{folderId:guid}", async (Guid folderId, [FromBody] DeleteMethodFolderRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapDelete("/folders/{folderId:guid}", async (Guid folderId, [FromBody] DeleteMethodFolderRequest request, HttpContext context, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
         {
             var actor = MethodFolderAdministrator(context.User);
             return actor is not null
@@ -588,7 +575,7 @@ public static class MethodEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound)
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
 
-        group.MapPut("/{methodId:guid}/folder", async (Guid methodId, MoveMethodRequest request, HttpContext context, [FromServices] IWavelengthScanMethods methods, CancellationToken ct) =>
+        group.MapPut("/{methodId:guid}/folder", async (Guid methodId, MoveMethodRequest request, HttpContext context, [FromServices] IMethodLibrary methods, CancellationToken ct) =>
             VersionedLibraryResult(await methods.MoveMethodAsync(methodId, request, ct, AuthenticatedActor(context))))
             .WithName("MoveMethodToFolder")
             .Produces<WavelengthScanMethodSummary>()
@@ -603,7 +590,7 @@ public static class MethodEndpoints
             Guid methodId,
             MethodLifecycleTransitionRequest request,
             HttpContext context,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodLifecycle methods,
             CancellationToken ct) =>
         {
             var principal = VerifiedPrincipal(context);
@@ -653,7 +640,7 @@ public static class MethodEndpoints
 
         group.MapGet("/{methodId:guid}/lifecycle-events", async (
             Guid methodId,
-            [FromServices] IWavelengthScanMethods methods,
+            [FromServices] IMethodQueries methods,
             CancellationToken ct) =>
             await methods.ListLifecycleEventsAsync(methodId, ct) is { } events
                 ? Results.Ok(events)
@@ -701,6 +688,8 @@ public static class MethodEndpoints
             MethodLibraryError.MethodArchived => (StatusCodes.Status409Conflict, "此方法已归档。"),
             MethodLibraryError.MethodReadOnly => (StatusCodes.Status409Conflict, "受控方法不能归档。"),
             MethodLibraryError.MethodArchiveVersionChanged => (StatusCodes.Status409Conflict, "方法版本或目录已变更，请重新核对归档预览。"),
+            MethodLibraryError.MethodArchiveReferencesChanged => (StatusCodes.Status409Conflict, "工作流引用已变更，请重新核对归档预览。"),
+            MethodLibraryError.InvalidMethodArchivePreview => (StatusCodes.Status400BadRequest, "缺少此方法的有效归档预览。"),
             MethodLibraryError.InvalidFolderDeletePreview => (StatusCodes.Status400BadRequest, "缺少有效的删除预览。"),
             MethodLibraryError.FolderDeleteImpactChanged => (StatusCodes.Status409Conflict, "文件夹内容已变更，请重新核对删除预览。"),
             MethodLibraryError.FolderUnchanged => (StatusCodes.Status409Conflict, "已在此文件夹。"),

@@ -519,7 +519,7 @@ public sealed partial class MethodApiTests
         Assert.Equal((1, 1), await fixture.CountPublicationRowsAsync(id));
         Assert.Empty(await fixture.ReadDraftVersionsAsync(id));
         Coefficients((await ReadPreparationAsync(compatible, v2["configuration"]!))["calibrationPreview"]!.AsObject(), 0, 0.5 / 77);
-        Assert.Single((await fixture.Methods.GetMethodAsync(id))!.Revisions);
+        Assert.Single((await fixture.Queries.GetMethodAsync(id))!.Revisions);
     }
 
     private static async Task<JsonObject> ReadPreparationAsync(HttpClient client, JsonNode configuration, bool valid = true)

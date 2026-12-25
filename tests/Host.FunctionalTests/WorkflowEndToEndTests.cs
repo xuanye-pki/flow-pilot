@@ -722,6 +722,8 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
         builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
         builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
         builder.Services.AddWorkflowDefinitions(connectionString);
+        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
 
         builder.Services.AddMeasurementRuntime(
             new MeasurementPersistenceOptions
