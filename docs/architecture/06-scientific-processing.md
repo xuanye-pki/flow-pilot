@@ -46,7 +46,7 @@ Chianti 与独立重处理均委托 Scientific Processing 的顺序管线。发�
 
 - `POST /api/scientific-calculations` 接收 `requestId`、`artifactId`、`configId` 和 `pathLengthMm`（调用方明确提交的实际 mm 光程）。同一请求 ID 不可改原谱、配置或光程（HTTP 409）；有意重处理须用新请求 ID。此入口不创建工作流或采集。
 - `GET /api/scientific-calculations/{calculationId}` 读取 `Accepted`、`Completed` 或 `Failed`、冻结输入/配置，以及成功结果与清单或失败诊断。成功计算的 `/artifact` 下载由 Scientific Data 提交并校验摘要的 JSON；失败不发布成功内容。
-- 重启用已受理计算的原 ID 恢复。已提交产物优先用于原结算；未提交才按冻结版本执行，缺失实现报告诊断而非选最新版本。迁移 `0016` 退役空的旧 POC 色强表；若检测到旧结果或引用则拒绝迁移，不清空或迁移历史数据。
+- 重启用已受理计算的原 ID 恢复。已提交产物优先用于原结算；未提交才按冻结版本执行，缺失实现报告诊断而非选最新版本。当前 [Server 数据库基线](../adr/0007-server-database-baseline.md)（`0005_processing.sql`）已移除旧 POC 色强表；启动迁移检测到不支持的旧库结构时会拒绝初始化，不清空或原地迁移历史数据。
 
 ### S3-02 正式色调切片
 
