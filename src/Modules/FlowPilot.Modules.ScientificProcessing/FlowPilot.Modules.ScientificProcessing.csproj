@@ -5,6 +5,5 @@
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <InternalsVisibleTo Include="ScientificProcessing.Tests" />
-    <InternalsVisibleTo Include="Host.FunctionalTests" />
   </ItemGroup>
 </Project>

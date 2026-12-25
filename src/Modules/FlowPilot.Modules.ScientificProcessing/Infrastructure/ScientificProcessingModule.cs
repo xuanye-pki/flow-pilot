@@ -18,7 +18,20 @@ public static class ScientificProcessingModule
         return services;
     }
 
-    public static IServiceCollection AddScientificCalculations(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddScientificCalculations(this IServiceCollection services, string connectionString) =>
+        RegisterScientificCalculations(services, connectionString, SequentialPipeline.Current);
+
+    // Narrow test seam: registers an empty processor pipeline so frozen steps fail as unavailable
+    // without exposing Infrastructure types via InternalsVisibleTo.
+    public static IServiceCollection AddScientificCalculationsWithoutProcessors(
+        this IServiceCollection services,
+        string connectionString) =>
+        RegisterScientificCalculations(services, connectionString, new SequentialPipeline([]));
+
+    private static IServiceCollection RegisterScientificCalculations(
+        IServiceCollection services,
+        string connectionString,
+        SequentialPipeline pipeline)
     {
         services.AddScientificProcessingModule();
         var settings = new NpgsqlConnectionStringBuilder(connectionString);
@@ -26,7 +39,7 @@ public static class ScientificProcessingModule
         return services.AddSingleton<IScientificCalculations>(provider => new PostgresScientificCalculations(
             settings.ConnectionString, provider.GetRequiredService<ICalculationSpectrumSource>(),
             provider.GetRequiredService<ICalculationArtifactStore>(),
-            SequentialPipeline.Current,
+            pipeline,
             provider.GetRequiredService<ICalculationEvidenceVerifier>()));
     }
 }

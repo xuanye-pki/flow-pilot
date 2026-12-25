@@ -30,6 +30,21 @@ public sealed class PublishedConfigCatalogTests
     }
 
     [Fact]
+    public void AddScientificCalculationsWithoutProcessors_RegistersCalculationsThroughPublicSeam()
+    {
+        var services = new MinimalServiceContainer();
+        services.AddSingleton<ICalculationSpectrumSource>(new UnusedSpectrumSource());
+        services.AddSingleton<ICalculationArtifactStore>(new UnusedArtifactStore());
+        services.AddScientificCalculationsWithoutProcessors("Host=127.0.0.1;Port=55433;Database=unused");
+
+        var descriptor = Assert.Single(services, d => d.ServiceType == typeof(IScientificCalculations));
+        Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
+
+        var calculations = services.Resolve<IScientificCalculations>();
+        Assert.NotEmpty(calculations.ListPublishedConfigs());
+    }
+
+    [Fact]
     public void AddScientificProcessingModule_RegistersCapabilityInterfacesAsSingletons()
     {
         var services = new MinimalServiceContainer();
