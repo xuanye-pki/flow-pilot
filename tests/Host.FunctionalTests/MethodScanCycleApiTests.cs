@@ -2,17 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
 public sealed partial class MethodApiTests
 {
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ScanCyclesRoundTripWithoutRewritingTheFrozenSingleScanOrPublishingTheMultiCycleDraft()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var parameters = ValidParameters();

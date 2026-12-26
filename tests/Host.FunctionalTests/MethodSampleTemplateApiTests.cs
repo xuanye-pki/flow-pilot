@@ -2,17 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
 public sealed partial class MethodApiTests
 {
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SampleTemplateKeepsStableRowsAndNullsWhenReopenedAndSavedInAnotherSession()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var firstClient = fixture.CreateClient();
         var firstId = Guid.NewGuid();
@@ -75,12 +74,10 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(processing, revision["publication"]!["configuration"]!["processing"]));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task InvalidSampleTypeGroupRequiredConcentrationAndTagReportExactFieldsWithoutWriting()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var wavelength = Guid.NewGuid();

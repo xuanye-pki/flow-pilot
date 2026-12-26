@@ -39,6 +39,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -126,13 +127,6 @@ public sealed class WorkflowEndToEndTests : IAsyncLifetime
     private static string? GetPostgresConnectionString() =>
         Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
 
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
-        }
-    }
 
     [PostgresRequiredFact]
     public async Task V1FullStackRunProducesChiantiColourIntensityAndFreezesRevisionAcrossMethodAndDraftChanges()

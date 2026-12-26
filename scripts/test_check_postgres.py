@@ -89,6 +89,20 @@ class PostgresResultTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, SPECTRAL_PREVIEW_TEST[1]):
                 verify(results)
 
+    def test_non_marker_skipped_or_failed_test_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            outcomes = dict.fromkeys(REQUIRED_TESTS, "Passed") | {("MethodApiTests", "SomeOtherTest"): "NotExecuted"}
+            write_trx(results, outcomes)
+            with self.assertRaisesRegex(ValueError, r"skipped \(1\).*SomeOtherTest"):
+                verify(results)
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            outcomes = dict.fromkeys(REQUIRED_TESTS, "Passed") | {("MethodApiTests", "SomeOtherTest"): "Failed"}
+            write_trx(results, outcomes)
+            with self.assertRaisesRegex(ValueError, r"unsuccessful \(1\).*SomeOtherTest"):
+                verify(results)
+
     def test_platform_sensitive_all_three_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             results = Path(directory)

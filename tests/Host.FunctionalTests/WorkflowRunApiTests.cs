@@ -30,6 +30,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -717,15 +718,10 @@ public sealed class WorkflowRunApiTests
         Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishedRevisionAndPreparationWaitSurviveReopeningAndServerRestart()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         JsonObject started;
         await using (var app = await storage.StartServerAsync())
@@ -766,15 +762,10 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(started, await reopened.GetFromJsonAsync<JsonObject>($"{RunsUrl}/{runId}")));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ConcurrentPreparationResponseSettlesOnceAndReplaysAfterRestart()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         string confirmationUrl;
         var responseKey = Guid.NewGuid();
@@ -874,17 +865,12 @@ public sealed class WorkflowRunApiTests
         Assert.Null(wait!["receipt"]);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ConcurrentManagedConfirmationReplaysReceiptAfterTargetBecomesUnavailable(bool selectionChanged)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         var firstSelection = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -931,15 +917,10 @@ public sealed class WorkflowRunApiTests
         Assert.Single(boundary.Requests);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task StaleScanTargetLeavesPreparationWaiting()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         var boundary = new SimulatedScanBoundary();
         await using var app = await storage.StartServerAsync(boundary);
@@ -960,15 +941,10 @@ public sealed class WorkflowRunApiTests
         Assert.Empty(boundary.Requests);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task LateAdmissionRejectionSettlesTheOriginalUncertainScan()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         var admission = new TaskCompletionSource<StartAcquisitionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var boundary = new SimulatedScanBoundary { AdmissionOverride = ct => admission.Task.WaitAsync(ct) };
@@ -997,15 +973,10 @@ public sealed class WorkflowRunApiTests
         Assert.Null(scan["output"]);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ScanBindsOneAcquisitionOnlyAfterTheFormalSpectrumIsReadable()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         var boundary = new SimulatedScanBoundary();
         string runUrl;
@@ -1076,19 +1047,14 @@ public sealed class WorkflowRunApiTests
         Assert.True(JsonNode.DeepEquals(handedOff, await reopened.GetFromJsonAsync<JsonObject>(runUrl)));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData(AcquisitionState.Unknown, "Unknown", "Instrument link interrupted during passive scan.")]
     [InlineData(AcquisitionState.Interrupted, "Interrupted", "Instrument link interrupted during passive scan.")]
     [InlineData(AcquisitionState.Completed, "IncompleteSpectrum", "原谱覆盖不完整。")]
     public async Task LostAdmissionResponseRecoversOriginalScanAndPublishesOnlyReadablePartialSpectrum(
         AcquisitionState acquisitionState, string failureCode, string failureReason)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString);
         var options = new PhoenixInstrumentOptions { Port = 0, SerialNumber = "SIM-CHIANTI", InitialPowerOnCalibrated = true }
             .ApplyHardwareProfile(SimulatorHardwareProfile.Lambda35Peak_0_4_5_18);
@@ -1250,7 +1216,7 @@ public sealed class WorkflowRunApiTests
         throw new InvalidOperationException($"The run at {runUrl} did not reach the expected state.");
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData(null)]
     [InlineData("MissingWavelength")]
     [InlineData("WrongArtifact")]
@@ -1258,12 +1224,7 @@ public sealed class WorkflowRunApiTests
     [InlineData("WrongUnit")]
     public async Task PublishedSpectrumSettlesColourIntensityOrRetainsEvidence(string? inputProblem)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var storage = await WorkflowRunTestStorage.CreateAsync(connectionString, managedSpectra: true);
         var boundary = new SimulatedScanBoundary();
         string runUrl;
@@ -2242,28 +2203,6 @@ public sealed class WorkflowRunApiTests
                 new(780, 380, 1, 1, 401, "PassiveScan", 1, "test-digest"), SpectrumCoverageState.None, 0, 401,
                 null, AcquisitionState.Running, null, 1, now, now),
         };
-    }
-
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
-            {
-                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
-            }
-        }
-    }
-
-    private sealed class PostgresRequiredTheoryAttribute : TheoryAttribute
-    {
-        public PostgresRequiredTheoryAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
-            {
-                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
-            }
-        }
     }
 
     private static async Task VerifyRecoveryAsync(WorkflowRunTestStorage storage, SimulatedScanBoundary boundary,

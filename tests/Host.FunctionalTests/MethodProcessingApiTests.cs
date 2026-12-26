@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlowPilot.Modules.Methods.Contracts;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -35,12 +36,10 @@ public sealed partial class MethodApiTests
     private static JsonObject ProcessingScan() =>
         JsonSerializer.SerializeToNode(MethodTestBody.Scan(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ProcessingReopensWithStableIdsAndARevisionIndependentOfAcquisition()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var smoothId = Guid.NewGuid();
@@ -128,7 +127,7 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(inactivePublication, oldPublished));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("forward", "InvalidProcessingDependency", "preProcessChain[0].dependsOn")]
     [InlineData("dangling", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
     [InlineData("disabled", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
@@ -140,9 +139,7 @@ public sealed partial class MethodApiTests
     [InlineData("normalize-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.manualVal")]
     public async Task ProcessingRejectsInvalidDraftWithoutAdvancingVersion(string scenario, string code, string path)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var smoothId = Guid.NewGuid();
@@ -200,12 +197,10 @@ public sealed partial class MethodApiTests
         Assert.Null(reloaded["configuration"]!["processing"]);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ProcessingSupportsDistinctPreAndPostChainsAndCrossChainReferencesInExecutionOrder()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var preId = Guid.NewGuid();

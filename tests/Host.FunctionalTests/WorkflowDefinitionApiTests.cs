@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -29,15 +30,10 @@ public sealed class WorkflowDefinitionApiTests
     private static readonly Guid UnavailableMethodRevisionId = Guid.Parse("11111111-1111-1111-1111-111111111105");
     private static readonly Guid SharedMethodId = Guid.Parse("22222222-2222-2222-2222-222222222201");
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task IncompleteDraftReopensWithLayoutAndRejectsAStaleSave()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var firstPage = factory.CreateClient();
         using var oldPage = factory.CreateClient();
@@ -75,7 +71,7 @@ public sealed class WorkflowDefinitionApiTests
         Assert.True(JsonNode.DeepEquals(positions, reopened["positions"]));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("title", "InvalidDefinition")]
     [InlineData("nodeId", "InvalidNodeId")]
     [InlineData("nodeTitle", "InvalidNodeParameters")]
@@ -87,12 +83,7 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("portId", "InvalidBindingReference")]
     public async Task DraftRejectsNullCharactersBeforePersistence(string field, string issueCode)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var original = await ReadDraftAsync(client);
@@ -122,7 +113,7 @@ public sealed class WorkflowDefinitionApiTests
         Assert.True(JsonNode.DeepEquals(original, await ReadDraftAsync(client)));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("cycle", "InvalidControlPath", "nodeId", "prepare")]
     [InlineData("disconnected", "InvalidControlPath", "nodeId", "colour")]
     [InlineData("branch", "BranchingControlPath", "edgeId", "branch")]
@@ -151,12 +142,7 @@ public sealed class WorkflowDefinitionApiTests
     public async Task ValidationIdentifiesTheInvalidNodeEdgeOrBinding(
         string defect, string code, string? locationProperty, string? locationId)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var definition = StandardDefinition();
@@ -278,15 +264,10 @@ public sealed class WorkflowDefinitionApiTests
         await AssertDiagnosticAsync(validation, code, locationProperty, locationId);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task LinearWorkflowAllowsOmittingPreparationAndBindingMultipleProcessingNodesWithReviewBeforeRegistration()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -347,15 +328,10 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(HttpStatusCode.OK, multiValidation.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublicationRevalidatesTheSavedDraftAndRejectsAnUnboundInput()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var version = (await ReadDraftAsync(client))["version"]!.GetValue<long>();
@@ -370,15 +346,10 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         using var reader = fixture.CreateClient();
@@ -434,15 +405,10 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(v2Id, draft["latestRevision"]!["revisionId"]!.GetValue<Guid>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DualProcessingWorkflowSharesSpectrumAndRejectsInvalidMultiResultBindings()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -497,15 +463,10 @@ public sealed class WorkflowDefinitionApiTests
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task V2WithReviewBeforeRegistrationPublishesWithDistinctManualRolesWhileV1RemainsValid()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -582,11 +543,10 @@ public sealed class WorkflowDefinitionApiTests
         }
         """)!.AsObject();
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task InlineDraftRoundTripsUnfinishedStepsButRejectsRuntimeValues()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var draft = await ReadDraftAsync(client);
@@ -609,11 +569,10 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Equal(version, (await ReadDraftAsync(client))["version"]!.GetValue<long>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublicationFreezesWineEquationsAndRevalidatesAgainstTheDraftMethod()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var draft = await ReadDraftAsync(client);
@@ -666,7 +625,7 @@ public sealed class WorkflowDefinitionApiTests
         Assert.True(JsonNode.DeepEquals(revision, reloaded));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("same", false)]
     [InlineData("numeric name", true)]
     [InlineData("numeric unit", true)]
@@ -678,8 +637,7 @@ public sealed class WorkflowDefinitionApiTests
     [InlineData("source node", true)]
     public async Task FormulaRevisionIdentifiesPublishedContent(string change, bool different)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString, publisher: "engineering-account");
         using var client = factory.CreateClient();
         var definition = StandardDefinition();
@@ -728,11 +686,10 @@ public sealed class WorkflowDefinitionApiTests
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishedSampleFieldsRequireAnEarlierPreparationOnlyWhenDeclared()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var definition = StandardDefinition();
@@ -752,14 +709,13 @@ public sealed class WorkflowDefinitionApiTests
         Assert.Empty((await allowed.Content.ReadFromJsonAsync<JsonObject>())!["plan"]!["sampleFields"]!.AsArray());
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("ordinate", "UnitMismatch")]
     [InlineData("unknown variable", "UndefinedVariable")]
     [InlineData("no selected result", "ResultRequired")]
     public async Task PublicationRejectsInvalidEquationsInAStructurallyValidDraft(string change, string code)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var definition = StandardDefinition();
@@ -783,11 +739,10 @@ public sealed class WorkflowDefinitionApiTests
 
     private static readonly Guid TransmittanceMethodRevisionId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaa008");
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SharedSampleFieldsMustAgreeOnNormalizedUnits()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var definition = DualProcessingDefinition();
@@ -822,14 +777,13 @@ public sealed class WorkflowDefinitionApiTests
         Assert.True(JsonNode.DeepEquals(issues, (await rejected.Content.ReadFromJsonAsync<JsonObject>())!["issues"]));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("MethodRevisionNotFound")]
     [InlineData("MissingInputBinding")]
     [InlineData("InvalidControlPath")]
     public async Task SpectrumDependencyFailurePreservesIndependentFormulaDiagnostics(string cause)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var factory = await WorkflowApiFixture.StartAsync(connectionString);
         using var client = factory.CreateClient();
         var definition = StandardDefinition();

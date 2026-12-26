@@ -3,6 +3,7 @@ using FlowPilot.HostRuntime;
 using FlowPilot.Server.Persistence;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -93,15 +94,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MigrationsIdempotentlyCreateS1SchemasTablesAndConstraints()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await ResetSchemasAsync(connectionString);
 
         var serverLockOptions = new SingleInstanceLockOptions
@@ -451,15 +447,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MigrationsAcceptLegacyCrlfChecksumAndRejectTamperedChecksum()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await ResetSchemasAsync(connectionString);
 
         var serverLockOptions = new SingleInstanceLockOptions
@@ -506,15 +497,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MigrationsRecoverFromValidPartialPrefix()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await ResetSchemasAsync(connectionString);
         var assembly = typeof(DatabaseMigrationRunner).Assembly;
         await using (var conn = new NpgsqlConnection(connectionString))
@@ -552,15 +538,10 @@ public sealed class PostgresMigrationTests : IDisposable
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ConcurrentMigrationsSerializeViaAdvisoryLock()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await ResetSchemasAsync(connectionString);
         using var serverLock = SingleInstanceLockFactory.Acquire(new SingleInstanceLockOptions
         {

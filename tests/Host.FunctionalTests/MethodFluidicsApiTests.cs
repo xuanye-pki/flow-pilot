@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -37,11 +38,10 @@ public sealed partial class MethodApiTests
             .Select(i => i!["field"]!.GetValue<string>()).ToArray();
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FluidicCapabilitiesIndependentlyGatePumpAndStirrerWithoutInventingPairConflicts()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         foreach (var (model, hasSipper, hasSpeed, hasStirrer) in new[]
@@ -124,11 +124,10 @@ public sealed partial class MethodApiTests
         Assert.Empty(await FluidicInvalidFields(client, profile));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SipperAndStirrerStayOfflineAndPreserveDormantRawSettingsAcrossRestart()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var sipper = SipperSetup();

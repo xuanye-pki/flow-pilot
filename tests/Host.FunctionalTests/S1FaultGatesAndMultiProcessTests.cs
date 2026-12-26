@@ -323,12 +323,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         };
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT13_ServerArmedOrHostAckLossReconcilesByOriginalOperationIdWithoutReplayingSdkCommand()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // Disable background worker so we can simulate Host having already received & executed
         // the Armed command while Server's ACK was lost (Server still in Armed state!).
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
@@ -394,12 +392,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(0u, await fx.DeviceSession.Spool.CountUnackedSpoolChunksForOperationAsync(opId.ToString("D")));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT14_RealChildProcessSigkillDuringInstrumentSocketWriteWindowClassifiesAsUnknownOnRestart()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: true);
         var hostDbPath = Path.Combine(_tempDir, "sigkill-child.db");
         var adminSock = Path.Combine(_tempDir, "sigkill-admin.sock");
@@ -478,12 +474,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.True(restartedSession.Journal.HasUnreconciledState);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT15_And_FT16_HostGenerationJumpRequiresVerificationAndIdleNeverClearsUnknownConflictGate()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
         var rtBefore = await fx.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
         Assert.NotNull(rtBefore);
@@ -591,12 +585,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(InstrumentOperationState.Unknown, preservedOp!.State);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task S1R6_RestartBeforeConfirmationSyncPreservesPartialUnknownAndRestoresIndependentScans()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var lockDir = Path.Combine(_tempDir, "locks");
         await ResetAndMigrateDatabaseAsync(connStr, lockDir);
         var simulator = StartSimulator();
@@ -816,13 +808,6 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(3, simulator.Faults.ObservedPassiveScanCommands);
     }
 
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
-        }
-    }
 
     [PostgresRequiredFact]
     public async Task ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart()
@@ -1034,12 +1019,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT17_ChunkDuplicateOutOfOrderConflictQuarantineAndInstrumentDisconnectBranchAPartialSpectrum()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: true);
 
         // Part A: Duplicate, out-of-order, and same-key-different-content chunk quarantine in ScientificData.
@@ -1120,12 +1103,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(settled.ReceivedPointCount, decoded.DSets["Spectrum"].PointCount);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task OfflineFiniteWavelengthScanFinishesLocallyDuringGrpcDisconnectAndReconcilesOnReconnectWithoutOpeningNewScansUntilConfirmed()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: true);
         var barrier = fx.Faults.ArmPassiveScanBarrier(pauseAtPointIndex: 5);
 
@@ -1203,12 +1184,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Accepted, nextAfterVerification.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task LocalCliSubprocessStopsRunningManagedDeviceHostWhenServerUnreachableAndTriggersServerRecoveryGate()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: true);
         var hostDbPath = Path.Combine(_tempDir, "cli-e2e.db");
         var adminSock = Path.Combine(_tempDir, "cli-e2e-admin.sock");
@@ -1275,12 +1254,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, blockedScan.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ServerRestartOverExistingOpenRowReopensAfterAutomaticVerificationWithoutOperatorConfirmation()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // 1. First Server boot: clean fresh DB -> DeviceHost connects -> gate becomes Open.
         var fx1 = await StartFullStackAsync(connStr, enableBackgroundWorker: true);
         var rtOpen = await fx1.InstrumentRuntime.GetRuntimeAsync("inst-phoenix-1");
@@ -1414,12 +1391,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Accepted, acceptedAfterConfirm.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task BacklogBlocksAcceptanceUntilReliableHandoffThenRecoversWithoutOperatorConfirmation()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // Disable background worker so we control exact timing of reconciliation!
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
 
@@ -1521,12 +1496,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         }, TimeSpan.FromSeconds(10), () => $"followUpState={followUpSettled?.State}, fail={followUpSettled?.FailureReason}, hostHasUnreconciled={fx.DeviceSession.Journal.HasUnreconciledState}");
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DeviceHostAutomaticallyReconnectsAfterServerRestartAndHandsOffOfflineSpoolBacklog()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var fx = await StartFullStackAsync(connStr, startInProcessDeviceHost: false, enableBackgroundWorker: true);
         var hostDbPath = Path.Combine(_tempDir, "auto-reconnect.db");
         var adminSock = Path.Combine(_tempDir, "auto-reconnect-admin.sock");
@@ -1667,12 +1640,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         }, TimeSpan.FromSeconds(10));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task QueuedArmedScanPermitTripletIsFrozenAtArmAndRejectedAsTerminalFailedAfterReconnectRestartOrRevocation()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // Disable background worker so Armed operations stay queued while permit is invalidated.
         var fx = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
         var snapAtArm = fx.Coordinator.GetSessionSnapshot();

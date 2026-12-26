@@ -5,6 +5,7 @@ using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.ScientificData;
 
@@ -19,14 +20,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     ];
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow1_SigkillAfterFileFlushBeforeDbCommit_LeavesNoFalseAckAndRecoversCleanlyOnRetry()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -59,14 +56,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow2_SigkillAfterDbChunkCommitBeforeAck_ReplaysOriginalDurableAckIdempotently()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -88,14 +81,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow3_SigkillAfterTmpFlushBeforeRename_ResumesAndPublishesUnderOriginalCommitOperation()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -130,14 +119,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow4_SigkillAfterRenameBeforeDbCommit_ReconcilesWithoutDeletingFileOrCreatingSecondArtifact()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -185,14 +170,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow1And4Recovery_AlwaysEnforceParentDirectorySyncBarrier()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         // 1. Crash Window 1 recovery: chunks.bin already exists on disk with 0 DB chunks.
         // EnsureFileCreatedDurableAsync MUST still fsync the parent directory instead of early-returning!
@@ -229,14 +210,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow5_SigkillAfterDbCommitBeforeReceipt_ReturnsOriginalArtifactOnCommitOperationQueryOrReplay()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -266,14 +243,10 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CrashWindow6_Ft18_CleanupAndLatePublisherRaceIsLinearizedByCasFenceWithNoDualWin()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -317,7 +290,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task LinuxDurableFilePublisherRenameNoReplaceNeverOverwritesExistingArtifact()
     {
         if (!OperatingSystem.IsLinux())
@@ -325,11 +298,7 @@ public sealed class ManagedSpectrumStorageCrashWindowTests
             return;
         }
 
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var publisher = sp.GetRequiredService<IDurableFilePublisher>();

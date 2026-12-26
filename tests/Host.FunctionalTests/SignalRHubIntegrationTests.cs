@@ -34,6 +34,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -106,15 +107,10 @@ public sealed class SignalRHubIntegrationTests : IAsyncLifetime
         Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task WebSocketSignalR_DeliversAcquisitionUpdatesSpectrumChunksAndGateChanges()
     {
-        var connectionString = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         var lockDir = Path.Combine(_tempDir, "locks");
         var storageRoot = Path.Combine(_tempDir, "storage");
         var udsPath = Path.Combine(_tempDir, "devicehost.sock");

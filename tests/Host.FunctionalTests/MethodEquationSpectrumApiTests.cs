@@ -7,10 +7,11 @@ using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Logging;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+public sealed class MethodEquationSpectrumKestrelTests
 {
     private const string ScratchSpectrumUrl = "/api/methods/equation-spectrum-preview";
     private const string BasicScratchRequest = """
@@ -139,11 +140,23 @@ public sealed partial class MethodApiTests
         Assert.Equal("SpectrumEquationPreviewRequestInvalid", (await tooMany.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
     }
 
-    [Fact]
+    private static async Task<HttpResponseMessage> PostScratchJsonAsync(HttpClient client, string body, bool chunked = false)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, ScratchSpectrumUrl);
+        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        if (chunked) request.Headers.TransferEncodingChunked = true;
+        return await client.SendAsync(request);
+    }
+}
+
+public sealed partial class MethodApiTests
+{
+    private const string ScratchSpectrumUrl = "/api/methods/equation-spectrum-preview";
+
+    [PostgresRequiredFact]
     public async Task ScratchSpectrumSupportsOnlyVerifiedFunctionsAndDoesNotChangeThePostgresDraft()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var config = WithProcessing(ProcessingScan(), new(ProcessingStep("Equation", Guid.NewGuid())));
@@ -301,13 +314,5 @@ public sealed partial class MethodApiTests
         using var numericMetaD = await afterClient.PostAsJsonAsync($"{MethodsUrl}/equation-preview",
             new { equation = new { kind = "Formula", text = "MetaD([Spectrum], 'start')", operands = Array.Empty<object>() }, values = Array.Empty<object>() });
         Assert.Equal("SyntaxUnavailable", (await numericMetaD.Content.ReadFromJsonAsync<JsonObject>())!["diagnostic"]!["code"]!.GetValue<string>());
-    }
-
-    private static async Task<HttpResponseMessage> PostScratchJsonAsync(HttpClient client, string body, bool chunked = false)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, ScratchSpectrumUrl);
-        request.Content = new StringContent(body, Encoding.UTF8, "application/json");
-        if (chunked) request.Headers.TransferEncodingChunked = true;
-        return await client.SendAsync(request);
     }
 }

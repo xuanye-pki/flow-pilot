@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -281,12 +282,10 @@ public sealed partial class MethodApiTests
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FirstSaveKeepsAnInvalidScanDraftEditableButDoesNotMakeItPublishable()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var parameters = ValidParameters();
@@ -306,16 +305,14 @@ public sealed partial class MethodApiTests
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("ScanningQuant", """{"acquisition":{"startWavelengthNm":201.25,"endWavelengthNm":500.75,"intervalNm":0.25,"speedNmPerMin":257.125},"analyticalWavelengthNm":260.15}""")]
     [InlineData("WavelengthProgram", """{"wavelengths":[{"id":"256cd25f-691e-46f0-a445-d811f32aac94","wavelengthNm":320.15},{"id":"32600665-b912-4adf-a1f7-d94033218b29","wavelengthNm":260.125}]}""")]
     [InlineData("TimeDrive", """{"wavelengthNm":340.125,"durationSeconds":600.5,"intervalSeconds":10.25,"responseSeconds":0.375}""")]
     [InlineData("ThermalDenaturation", """{"wavelengthNm":260.225,"ramp":[{"id":"256cd25f-691e-46f0-a445-d811f32aac94","targetTemperatureC":45.625,"rampRateCPerMin":0.325,"holdSeconds":null},{"id":"32600665-b912-4adf-a1f7-d94033218b29","targetTemperatureC":93.125,"rampRateCPerMin":1.25,"holdSeconds":30.625}]}""")]
     public async Task OfflineConfigurationRoundTripsItsOwnShapeWithoutBecomingAnExecutableScan(string methodType, string fields)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var configuration = JsonNode.Parse(fields)!.AsObject();
@@ -343,12 +340,10 @@ public sealed partial class MethodApiTests
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(RevisionsUrl))!);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task TypedNonScanConfigurationPreservesStableOrderButCannotPublishAsScan()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var at280 = Guid.NewGuid();
@@ -408,14 +403,12 @@ public sealed partial class MethodApiTests
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("Lambda 365+", 5, 5)]
     [InlineData("Lambda 365", 5, 5)]
     public async Task ReferenceScanSettingsSurviveReloadWithoutBecomingExecutable(string model, int speeds, int slits)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var caps = (await client.GetFromJsonAsync<JsonObject>(
@@ -476,11 +469,10 @@ public sealed partial class MethodApiTests
         Assert.Empty(await fixture.ReadDraftVersionsAsync(methodId));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task EnergyPublicationKeepsNativeRevisionWithoutProjectingScanParameters()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         using var created = await client.PostAsJsonAsync(MethodsUrl, new
@@ -518,15 +510,10 @@ public sealed partial class MethodApiTests
         Assert.Equal("MpWavelengthScan", (await restored.Content.ReadFromJsonAsync<JsonObject>())!["acquisitionType"]!.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CapabilitiesEndpointReturnsLambda35PeakSpeedsSlitsAndBounds()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -538,15 +525,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(340, caps["defaultLampSwitchWavelengthNm"]!.GetValue<int>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CreateListSearchSaveDraftAndRejectStaleAndInvalidDrafts()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var clientA = fixture.CreateClient();
         using var clientB = fixture.CreateClient();
@@ -630,12 +612,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(780, reopened["configuration"]!["acquisition"]!["startWavelengthNm"]!.GetValue<double>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task VersionUpgradeKeepsOriginalFirstSaveReceiptEvenWhenOldInputIsNowRejected()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         var methodId = Guid.NewGuid();
         var requestId = Guid.NewGuid();
         const string name = "Accepted by the 0023 draft rules";
@@ -704,12 +684,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(beforeHistory, Assert.Single(await fixture.ReadDraftVersionsAsync(methodId)));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ScanValidationAndVersionedDraftSavesUseTheSameFieldRules()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString, oneConnection: true);
         using var client = fixture.CreateClient();
         const string name = "B2 precision scan";
@@ -797,15 +775,10 @@ public sealed partial class MethodApiTests
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ValidationReportsFieldLevelIssuesAndSingleLampSwitchPointInactiveState()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -858,16 +831,14 @@ public sealed partial class MethodApiTests
         Assert.True(savedVal["isValid"]!.GetValue<bool>());
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("mixed", "verified-primary-id", true)]
     [InlineData("display-only", null, false)]
     [InlineData("blank", null, false)]
     [InlineData("anonymous-claims", null, true)]
     public async Task PublishTakesProvenanceOnlyFromTheFirstAuthenticatedIdentity(string scenario, string? expected, bool allowed)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         using var create = await client.PostAsJsonAsync(MethodsUrl,
@@ -891,12 +862,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(expected, revision["publication"]!["publishedBy"]?.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishRollsBackRevisionAndPointerWhenReceiptInsertFails()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         using var create = await client.PostAsJsonAsync(MethodsUrl,
@@ -934,15 +903,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(v2["revisionId"]!.GetValue<Guid>(), recovered["latestPublishedRevision"]!["revisionId"]!.GetValue<Guid>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ExplicitPublishProducesImmutableV1AndV2AndRejectsStaleOrInvalidPublish()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -1082,15 +1046,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(2, detail["revisions"]!.AsArray().Count);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ConcurrentSessionsConflictOnSaveAndPublishAndSaveAsNewDraftPreservesOriginal()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var sessionA = fixture.CreateClient();
         using var sessionB = fixture.CreateClient();
@@ -1195,15 +1154,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(2, listAfter.Count);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MethodLibraryPersistsNestedFoldersAndMovesMethodsWithoutChangingPublishedRevisions()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         const string foldersUrl = MethodsUrl + "/folders";
@@ -1513,11 +1467,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task C5CloneRejectsStaleSourcesAndFirstSaveReplaysWithoutDuplicatingTheMethodOrStagedFolder()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var config = MethodTestBody.Scan(ValidParameters());
@@ -1575,11 +1528,10 @@ public sealed partial class MethodApiTests
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task C5SaveAsCanUseAnOlderVerifiedBaseAndRollsBackAnAlreadyInsertedFolderOnFailure()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var config = MethodTestBody.Scan(ValidParameters());
@@ -1620,14 +1572,13 @@ public sealed partial class MethodApiTests
         Assert.Single((await client.GetFromJsonAsync<JsonArray>(MethodsUrl + "/folders"))!);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("Lambda 35 Peak")]
     [InlineData("Lambda 365")]
     [InlineData("Lambda 365+")]
     public async Task DiscreteProgramValidatesRowsAndPersistsOrderAndExactPrecision(string model)
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var firstId = Guid.NewGuid();
@@ -1666,11 +1617,10 @@ public sealed partial class MethodApiTests
         Assert.Equal(HttpStatusCode.Created, publish.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DiscreteProgramKeepsLegacyPrecisionAndRejectsAmbiguousCompanions()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         const decimal exactValue = 260.1234567890123456789m;

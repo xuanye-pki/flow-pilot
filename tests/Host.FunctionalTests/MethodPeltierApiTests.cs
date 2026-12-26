@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -22,11 +23,10 @@ public sealed partial class MethodApiTests
             .Select(issue => issue!["field"]!.GetValue<string>()).ToArray();
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PtckUsesFrozenModelMatrixAndCoupledHolderButCannotBePublished()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         foreach (var (model, kind) in new[] { ("Lambda 365+", "PTCK"), ("Lambda 365", "PTCK") })
@@ -105,7 +105,7 @@ public sealed partial class MethodApiTests
         Assert.Equal(-5m, (decimal?)reopened["peltier"]?["ptck"]?["correction"]?["rateCPerMin"]);
     }
 
-    [Fact]
+    [FolderDeleteAcceptanceFact]
     public async Task RemovedModelCannotConfigureRoutineTemperature()
     {
         await using var fixture = await MethodApiFixture.StartAsync(GuardedFolderDeleteTestConnection());

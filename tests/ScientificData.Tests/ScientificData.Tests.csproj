@@ -5,6 +5,7 @@
     <PackageReference Include="Npgsql" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../TestSupport/PostgresRequiredAttributes.cs" Link="PostgresRequiredAttributes.cs" />
     <Compile Include="../Host.FunctionalTests/TestVerifiedWindowsDurabilityProbe.cs" Link="TestVerifiedWindowsDurabilityProbe.cs" />
     <ProjectReference Include="../../src/Modules/FlowPilot.Modules.ScientificData/FlowPilot.Modules.ScientificData.csproj" />
     <ProjectReference Include="../ScientificData.CrashHarness/ScientificData.CrashHarness.csproj" ReferenceOutputAssembly="false" />

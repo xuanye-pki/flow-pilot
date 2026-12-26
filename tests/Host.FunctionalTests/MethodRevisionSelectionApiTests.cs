@@ -27,6 +27,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
@@ -38,15 +39,10 @@ public sealed class MethodRevisionSelectionApiTests
     private const string RevisionsUrl = "/api/methods/revisions";
     private const string AcquisitionsUrl = "/api/acquisitions";
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishedRevisionsListIncludesAllNineParametersUnitsAndRejectsUnknownOrDraftIds()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodRevisionFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -304,15 +300,10 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Empty(legacyCheck["compatibilityIssues"]!.AsArray());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task StartAcquisitionRejectsUnknownOrDraftMethodRevisionWithZeroAcquisitionsAndZeroPhysicalCommands()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await FullServerFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -449,15 +440,10 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(0, fixture.Gateway.DispatchCount);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ArchivedMethodRejectsFreshStartButReturnsPreviouslyAcceptedStandaloneReceipt()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await FullServerFixture.StartAsync(connectionString, includeWorkflow: true, libraryAdministrator: true);
         using var client = fixture.CreateClient();
         using var create = await client.PostAsJsonAsync(MethodsUrl, new
@@ -517,15 +503,10 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(1, fixture.Gateway.DispatchCount);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MethodCheckRejectsUnknownOrDraftRevisionsAndPinsV1AfterV2Published()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await FullServerFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
 
@@ -591,15 +572,10 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal("A", checkV1["revision"]!["resultUnit"]!.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task MethodCheckReportsIncompatibleInstrumentModelAndDisconnectedReadinessBlockingReasons()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            return;
-        }
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         // 1. Incompatible model
         await using (var incompatFixture = await FullServerFixture.StartAsync(
             connectionString,
@@ -674,17 +650,6 @@ public sealed class MethodRevisionSelectionApiTests
         Assert.Equal(0, await fixture.CountRowsAsync("measurement.acquisitions"));
         Assert.Equal(0, await fixture.CountRowsAsync("instruments.instrument_operations"));
         Assert.Equal(0, fixture.Gateway.DispatchCount);
-    }
-
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
-            {
-                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
-            }
-        }
     }
 
     private sealed class PostgresB4FactAttribute : FactAttribute

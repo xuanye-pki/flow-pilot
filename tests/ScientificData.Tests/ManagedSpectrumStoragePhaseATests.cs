@@ -1,5 +1,6 @@
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.ScientificData;
 
@@ -7,14 +8,10 @@ namespace FlowPilot.Tests.ScientificData;
 [Trait("RequiresPostgres", "true")]
 public sealed class ManagedSpectrumStoragePhaseATests
 {
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -47,14 +44,10 @@ public sealed class ManagedSpectrumStoragePhaseATests
         Assert.Equal(first.Ack, replay.Ack);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DuplicateChunkSameKeyDifferentContentQuarantinesConflictWithoutAck()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -80,14 +73,10 @@ public sealed class ManagedSpectrumStoragePhaseATests
         Assert.Equal(2 * 16, new FileInfo(chunksBinPath).Length);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task OutOfOrderAndConcurrentWritesNeverOverwriteCommittedChunkBytes()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -122,15 +111,11 @@ public sealed class ManagedSpectrumStoragePhaseATests
         Assert.Equal(ack0.Ack!.ByteOffset + ack0.Ack.ByteLength, ack1.ByteOffset);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FrozenDatePartitionDoesNotChangeAcrossMonthBoundaryRetries()
     {
         var endOfNov = new DateTimeOffset(2026, 11, 30, 23, 59, 50, TimeSpan.Zero);
-        using var host = await ManagedStorageTestHost.TryCreateAsync(endOfNov);
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync(endOfNov);
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
