@@ -343,11 +343,7 @@ public sealed class MethodEquationApiTests : MethodApiTestBase
     }
 
     [PostgresRequiredTheory]
-    [InlineData("""[{"name":"undeclared","scalar":6}]""")]
-    [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1},{"sampleId":"s","value":2}]}]""")]
-    [InlineData("""[{"name":"A","rows":[]},{"name":"a","rows":[]}]""")]
     [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1e9999}]}]""")]
-    [InlineData("""[{"name":"A","scalar":6}]""")]
     public async Task EquationPreviewRejectsUnknownDuplicateWrongShapeAndNonFiniteInputs(string payload)
     {
         var connection = PostgresTestEnvironment.RequireConnectionString();

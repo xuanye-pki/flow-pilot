@@ -87,7 +87,7 @@ internal static class MethodEquationPreviewEndpoints
         Results.Json(new ApiErrorResponse("SpectrumEquationPreviewTooLarge", "The test spectrum request exceeds 256 KiB."),
             statusCode: StatusCodes.Status413PayloadTooLarge);
 
-    private static IResult Calculate(EquationPreviewRequest request, [FromServices] IMethodEquationPreview equationPreview)
+    internal static IResult Calculate(EquationPreviewRequest request, [FromServices] IMethodEquationPreview equationPreview)
     {
         if (request.Equation is not { } definition || !definition.IsWellFormed() ||
             request.Values is null || request.Values.Count > MethodEquationDefinition.MaxOperands)
