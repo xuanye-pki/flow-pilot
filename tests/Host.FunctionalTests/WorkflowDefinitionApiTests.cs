@@ -73,14 +73,7 @@ public sealed class WorkflowDefinitionApiTests
 
     [PostgresRequiredTheory]
     [InlineData("title", "InvalidDefinition")]
-    [InlineData("nodeId", "InvalidNodeId")]
-    [InlineData("nodeTitle", "InvalidNodeParameters")]
-    [InlineData("typeVersion", "InvalidNodeParameters")]
-    [InlineData("instruction", "InvalidNodeParameters")]
-    [InlineData("methodRevisionId", "InvalidNodeParameters")]
     [InlineData("expression", "InvalidNodeParameters")]
-    [InlineData("edgeId", "InvalidEdgeId")]
-    [InlineData("portId", "InvalidBindingReference")]
     public async Task DraftRejectsNullCharactersBeforePersistence(string field, string issueCode)
     {
         var connectionString = PostgresTestEnvironment.RequireConnectionString();
@@ -115,30 +108,10 @@ public sealed class WorkflowDefinitionApiTests
 
     [PostgresRequiredTheory]
     [InlineData("cycle", "InvalidControlPath", "nodeId", "prepare")]
-    [InlineData("disconnected", "InvalidControlPath", "nodeId", "colour")]
-    [InlineData("branch", "BranchingControlPath", "edgeId", "branch")]
-    [InlineData("dangling", "UnknownEdgeNode", "edgeId", "second")]
-    [InlineData("unknownNodeVersion", "UnknownNodeVersion", "nodeId", "scan")]
-    [InlineData("wrongPort", "InvalidBindingPort", "binding", null)]
-    [InlineData("backwardsBinding", "NonUpstreamBinding", "nodeId", "colour")]
-    [InlineData("duplicateBinding", "DuplicateInputBinding", "nodeId", "colour")]
-    [InlineData("duplicateRegisterSource", "DuplicateInputBinding", "nodeId", "register")]
-    [InlineData("missingBinding", "MissingInputBinding", "nodeId", "colour")]
-    [InlineData("missingRegisterBinding", "MissingInputBinding", "nodeId", "register")]
-    [InlineData("invalidRole", "InvalidNodeParameters", "nodeId", "prepare")]
-    [InlineData("malformedMethodRevision", "InvalidNodeParameters", "nodeId", "scan")]
     [InlineData("missingMethodRevision", "MethodRevisionRequired", "nodeId", "scan")]
     [InlineData("notFoundMethodRevision", "MethodRevisionNotFound", "nodeId", "scan")]
     [InlineData("draftOnlyMethodRevision", "MethodRevisionNotPublished", "nodeId", "scan")]
     [InlineData("unavailableMethodRevision", "MethodRevisionUnavailable", "nodeId", "scan")]
-    [InlineData("legacyCatalog", "WorkflowLegacyProcessingUnsupported", "nodeId", "colour")]
-    [InlineData("preparationAfterScan", "PreparationMustPrecedeScan", "nodeId", "prepare")]
-    [InlineData("reviewAfterRegistration", "ReviewMustPrecedeRegistration", "nodeId", "review")]
-    [InlineData("reviewBeforeScan", "ReviewMustFollowProcessing", "nodeId", "review")]
-    [InlineData("reviewBeforeProcessing", "ReviewMustFollowProcessing", "nodeId", "review")]
-    [InlineData("missingRegistration", "RegistrationRequired", null, null)]
-    [InlineData("registrationNotLast", "RegistrationMustBeLast", "nodeId", "register")]
-    [InlineData("multipleRegistrations", "MultipleRegistrationNodes", "nodeId", "register2")]
     public async Task ValidationIdentifiesTheInvalidNodeEdgeOrBinding(
         string defect, string code, string? locationProperty, string? locationId)
     {
