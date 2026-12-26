@@ -277,7 +277,7 @@ export default [
   // L1 (error): architectural dependency boundaries for production source files.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}'],
     rules: {
       'boundaries/dependencies': L1_BOUNDARIES_RULE,
     },

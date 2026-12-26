@@ -27,7 +27,6 @@
     "erasableSyntaxOnly": true
   },
   "include": [
-    "src",
-    ".storybook/preview.tsx"
+    "src"
   ]
 }
