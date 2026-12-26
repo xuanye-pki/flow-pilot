@@ -33,11 +33,29 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
     private int _responseSequence;
     private DateTimeOffset _lastActivityUtc;
     private int _disposed;
+    private int _closing;
 
     public string ConnectionId { get; } = Guid.NewGuid().ToString("N");
     public IPAddress RemoteAddress { get; }
-    public bool IsConnected => Volatile.Read(ref _disposed) == 0 && _tcpClient.Connected;
+    public bool IsConnected =>
+        Volatile.Read(ref _disposed) == 0 &&
+        Volatile.Read(ref _closing) == 0 &&
+        _tcpClient.Connected &&
+        !IsPeerClosed();
     public CancellationToken SessionToken => _sessionCts.Token;
+
+    private bool IsPeerClosed()
+    {
+        try
+        {
+            var socket = _tcpClient.Client;
+            return socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0;
+        }
+        catch
+        {
+            return true;
+        }
+    }
 
     internal sealed record OutboundItem(
         PhoenixFrame Frame,
@@ -89,6 +107,12 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
             return;
         }
 
+        if (disconnectAfterSend)
+        {
+            // Release the primary slot before the client can observe Logout and reconnect on loopback.
+            Interlocked.Exchange(ref _closing, 1);
+        }
+
         _outboundChannel.Writer.TryWrite(new OutboundItem(frame, corruptCrc, delayBeforeSend, cancellationToken, disconnectAfterSend));
     }
 
@@ -100,6 +124,8 @@ internal sealed class PhoenixConnectionSession : IAsyncDisposable
 
     public void ForceDisconnect()
     {
+        Interlocked.Exchange(ref _closing, 1);
+
         try
         {
             _sessionCts.Cancel();
