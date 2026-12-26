@@ -34,6 +34,28 @@ PARALLEL_GROUPS = (
 REQUIRED_GROUPS = EXCLUSIVE_GROUPS + PARALLEL_GROUPS
 
 
+def verify_backend(results_dir):
+    total = 0
+    for report in results_dir.rglob("*.trx"):
+        root = ET.parse(report).getroot()
+        counters = root.find("./{*}ResultSummary/{*}Counters")
+        results = root.findall("./{*}Results/{*}UnitTestResult")
+        # VSTest can reuse a testId for distinct xUnit theory rows.
+        if any(result.get("outcome") != "Passed" for result in results):
+            raise ValueError(f"Unsuccessful backend tests in {report.name}")
+        count = len(results)
+        if counters is None or not count or any(
+            counters.get(key) != str(value)
+            for key, value in {"total": count, "passed": count, "executed": count,
+                               "notExecuted": 0, "failed": 0}.items()
+        ):
+            raise ValueError(f"Unexpected backend counters in {report.name}")
+        total += count
+    if not total:
+        raise ValueError("No backend tests executed")
+    print(f"Backend: {total} passed, 0 skipped, 0 failed")
+
+
 def verify(results_dir, expected=REQUIRED_TESTS, *, fail_on_any_unsuccessful=True, require_groups=False, required_groups=REQUIRED_GROUPS):
     observed = {}
     seen_in_file = set()

@@ -18,6 +18,7 @@ from check_postgres_results import (
     SPECTRAL_PREVIEW_TEST,
     STARTUP_TEST,
     verify,
+    verify_backend,
 )
 
 
@@ -177,6 +178,66 @@ class PostgresResultTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, r"remaining/scidata"):
                 verify(results, require_groups=True)
 
+    def test_backend_rejects_missing_or_unsuccessful_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            with self.assertRaises(ValueError):
+                verify_backend(results)
+            for outcome in ("Passed", "NotExecuted", "Failed"):
+                write_trx(results, {("BackendTests", "Check"): outcome})
+                report = results / "test.trx"
+                root = ET.parse(report).getroot()
+                summary = ET.SubElement(root, "ResultSummary")
+                counters = ET.SubElement(summary, "Counters", total="1", executed="1",
+                                         passed="1", failed="0", notExecuted="0")
+                ET.ElementTree(root).write(report)
+                if outcome == "Passed":
+                    verify_backend(results)
+                    counters.set("notExecuted", "1")
+                    ET.ElementTree(root).write(report)
+                with self.assertRaises(ValueError):
+                    verify_backend(results)
+
+    def test_database_attributes_and_environment_require_traits(self):
+        tests = Path(__file__).resolve().parents[1] / "tests"
+        attribute = r"\[\s*(?:PostgresRequired|PostgresAcceptance|DisposableSpectralPreviewDatabase|FolderDeleteAcceptance)(?:Fact|Theory)\b"
+        trait = r'Trait\s*\(\s*"RequiresPostgres"\s*,\s*"true"\s*\)'
+        helpers = {"PostgresRequiredAttributes.cs", "MethodApiTestBase.cs", "ManagedSpectrumStorageTestFixture.cs"}
+        classes = {}
+        for path in sorted(tests.rglob("*.cs")):
+            if {"bin", "obj"} & set(path.parts):
+                continue
+            source = path.read_text(encoding="utf-8-sig")
+            if not re.search(attribute + "|FLOWPILOT_TEST_POSTGRES|" + trait, source):
+                continue
+            declarations = list(re.finditer(r"^public (?:sealed |abstract |partial )*class (\w+)", source, re.M))
+            if path.name in helpers and not re.search(attribute, source):
+                continue
+            self.assertTrue(declarations, str(path))
+            start = 0
+            for index, declaration in enumerate(declarations):
+                end = len(source)
+                if index + 1 < len(declarations):
+                    limit = declarations[index + 1].start()
+                    end = max(source.rfind("}", declaration.end(), limit),
+                              source.rfind(";", declaration.end(), limit)) + 1
+                part = source[start:end]
+                if re.search(attribute + "|FLOWPILOT_TEST_POSTGRES|" + trait, part):
+                    classes.setdefault((path.parent, declaration[1]), []).append((path, part))
+                start = end
+        for (project, name), parts in classes.items():
+            headers = "\n".join(source.split("class " + name, 1)[0].rsplit("}", 1)[-1] for _, source in parts)
+            class_trait = re.search(trait, headers)
+            if project.name == "Host.FunctionalTests":
+                self.assertTrue(class_trait or any(re.search(trait, part) for _, part in parts), name)
+                self.assertEqual(len(re.findall(r'Trait\s*\(\s*"PostgresIsolation"', headers)), 1, name)
+            for path, source in parts:
+                if "FLOWPILOT_TEST_POSTGRES" in source:
+                    self.assertTrue(class_trait or re.search(attribute, source), str(path))
+                for match in re.finditer(attribute, source):
+                    prefix = source[:match.start()].rsplit("}", 1)[-1]
+                    self.assertTrue(class_trait or re.search(trait, prefix), f"{path}:{source.count(chr(10), 0, match.start()) + 1}")
+
     def test_host_postgres_classes_have_valid_isolation_traits_and_collections(self):
         host_dir = Path(__file__).resolve().parent.parent / "tests" / "Host.FunctionalTests"
         allowed_groups = {"Exclusive", "Isolated", "WorkflowManagedSpectra"}
@@ -185,7 +246,9 @@ class PostgresResultTests(unittest.TestCase):
             text = cs_file.read_text(encoding="utf-8")
             if 'Trait("RequiresPostgres", "true")' not in text:
                 continue
-            class_match = re.search(r"public sealed(?: partial)? class (\w+)", text)
+            class_match = re.search(r'public sealed(?: partial)? class (\w+)(?:\([^\n]*\))?(?:\s*:\s*[^\n]+)?\s*\{', text)
+            if cs_file.name == "MethodEquationSpectrumApiTests.cs":
+                class_match = re.search(r"public sealed class (MethodEquationSpectrumApiTests)", text)
             self.assertIsNotNone(class_match, f"Could not find class declaration in {cs_file.name}")
             cls_name = class_match.group(1)
             groups = re.findall(r'\[Trait\("PostgresIsolation",\s*"([^"]+)"\)\]', text)

@@ -71,6 +71,8 @@ jobs:
       - run: dotnet restore FlowPilot.sln
       - run: dotnet build FlowPilot.sln --no-restore
       - run: dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true' --logger trx --results-directory TestResults/backend
+      - name: Require all backend tests to pass without skips
+        run: python -B -c "from pathlib import Path; from scripts.check_postgres_results import verify_backend; verify_backend(Path('TestResults/backend'))"
       - name: Upload backend test results
         if: always()
         uses: actions/upload-artifact@v6
