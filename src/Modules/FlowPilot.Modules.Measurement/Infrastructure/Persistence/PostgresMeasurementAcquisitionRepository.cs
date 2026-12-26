@@ -266,6 +266,24 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
         string? failureReason,
         CancellationToken ct = default)
     {
+        // Preserve acquisition_requests -> acquisitions lock order to match LockRequestByIdempotencyKeyAsync
+        // and MarkArmedAsync and avoid deadlocks. Callers must roll back the transaction when this returns false
+        // so the request update is undone atomically.
+        await connection.ExecuteAsync(
+            new CommandDefinition(
+                """
+                UPDATE measurement.acquisition_requests
+                SET state = @FinalState, version = version + 1, updated_at_utc = now()
+                WHERE request_id = @RequestId;
+                """,
+                new
+                {
+                    RequestId = requestId,
+                    FinalState = finalState.ToString(),
+                },
+                transaction,
+                cancellationToken: ct)).ConfigureAwait(false);
+
         var acquisitionRows = await connection.ExecuteAsync(
             new CommandDefinition(
                 """
@@ -293,26 +311,6 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
                 transaction,
                 cancellationToken: ct)).ConfigureAwait(false);
 
-        if (acquisitionRows == 0)
-        {
-            return false;
-        }
-
-        await connection.ExecuteAsync(
-            new CommandDefinition(
-                """
-                UPDATE measurement.acquisition_requests
-                SET state = @FinalState, version = version + 1, updated_at_utc = now()
-                WHERE request_id = @RequestId;
-                """,
-                new
-                {
-                    RequestId = requestId,
-                    FinalState = finalState.ToString(),
-                },
-                transaction,
-                cancellationToken: ct)).ConfigureAwait(false);
-
-        return true;
+        return acquisitionRows > 0;
     }
 }

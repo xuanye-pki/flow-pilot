@@ -83,6 +83,10 @@ internal interface IMeasurementAcquisitionRepository
         AcquisitionState targetState,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Updates <c>acquisition_requests</c> then <c>acquisitions</c> using optimistic concurrency on <paramref name="expectedVersion"/>.
+    /// Returns <see langword="false"/> on a version CAS conflict; the caller must roll back the transaction to undo the request update.
+    /// </summary>
     Task<bool> SettleAsync(
         Guid requestId,
         Guid acquisitionId,
