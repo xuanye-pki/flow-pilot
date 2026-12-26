@@ -8,6 +8,7 @@ export default mergeConfig(viteConfig, defineConfig({
     // default 13=168.3s (17 timeouts). On CI ubuntu-latest: 3=110s (web 154s) vs 4=142s (web 197s).
     // Keep 3 to avoid contention timeouts locally and worker thrashing on CI runners.
     maxWorkers: 3,
+    pool: 'threads',
     css: false,
     projects: [
       {
