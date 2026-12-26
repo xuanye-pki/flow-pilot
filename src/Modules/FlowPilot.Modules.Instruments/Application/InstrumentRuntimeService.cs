@@ -77,7 +77,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -221,7 +221,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -249,7 +249,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch (DuplicateInstrumentOperationException)
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             return new ArmOperationResult(
                 ArmOperationStatus.IdempotencyConflict,
                 null,
@@ -258,7 +258,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -274,7 +274,19 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         ArgumentNullException.ThrowIfNull(request);
 
         await using var tx = _unitOfWork.Enlist(connection, transaction);
-        return await TryArmOperationCoreAsync(tx, request, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await TryArmOperationCoreAsync(tx, request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DuplicateInstrumentOperationException)
+        {
+            // Caller owns the enlisted transaction (ADR-0008); return conflict without rolling it back.
+            return new ArmOperationResult(
+                ArmOperationStatus.IdempotencyConflict,
+                null,
+                null,
+                "Operation idempotency key conflicted with an existing operation.");
+        }
     }
 
     private static async Task<ArmOperationResult> TryArmOperationCoreAsync(
@@ -416,7 +428,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -514,7 +526,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -541,7 +553,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -566,7 +578,7 @@ internal sealed class InstrumentRuntimeService : IInstrumentRuntimeService
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }

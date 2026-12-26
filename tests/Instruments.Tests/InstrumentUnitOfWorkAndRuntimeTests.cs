@@ -154,19 +154,38 @@ public sealed class InstrumentUnitOfWorkAndRuntimeTests
     }
 
     [Fact]
-    public async Task TryArmOperationInTransactionAsync_WhenDuplicateOperation_PropagatesExceptionToOwner()
+    public async Task TryArmOperationInTransactionAsync_WhenDuplicateOperation_ReturnsIdempotencyConflictWithoutTouchingBorrowedTx()
     {
         var harness = new RuntimeHarness();
         harness.Store.ThrowDuplicateOnInsert = true;
         var conn = new FakeDbConnection();
         var borrowedTx = new FakeDbTransaction(conn);
 
-        await Assert.ThrowsAsync<DuplicateInstrumentOperationException>(
-            () => harness.Service.TryArmOperationInTransactionAsync(conn, borrowedTx, CreateArmRequest()));
+        var result = await harness.Service.TryArmOperationInTransactionAsync(conn, borrowedTx, CreateArmRequest());
 
+        Assert.Equal(ArmOperationStatus.IdempotencyConflict, result.Status);
+        Assert.Null(result.Operation);
         Assert.Equal(0, borrowedTx.CommitCount);
         Assert.Equal(0, borrowedTx.RollbackCount);
         Assert.Equal(0, borrowedTx.DisposeCount);
+    }
+
+    [Fact]
+    public async Task TryArmOperationAsync_WhenDuplicateOperationAndCallerTokenCanceled_RollsBackWithCancellationTokenNone()
+    {
+        var harness = new RuntimeHarness();
+        harness.Store.ThrowDuplicateOnInsert = true;
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var result = await harness.Service.TryArmOperationAsync(CreateArmRequest(), cts.Token);
+
+        Assert.Equal(ArmOperationStatus.IdempotencyConflict, result.Status);
+        var tx = Assert.Single(harness.UnitOfWork.OwnedTransactions);
+        Assert.Equal(0, tx.CommitCount);
+        Assert.Equal(1, tx.RollbackCount);
+        var rollbackToken = Assert.Single(tx.RollbackTokens);
+        Assert.False(rollbackToken.CanBeCanceled);
     }
 
     [Fact]
@@ -438,6 +457,8 @@ public sealed class InstrumentUnitOfWorkAndRuntimeTests
             return Task.CompletedTask;
         }
 
+        public List<CancellationToken> RollbackTokens { get; } = [];
+
         public Task RollbackAsync(CancellationToken cancellationToken = default)
         {
             if (!isOwner)
@@ -446,6 +467,7 @@ public sealed class InstrumentUnitOfWorkAndRuntimeTests
             }
 
             RollbackCount++;
+            RollbackTokens.Add(cancellationToken);
             trace.Add("tx.rollback");
             return Task.CompletedTask;
         }

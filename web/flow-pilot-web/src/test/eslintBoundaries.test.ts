@@ -234,8 +234,9 @@ describe('ESLint L2 HTTP, SignalR, fetch, and generated schema rules', () => {
     for (const allowedFile of [
       'src/features/methods/api/methodContractApi.ts',
       'src/features/methods/api/methodContractTypes.ts',
-      'src/app/contractApi.ts',
-      'src/shared/contractTypes.ts',
+      'src/features/instruments/instrumentApi.ts',
+      'src/features/measurement/acquisitionTypes.ts',
+      'src/features/workflows/workflowTypes.ts',
       'src/infrastructure/http/clientProbe.ts',
     ]) {
       const errors = await lintRuleErrors(
@@ -245,6 +246,22 @@ describe('ESLint L2 HTTP, SignalR, fetch, and generated schema rules', () => {
         l2Rules,
       );
       expect(errors, `${allowedFile} should be allowed to import generated schema`).toEqual([]);
+    }
+
+    for (const forbiddenTypesFile of [
+      'src/features/methods/components/FakeTypes.ts',
+      'src/features/measurement/hooks/BadTypes.ts',
+      'src/features/methods/domain/BadTypes.ts',
+      'src/app/contractApi.ts',
+      'src/shared/contractTypes.ts',
+    ]) {
+      const errors = await lintRuleErrors(
+        eslint,
+        forbiddenTypesFile,
+        "import type { components } from '../../../infrastructure/http/generated/schema';\nexport type P = components['schemas'];",
+        l2Rules,
+      );
+      expect(errors.length, `${forbiddenTypesFile} should NOT bypass L2 generated-schema ban`).toBeGreaterThan(0);
     }
 
     const realtimeAllowed = await lintRuleErrors(
@@ -324,5 +341,15 @@ describe('ESLint L3 store and browser storage rules', () => {
       l3StorageRules,
     );
     expect(allowed).toEqual([]);
+  });
+
+  it('rejects conditional hook calls via react-hooks/rules-of-hooks at error severity', async () => {
+    const errors = await lintRuleErrors(
+      eslint,
+      'src/features/measurement/BadHookComponent.tsx',
+      "import { useState } from 'react';\nexport function BadHookComponent({ ok }: { ok: boolean }) {\n  if (ok) { const [v] = useState(0); return <div>{v}</div>; }\n  return null;\n}",
+      ['react-hooks/rules-of-hooks'],
+    );
+    expect(errors.length).toBeGreaterThan(0);
   });
 });

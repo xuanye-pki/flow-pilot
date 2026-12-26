@@ -185,6 +185,29 @@ public sealed class MeasurementAcquisitionTransactionTests
     }
 
     [Fact]
+    public async Task StartAcquisition_WhenInstrumentArmReturnsIdempotencyConflict_RollsBackWithNoneTokenAndReturnsConflict()
+    {
+        var harness = new Harness
+        {
+            InstrumentPort =
+            {
+                ArmResult = new ArmInstrumentOperationOutcome(PortArmStatus.IdempotencyConflict, 1, 0, "Duplicate op."),
+            },
+        };
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var result = await harness.Service.StartAcquisitionAsync(CreateValidRequest("idem-arm-conflict-1"), cts.Token);
+
+        Assert.Equal(StartAcquisitionStatus.IdempotencyConflict, result.Status);
+        Assert.Null(result.Acquisition);
+        var tx = Assert.Single(harness.UnitOfWork.Transactions);
+        Assert.Equal(0, tx.CommitCount);
+        Assert.Equal(1, tx.RollbackCount);
+        Assert.False(Assert.Single(tx.RollbackTokens).CanBeCanceled);
+    }
+
+    [Fact]
     public async Task StartAcquisition_WhenArmThrows_RollsBackAndRethrowsWithoutSignal()
     {
         var harness = new Harness
@@ -528,9 +551,12 @@ public sealed class MeasurementAcquisitionTransactionTests
             return Task.CompletedTask;
         }
 
+        public List<CancellationToken> RollbackTokens { get; } = [];
+
         public Task RollbackAsync(CancellationToken ct = default)
         {
             RollbackCount++;
+            RollbackTokens.Add(ct);
             _trace.Add("tx.rollback");
             return Task.CompletedTask;
         }

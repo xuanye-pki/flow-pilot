@@ -205,7 +205,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
 
             if (armOutcome.Status != PortArmStatus.Armed)
             {
-                await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
                 return new StartAcquisitionResult(
                     AcquisitionStateMachine.MapArmFailureStatus(armOutcome.Status),
                     null,
@@ -230,7 +230,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch (DuplicateAcquisitionRequestException)
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             // Concurrent idempotency race: re-read winning request.
             var existing = await GetAcquisitionByIdempotencyKeyAsync(idempotencyKey, cancellationToken).ConfigureAwait(false);
             if (existing is not null &&
@@ -247,7 +247,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -921,7 +921,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -945,7 +945,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -972,7 +972,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -1012,7 +1012,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }

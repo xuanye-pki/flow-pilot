@@ -56,6 +56,7 @@ internal sealed class InstrumentAcquisitionPortAdapter(
             ArmOperationStatus.InstrumentBusy => PortArmStatus.InstrumentBusy,
             ArmOperationStatus.UnknownOperationBlocking => PortArmStatus.UnknownOperationBlocking,
             ArmOperationStatus.InstrumentNotFound => PortArmStatus.InstrumentNotFound,
+            ArmOperationStatus.IdempotencyConflict => PortArmStatus.IdempotencyConflict,
             _ => PortArmStatus.GateClosed,
         };
 

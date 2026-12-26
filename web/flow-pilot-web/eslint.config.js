@@ -270,7 +270,7 @@ export default [
       ],
     },
     rules: {
-      'react-hooks/rules-of-hooks': 'warn',
+      'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
     },
   },
@@ -318,10 +318,18 @@ export default [
       'no-restricted-globals': ['error', ...STORAGE_RESTRICTED_GLOBALS],
     },
   },
-  // L2 (error): forbid importing generated OpenAPI schema outside *Api.ts, *Types.ts, and src/infrastructure/http/**.
+  // L2 (error): forbid importing generated OpenAPI schema outside feature API/Types adapters and src/infrastructure/http/**.
   {
     files: ['src/**/*.{ts,tsx}'],
-    ignores: ['src/infrastructure/http/**', 'src/infrastructure/realtime/**', '**/*Api.ts', '**/*Types.ts', '**/*.test.{ts,tsx}'],
+    ignores: [
+      'src/infrastructure/http/**',
+      'src/infrastructure/realtime/**',
+      'src/features/*/*Api.ts',
+      'src/features/*/*Types.ts',
+      'src/features/*/api/*Api.ts',
+      'src/features/*/api/*Types.ts',
+      '**/*.test.{ts,tsx}',
+    ],
     rules: {
       'no-restricted-imports': buildRestrictedImports({ forbidGeneratedSchema: true }),
       'no-restricted-syntax': buildRestrictedSyntax({ forbidGeneratedSchema: true }),
