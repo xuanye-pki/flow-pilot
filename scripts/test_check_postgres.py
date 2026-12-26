@@ -8,7 +8,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from check_platform_sensitive_results import REQUIRED_TESTS as PLATFORM_SENSITIVE_TESTS
-from check_postgres_results import REQUIRED_GROUPS, REQUIRED_TESTS, SPECTRAL_PREVIEW_TEST, STARTUP_TEST, verify
+from check_postgres_results import (
+    EXCLUSIVE_GROUPS,
+    EXCLUSIVE_REQUIRED_TESTS,
+    PARALLEL_GROUPS,
+    PARALLEL_REQUIRED_TESTS,
+    REQUIRED_GROUPS,
+    REQUIRED_TESTS,
+    SPECTRAL_PREVIEW_TEST,
+    STARTUP_TEST,
+    verify,
+)
 
 
 def write_trx(directory, outcomes):
@@ -192,6 +202,40 @@ class PostgresResultTests(unittest.TestCase):
         self.assertEqual(seen_classes["WorkflowRunApiTests"], "Isolated")
         self.assertEqual(seen_classes["WorkflowRunExclusiveApiTests"], "Exclusive")
         self.assertEqual(seen_classes["WorkflowRunManagedSpectraApiTests"], "WorkflowManagedSpectra")
+
+    def test_lane_partitions_are_disjoint_and_complete(self):
+        self.assertEqual(EXCLUSIVE_REQUIRED_TESTS & PARALLEL_REQUIRED_TESTS, set())
+        self.assertEqual(EXCLUSIVE_REQUIRED_TESTS | PARALLEL_REQUIRED_TESTS, REQUIRED_TESTS)
+        self.assertEqual(EXCLUSIVE_GROUPS + PARALLEL_GROUPS, REQUIRED_GROUPS)
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            (results / "startup").mkdir()
+            (results / "remaining" / "exclusive").mkdir(parents=True)
+            write_trx(results / "startup", {STARTUP_TEST: "Passed"})
+            write_trx(results / "remaining" / "exclusive", dict.fromkeys(EXCLUSIVE_REQUIRED_TESTS - {STARTUP_TEST}, "Passed"))
+            self.assertEqual(
+                verify(results, EXCLUSIVE_REQUIRED_TESTS, require_groups=True, required_groups=EXCLUSIVE_GROUPS),
+                len(EXCLUSIVE_REQUIRED_TESTS),
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            for rel in PARALLEL_GROUPS:
+                (results / rel).mkdir(parents=True)
+            write_trx(results / "remaining" / "wfrun", {("WorkflowRunManagedSpectraApiTests", "Dummy"): "Passed"})
+            write_trx(results / "remaining" / "isolated", {("WorkflowDefinitionApiTests", "PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits"): "Passed"})
+            write_trx(results / "remaining" / "scidata", {("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"): "Passed"})
+            self.assertEqual(
+                verify(results, PARALLEL_REQUIRED_TESTS, require_groups=True, required_groups=PARALLEL_GROUPS),
+                3,
+            )
+
+    def test_invalid_lane_argument_fails_before_any_tools(self):
+        wrapper = Path(__file__).with_name("check-postgres.sh")
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required for the PostgreSQL wrapper tests")
+        result = subprocess.run([bash, wrapper, "--lane", "bogus"], capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("invalid --lane value", result.stderr)
 
     def test_trait_project_lists_match_source(self):
         tests_dir = Path(__file__).resolve().parent.parent / "tests"

@@ -62,7 +62,7 @@ jobs:
           path: TestResults/backend
           if-no-files-found: warn
 
-  postgres:
+  postgres-exclusive:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -76,16 +76,41 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - run: dotnet restore FlowPilot.sln
-      - name: Run PostgreSQL acceptance suite
+      - name: Run Exclusive PostgreSQL acceptance lane
         env:
-          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres
-        run: bash scripts/check-postgres.sh
-      - name: Upload PostgreSQL test results
+          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres-exclusive
+        run: bash scripts/check-postgres.sh --lane exclusive
+      - name: Upload Exclusive PostgreSQL test results
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: postgres-trx
-          path: TestResults/postgres
+          name: postgres-exclusive-trx
+          path: TestResults/postgres-exclusive
+          if-no-files-found: warn
+
+  postgres-parallel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore FlowPilot.sln
+      - name: Run parallel PostgreSQL lane (wfrun, isolated, scidata)
+        env:
+          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres-parallel
+        run: bash scripts/check-postgres.sh --lane parallel
+      - name: Upload parallel PostgreSQL test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-parallel-trx
+          path: TestResults/postgres-parallel
           if-no-files-found: warn
 
   linux-reconnect:

@@ -6,31 +6,35 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-# These exercised paths span two projects. This gate cannot succeed with an empty or unrelated filter.
+# These exercised paths span two projects and two CI lanes. This gate cannot succeed with an empty or unrelated filter.
 STARTUP_TEST = ("ProductionProgramSmokeTests", "PersistsWorkflowDraftAcrossProductionProgramRestart")
 SPECTRAL_PREVIEW_TEST = ("MethodAcquisitionEndToEndTests", "SpectralFilterPreviewRepeatsFromTheSavedDraftAndSealedSpectrumAfterServerRestart")
-REQUIRED_TESTS = {
+EXCLUSIVE_REQUIRED_TESTS = {
     ("PostgresMigrationTests", "MigrationsIdempotentlyCreateS1SchemasTablesAndConstraints"),
-    ("WorkflowDefinitionApiTests", "PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits"),
     ("WorkflowEndToEndTests", "V1FullStackRunProducesChiantiColourIntensityAndFreezesRevisionAcrossMethodAndDraftChanges"),
     ("S1FaultGatesAndMultiProcessTests", "ManagedSelectionRecoversOnlyTheOriginalInstrumentAndPreselectsAfterIdleRestart"),
-    ("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"),
     ("MethodRevisionSelectionApiTests", "WorkflowKeepsPublishedV1AcquisitionAndIndependentProcessingAcrossV2AndServerRestarts"),
     SPECTRAL_PREVIEW_TEST,
     STARTUP_TEST,
 }
-
-
-REQUIRED_GROUPS = (
+PARALLEL_REQUIRED_TESTS = {
+    ("WorkflowDefinitionApiTests", "PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits"),
+    ("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"),
+}
+REQUIRED_TESTS = EXCLUSIVE_REQUIRED_TESTS | PARALLEL_REQUIRED_TESTS
+EXCLUSIVE_GROUPS = (
     "startup",
     "remaining/exclusive",
+)
+PARALLEL_GROUPS = (
     "remaining/wfrun",
     "remaining/isolated",
     "remaining/scidata",
 )
+REQUIRED_GROUPS = EXCLUSIVE_GROUPS + PARALLEL_GROUPS
 
 
-def verify(results_dir, expected=REQUIRED_TESTS, *, fail_on_any_unsuccessful=True, require_groups=False):
+def verify(results_dir, expected=REQUIRED_TESTS, *, fail_on_any_unsuccessful=True, require_groups=False, required_groups=REQUIRED_GROUPS):
     observed = {}
     seen_in_file = set()
     seen_across_files = {}
@@ -91,7 +95,7 @@ def verify(results_dir, expected=REQUIRED_TESTS, *, fail_on_any_unsuccessful=Tru
 
     if require_groups:
         empty_groups = []
-        for rel in REQUIRED_GROUPS:
+        for rel in required_groups:
             group_dir = results_dir / rel
             if not group_dir.is_dir():
                 empty_groups.append(rel)
@@ -116,10 +120,22 @@ if __name__ == "__main__":
     parser.add_argument("results", type=Path)
     parser.add_argument("--startup-only", action="store_true")
     parser.add_argument("--require-groups", action="store_true")
+    parser.add_argument("--lane", choices=("all", "exclusive", "parallel"), default="all")
     args = parser.parse_args()
-    expected = {STARTUP_TEST} if args.startup_only else REQUIRED_TESTS
+    if args.startup_only:
+        expected = {STARTUP_TEST}
+        groups = ("startup",)
+    elif args.lane == "exclusive":
+        expected = EXCLUSIVE_REQUIRED_TESTS
+        groups = EXCLUSIVE_GROUPS
+    elif args.lane == "parallel":
+        expected = PARALLEL_REQUIRED_TESTS
+        groups = PARALLEL_GROUPS
+    else:
+        expected = REQUIRED_TESTS
+        groups = REQUIRED_GROUPS
     try:
-        total = verify(args.results, expected, require_groups=args.require_groups)
+        total = verify(args.results, expected, require_groups=args.require_groups, required_groups=groups)
     except (OSError, ValueError, ET.ParseError) as error:
         sys.exit(f"PostgreSQL acceptance: {error}")
-    print(f"PostgreSQL acceptance: {len(expected)} required coverage markers passed ({total} total results).")
+    print(f"PostgreSQL acceptance ({args.lane}): {len(expected)} required coverage markers passed ({total} total results).")
