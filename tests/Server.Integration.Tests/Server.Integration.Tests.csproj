@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <ProjectReference Include="../../src/Hosts/FlowPilot.Server.Integration/FlowPilot.Server.Integration.csproj" />
+  </ItemGroup>
+</Project>

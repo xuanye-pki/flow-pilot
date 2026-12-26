@@ -4,7 +4,7 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Server.Integration;
 
-namespace FlowPilot.Tests.Host;
+namespace FlowPilot.Tests.ServerIntegration;
 
 public sealed class PhoenixPointDecodingTests
 {

@@ -9,7 +9,7 @@ using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Server.Integration;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace FlowPilot.Tests.Host;
+namespace FlowPilot.Tests.ServerIntegration;
 
 public sealed class PhoenixSpectrumQuantityConverterTests
 {
