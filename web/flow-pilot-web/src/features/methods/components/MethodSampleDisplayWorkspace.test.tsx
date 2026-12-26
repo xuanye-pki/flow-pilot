@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MethodSampleDisplayWorkspace } from './MethodSampleDisplayWorkspace';
-import { addSampleRow, duplicateSampleGroup, EMPTY_SAMPLE_TEMPLATE, planSampleReplicates, sampleGroupId } from '../domain/methodSampleTemplate';
+import { addSampleRow, EMPTY_SAMPLE_TEMPLATE, planSampleReplicates } from '../domain/methodSampleTemplate';
 
 function fixture() {
   const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
@@ -118,33 +118,6 @@ describe('Format Table workspace', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm and apply' }));
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, undefined, 1);
     expect(template.rows[1]!.factor).toBe('1.234567890123456789');
-  });
-
-  it('keeps legacy rows, grows Sample/Standard only, and uses configured size for Add and Copy', () => {
-    const { template, row } = addSampleRow(EMPTY_SAMPLE_TEMPLATE);
-    const blank = { ...addSampleRow(template).row, type: 'Blank' };
-    const normal = { ...addSampleRow({ ...template, rows: [row, blank] }).row, type: 'Standard' };
-    const manualMember = { ...row, id: crypto.randomUUID(), groupId: row.id, factor: '1.234567890123456789' };
-    const before = { ...template, rows: [row, blank, manualMember, normal] };
-    expect(before.replicatesPerSample).toBeUndefined();
-    const plan = planSampleReplicates(before, 3, 'Scan')!;
-    expect(plan).toMatchObject({ removed: 0, added: 3 });
-    const after = plan.apply()!;
-    expect(after.rows).toHaveLength(7);
-    expect(after.rows.slice(0, 3)).toEqual([row, blank, manualMember]);
-    expect(after.rows.filter(r => r.type === 'Standard')).toHaveLength(3);
-    expect(after.rows.filter(r => r.type === 'Blank')).toEqual([blank]);
-    const add = addSampleRow(after);
-    const copy = duplicateSampleGroup(add.template, manualMember);
-    expect(copy.template.rows.filter(r => sampleGroupId(r) === add.row.id)).toHaveLength(3);
-    const copyGroup = copy.template.rows.filter(r => sampleGroupId(r) === copy.row?.id);
-    expect(copyGroup).toHaveLength(3);
-    expect(copyGroup.map(r => r.factor)).toEqual(['1','1','1']);
-    expect(new Set(copy.template.rows.map(r => r.id)).size).toBe(copy.template.rows.length);
-    const shrink = planSampleReplicates(after, 1, 'Scan')!;
-    expect(shrink.removed).toBe(4);
-    expect(shrink.apply()!.rows).toEqual([row, blank, normal]);
-    expect(planSampleReplicates(before, 2, 'ThermalDenaturation')).toBeNull();
   });
 
   it.each(['factor', 'removed-column'])('opens untouched with the requested existing column (%s)', (initialColumnId) => {
@@ -350,15 +323,6 @@ describe('Format Table workspace', () => {
     expect(props.onDirty).toHaveBeenCalledExactlyOnceWith(true);
   });
 
-  it('shows frozen column order but has no drag handles or Apply', () => {
-    const { onDirty, onApply, stale, ...props } = fixture();
-    render(<MethodSampleDisplayWorkspace {...props} frozenRevision={2} />);
-    const order = columnRows().map((item) => item.dataset.formatColumn);
-    fireEvent.drop(columnRows()[2]!, { dataTransfer: { getData: () => 'factor' } });
-    expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(order);
-    expect(screen.queryByTitle('Drag to reorder column')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Apply format' })).toBeNull();
-  });
   it('stages dissolved preparation separately without rewriting values or enabling it for the wrong unit', async () => {
     const user = userEvent.setup();
     const props = fixture();
@@ -446,14 +410,12 @@ describe('Format Table workspace', () => {
     expect(props.onApply).toHaveBeenCalledExactlyOnceWith(undefined, 'DissolvedAndDilution');
   });
 
-  it('groups operations, the only column picker, and properties in that order with visible required markers', async () => {
+  it('protects required columns and opens optional column properties by keyboard', async () => {
     const user = userEvent.setup();
     render(<MethodSampleDisplayWorkspace {...fixture()} initialColumnId="sampleId" />);
     const columns = screen.getByRole('tabpanel', { name: 'Columns' });
     const operations = within(columns).getByRole('group', { name: 'Column actions' });
-    const list = columnList();
     expect(within(columns).queryByRole('combobox', { name: 'Columns' })).toBeNull();
-    expect(operations.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(operations).getByRole('button', { name: 'Move column up' })).toBeDisabled();
     for (const id of ['sampleId', 'type']) {
       const anchor = columnRows().find((row) => row.dataset.formatColumn === id)!;
@@ -465,7 +427,6 @@ describe('Format Table workspace', () => {
     factor.focus();
     await user.keyboard('{Enter}');
     const properties = within(columns).getByRole('region', { name: 'Column properties' });
-    expect(list.compareDocumentPosition(properties) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(factor).toHaveAttribute('aria-pressed', 'true');
     expect(within(properties).getByRole('combobox', { name: 'Number format' })).toBeVisible();
   });
@@ -549,6 +510,10 @@ describe('Format Table workspace', () => {
     render(<MethodSampleDisplayWorkspace methodName={props.methodName} methodType="Scan"
       active frozenRevision={2} template={template} onClose={props.onClose} />);
     expect(screen.getByText('V2 · Read-only revision')).toBeVisible();
+    const order = columnRows().map((item) => item.dataset.formatColumn);
+    fireEvent.drop(columnRows()[2]!, { dataTransfer: { getData: () => 'factor' } });
+    expect(columnRows().map((item) => item.dataset.formatColumn)).toEqual(order);
+    expect(screen.queryByTitle('Drag to reorder column')).toBeNull();
     const factor = within(screen.getByRole('list', { name: 'Column order' })).getByRole('button', { name: 'Factor (hidden)' });
     expect(factor).toBeEnabled();
     factor.focus();

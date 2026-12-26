@@ -265,10 +265,15 @@ describe('MethodEditorWorkspace Step 4 shell', () => {
     const sign = async (buttonName: string, reason: string) => {
       await user.click(screen.getByRole('button', { name: buttonName }));
       const dialog = within(await screen.findByRole('dialog'));
-      await user.type(dialog.getByRole('textbox', { name: /Actor name/i }), 'qa_user');
-      await user.type(dialog.getByRole('textbox', { name: /Reason/i }), reason);
+      await user.click(dialog.getByRole('textbox', { name: /Actor name/i }));
+      await user.paste('qa_user');
+      await user.click(dialog.getByRole('textbox', { name: /Reason/i }));
+      await user.paste(reason);
       await user.click(dialog.getByRole('button', { name: 'Confirm' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(vi.mocked(api.transitionLifecycle).mock.lastCall?.[1]).toMatchObject({
+        actorName: 'qa_user', reason,
+      });
     };
 
     await sign('Lock (ES)', 'Freeze for review');

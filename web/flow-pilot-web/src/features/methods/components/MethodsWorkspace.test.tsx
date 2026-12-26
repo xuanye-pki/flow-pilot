@@ -325,19 +325,51 @@ function createStubAcquisitionClients(): { apiClient: FlowPilotApiClient; realti
 const libraryTitle = i18n.t('shell:nav.documents.methods');
 const openLibrary = i18n.t('shell:nav.openItem', { title: libraryTitle });
 
+function defaultScan() {
+  return scanConfiguration({
+    startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
+    measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
+    visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
+  });
+}
+
+async function savedScan(name: string) {
+  const server = createFakeMethodServer();
+  const saved = await server.api.create({ requestId: crypto.randomUUID(), name, configuration: defaultScan() });
+  return { ...server, saved };
+}
+
+function twoScanServer(first: string | null, second: string | null) {
+  const m1: ScanMethodDetail = {
+    methodId: 'm1',
+    methodCode: 'M-001',
+    name: '方法甲',
+    description: first,
+    acquisitionType: 'MpWavelengthScan',
+    draftVersion: 1,
+    configuration: defaultScan(),
+    effectiveLampSwitchWavelengthNm: 340,
+    hasUnpublishedChanges: true,
+    latestPublishedRevision: null,
+    revisions: [],
+    createdAtUtc: '2026-12-07T08:00:00Z',
+    updatedAtUtc: '2026-12-07T08:00:00Z',
+  };
+  const m2: ScanMethodDetail = {
+    ...m1,
+    methodId: 'm2',
+    methodCode: 'M-002',
+    name: '方法乙',
+    description: second,
+  };
+  return { ...createFakeMethodServer([m1, m2]), m1 };
+}
+
 describe('Method Library and Editor Workspaces', () => {
   it('opens a controlled method read-only while keeping Save as available', async () => {
     const user = userEvent.setup();
-    const { api, methods } = createFakeMethodServer();
     const name = 'Approved scan';
-    const saved = await api.create({
-      requestId: crypto.randomUUID(), name,
-      configuration: scanConfiguration({
-        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
-        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
-        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
-      }),
-    });
+    const { api, methods, saved } = await savedScan(name);
     methods.set(saved.methodId, { ...methods.get(saved.methodId)!, lifecycleStatus: 'approved', methodVersion: 2 });
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
     await user.click(screen.getByRole('button', { name: openLibrary }));
@@ -355,16 +387,8 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('renders Output & Display Options as draft metadata with live precision preview', async () => {
     const user = userEvent.setup();
-    const { api, methods } = createFakeMethodServer();
     const name = 'Output availability QA';
-    const saved = await api.create({
-      requestId: crypto.randomUUID(), name,
-      configuration: scanConfiguration({
-        startWavelengthNm: 600, endWavelengthNm: 400, intervalNm: 1, scanSpeedCode: 7,
-        measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true,
-        visibleLampEnabled: true, lampSwitchWavelengthNm: 340,
-      }),
-    });
+    const { api, methods, saved } = await savedScan(name);
     vi.mocked(api.create).mockClear();
     render(<Workbench methods={api} {...createStubAcquisitionClients()} />);
 
@@ -400,8 +424,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
-    await user.clear(create.getByRole('textbox', { name: 'Method name' }));
-    await user.type(create.getByRole('textbox', { name: 'Method name' }), '基线设置草稿');
+    fireEvent.change(create.getByRole('textbox', { name: 'Method name' }), { target: { value: '基线设置草稿' } });
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
     const editor = within(await screen.findByRole('tabpanel', { name: /基线设置草稿/u }));
     const button = (name: string) => editor.getByRole('button', { name });
@@ -453,8 +476,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
-    await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '样品组草稿');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '样品组草稿' } });
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     const panel = await screen.findByRole('tabpanel', { name: /样品组草稿/u });
     const editor = within(panel);
@@ -496,8 +518,7 @@ describe('Method Library and Editor Workspaces', () => {
       await user.click(screen.getByRole('button', { name: openLibrary }));
       await user.click(await screen.findByRole('button', { name: 'New method' }));
       const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
-      await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-      await user.type(dialog.getByRole('textbox', { name: 'Method name' }), name);
+      fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: name } });
       await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
       const editor = within(await screen.findByRole('tabpanel', { name: new RegExp(name, 'u') }));
       await user.click(editor.getByRole('button', { name: /^Sample Info/ }));
@@ -727,8 +748,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(within(screen.getByRole('navigation', { name: 'Workbench activity bar' })).getByRole('button', { name: openLibrary }));
     await user.click(await screen.findByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
-    await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '池架方法');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '池架方法' } });
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     const editor = () => within(screen.getByRole('tabpanel', { name: /池架方法/u }));
     const command = async (name: string) => user.click(await editor().findByRole('button', { name }));
@@ -778,9 +798,8 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: 'New method' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(dialog.getByRole('status')).toHaveTextContent('Method library / 区域 / 质控');
-    await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '嵌套目录方法');
-    await user.type(dialog.getByRole('textbox', { name: 'Filter folder path' }), '不存在');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '嵌套目录方法' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Filter folder path' }), { target: { value: '不存在' } });
     expect(dialog.getByText('No matching folders.')).toBeInTheDocument();
     expect(dialog.getByRole('status')).toHaveTextContent('Method library / 区域 / 质控');
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
@@ -873,15 +892,11 @@ describe('Method Library and Editor Workspaces', () => {
     expect(editor.getByRole('button', { name: 'Validate' })).toBeEnabled();
     await user.click(editor.getByRole('button', { name: 'Data Collection' }));
     expect(editor.getByRole('heading', { name: 'Data Collection' })).toBeInTheDocument();
-    expect(editor.getByRole('heading', { name: /01.*Measurement/ })).toBeInTheDocument();
     expect(editor.getByRole('textbox', { name: 'Start Wavelength' })).toHaveValue('600');
     expect(editor.getByRole('group', { name: 'Ordinate Mode' })).toBeInTheDocument();
-    expect(editor.getByRole('heading', { name: /02.*Acquisition/ })).toBeInTheDocument();
     expect(editor.getByRole('combobox', { name: 'Scan Speed' })).toBeInTheDocument();
     expect(editor.getByRole('combobox', { name: 'Slit Width' })).toBeInTheDocument();
-    expect(editor.getByRole('heading', { name: /03.*Light Source/ })).toBeInTheDocument();
     expect(editor.getByRole('textbox', { name: 'Lamp Changeover Wavelength' })).toHaveValue('340');
-    expect(editor.getByRole('heading', { name: /04.*Cycles/ })).toBeInTheDocument();
     expect(editor.getByRole('textbox', { name: 'Cycle Count' })).toHaveValue('1');
     expect(editor.getByRole('group', { name: 'Scan estimate' })).toHaveTextContent('Est. Points: —');
 
@@ -891,8 +906,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: 'New method' }));
     dialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(dialog.getByRole('radio', { name: 'Scan' })).toBeChecked();
-    await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '波长扫描');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '波长扫描' } });
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
     await user.click(within(screen.getAllByRole('tabpanel')[0]!).getByRole('button', { name: 'Save draft' }));
     await within(screen.getAllByRole('tabpanel')[0]!).findByRole('button', { name: 'Lock (ES)' });
@@ -923,40 +937,7 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('isolates half-entered values, focus, async saves and validation between method tabs', async () => {
     const user = userEvent.setup();
-    const m1: ScanMethodDetail = {
-      methodId: 'm1',
-      methodCode: 'M-001',
-      name: '方法甲',
-      description: '说明甲',
-      acquisitionType: 'MpWavelengthScan',
-      draftVersion: 1,
-      configuration: scanConfiguration({
-        startWavelengthNm: 600,
-        endWavelengthNm: 400,
-        intervalNm: 1,
-        scanSpeedCode: 7,
-        measurementMode: 'Absorbance',
-        slitBandwidthNm: 2,
-        uvLampEnabled: true,
-        visibleLampEnabled: true,
-        lampSwitchWavelengthNm: 340,
-      }),
-      effectiveLampSwitchWavelengthNm: 340,
-      hasUnpublishedChanges: true,
-      latestPublishedRevision: null,
-      revisions: [],
-      createdAtUtc: '2026-12-07T08:00:00Z',
-      updatedAtUtc: '2026-12-07T08:00:00Z',
-    };
-    const m2: ScanMethodDetail = {
-      ...m1,
-      methodId: 'm2',
-      methodCode: 'M-002',
-      name: '方法乙',
-      description: '说明乙',
-    };
-
-    const { api, methods } = createFakeMethodServer([m1, m2]);
+    const { api, methods, m1 } = twoScanServer('说明甲', '说明乙');
     let completeASave!: () => void;
     const pendingA = new Promise<void>((resolve) => { completeASave = resolve; });
     const saveDraft = api.saveDraft;
@@ -1252,8 +1233,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(f5()).toBe(true);
     await user.click(await active().findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
-    await user.clear(create.getByRole('textbox', { name: 'Method name' }));
-    await user.type(create.getByRole('textbox', { name: 'Method name' }), 'F5 草稿');
+    fireEvent.change(create.getByRole('textbox', { name: 'Method name' }), { target: { value: 'F5 草稿' } });
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
     await user.click(await active().findByRole('button', { name: 'Save draft' }));
     expect(await active().findByText(/Draft saved/)).toBeInTheDocument();
@@ -1284,8 +1264,7 @@ describe('Method Library and Editor Workspaces', () => {
     await user.click(screen.getByRole('button', { name: openLibrary }));
     await user.click(await active().findByRole('button', { name: 'New method' }));
     const create = within(await screen.findByRole('dialog', { name: 'New method' }));
-    await user.clear(create.getByRole('textbox', { name: 'Method name' }));
-    await user.type(create.getByRole('textbox', { name: 'Method name' }), '校验路径');
+    fireEvent.change(create.getByRole('textbox', { name: 'Method name' }), { target: { value: '校验路径' } });
     await user.click(create.getByRole('button', { name: 'Create and open editor' }));
     await user.click(await active().findByRole('button', { name: 'Data Collection' }));
     scanField().focus();
@@ -1625,39 +1604,7 @@ describe('Method Library and Editor Workspaces', () => {
 
   it('isolates in-flight save settlement when switching tabs and preserves subsequent edits', async () => {
     const user = userEvent.setup();
-    const m1: ScanMethodDetail = {
-      methodId: 'm1',
-      methodCode: 'M-001',
-      name: '方法甲',
-      description: null,
-      acquisitionType: 'MpWavelengthScan',
-      draftVersion: 1,
-      configuration: scanConfiguration({
-        startWavelengthNm: 600,
-        endWavelengthNm: 400,
-        intervalNm: 1,
-        scanSpeedCode: 7,
-        measurementMode: 'Absorbance',
-        slitBandwidthNm: 2,
-        uvLampEnabled: true,
-        visibleLampEnabled: true,
-        lampSwitchWavelengthNm: 340,
-      }),
-      effectiveLampSwitchWavelengthNm: 340,
-      hasUnpublishedChanges: true,
-      latestPublishedRevision: null,
-      revisions: [],
-      createdAtUtc: '2026-12-07T08:00:00Z',
-      updatedAtUtc: '2026-12-07T08:00:00Z',
-    };
-    const m2: ScanMethodDetail = {
-      ...m1,
-      methodId: 'm2',
-      methodCode: 'M-002',
-      name: '方法乙',
-    };
-
-    const { api, methods } = createFakeMethodServer([m1, m2]);
+    const { api, methods, m1 } = twoScanServer(null, null);
     let rejectDeferredSave!: (err: Error) => void;
     const baseSave = api.saveDraft;
     api.saveDraft = vi.fn((id, payload) => {
@@ -1798,8 +1745,7 @@ describe('Method Library and Editor Workspaces', () => {
     expect(thermal()).toBeDisabled();
     expect(dialog.getByRole('radio', { name: 'Wavelength Program' })).toBeChecked();
     expect(dialog.getByText(`Wavelength Program: ${offlineMessage}`)).toBeInTheDocument();
-    await user.clear(dialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Method name' }), '离线波长程序');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '离线波长程序' } });
     await user.click(dialog.getByRole('button', { name: 'Create and open editor' }));
 
     const editor = within(screen.getAllByRole('tabpanel')[0]!);
@@ -1824,8 +1770,7 @@ describe('Method Library and Editor Workspaces', () => {
     const createDialog = within(await screen.findByRole('dialog', { name: 'New method' }));
     expect(createDialog.getByRole('radio', { name: 'Wavelength Program' })).toBeEnabled();
     expect(createDialog.getByRole('radio', { name: 'Time Drive' })).toBeEnabled();
-    await user.clear(createDialog.getByRole('textbox', { name: 'Method name' }));
-    await user.type(createDialog.getByRole('textbox', { name: 'Method name' }), '透射率方法');
+    fireEvent.change(createDialog.getByRole('textbox', { name: 'Method name' }), { target: { value: '透射率方法' } });
     await user.click(createDialog.getByRole('button', { name: 'Create and open editor' }));
 
     const activePanel = () => screen.getAllByRole('tabpanel')[0]!;

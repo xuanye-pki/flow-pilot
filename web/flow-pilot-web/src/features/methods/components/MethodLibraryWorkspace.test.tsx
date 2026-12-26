@@ -95,8 +95,7 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     expect(getName()).toHaveValue('New_Scan');
     await user.click(dialog.getByRole('radio', { name: 'Wavelength Program' }));
     expect(getName()).toHaveValue('New_WavelengthProgram');
-    await user.clear(getName());
-    await user.type(getName(), 'My working name');
+    fireEvent.change(getName(), { target: { value: 'My working name' } });
     await user.click(dialog.getByRole('radio', { name: 'Time Drive' }));
     expect(getName()).toHaveValue('My working name');
     await user.click(dialog.getByRole('button', { name: 'Clone existing' }));
@@ -139,8 +138,8 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     expect(openClone(dialog)).toBeDisabled();
     await user.click(deepRow);
     await waitFor(() => expect(destination(dialog)).toHaveTextContent('Third level'));
-    await user.type(dialog.getByRole('textbox', { name: 'Search source methods' }), 'Visible scan');
-    await user.type(dialog.getByRole('textbox', { name: 'Filter folder path' }), 'Empty');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Search source methods' }), { target: { value: 'Visible scan' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Filter folder path' }), { target: { value: 'Empty' } });
     expect(await cloneSource(dialog, /Visible scan/u)).toHaveAttribute('aria-pressed', 'false');
     expect(destination(dialog)).toHaveTextContent('Third level');
     await user.click(openClone(dialog));
@@ -163,7 +162,7 @@ describe('C5 local Blank and Clone dialog defaults', () => {
     await user.click(within(dialog.getByRole('list', { name: 'Target folders' })).getByRole('button', { name: /^Method library Current$/u }));
     if (stageFolder) {
       await user.click(dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
-      await user.type(dialog.getByRole('textbox', { name: 'New folder name' }), 'Nested QA');
+      fireEvent.change(dialog.getByRole('textbox', { name: 'New folder name' }), { target: { value: 'Nested QA' } });
     }
     finish(details(savedDeepScan));
     await waitFor(() => expect(openClone(dialog)).toBeEnabled());
@@ -416,11 +415,10 @@ describe('C1 method-library navigation and inspection', () => {
     const destination = () => dialog.getByText(/Save to:.*DNA \/ Purity \/ Staged QA/u);
     expect(blank).toHaveAttribute('aria-pressed', 'true');
     const blankName = dialog.getByRole('textbox', { name: 'Method name' });
-    await user.clear(blankName);
-    await user.type(blankName, 'Unsaved blank');
-    await user.type(dialog.getByRole('textbox', { name: 'Description (optional)' }), 'Keep this description');
+    fireEvent.change(blankName, { target: { value: 'Unsaved blank' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Description (optional)' }), { target: { value: 'Keep this description' } });
     await user.click(dialog.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
-    await user.type(dialog.getByRole('textbox', { name: 'New folder name' }), 'Staged QA');
+    fireEvent.change(dialog.getByRole('textbox', { name: 'New folder name' }), { target: { value: 'Staged QA' } });
     expect(destination()).toBeVisible();
     expect(dialog.getByRole('button', { name: 'Create and open editor' })).toBeEnabled();
 
@@ -475,9 +473,8 @@ describe('C1 method-library navigation and inspection', () => {
     const sources = within(dialog.getByRole('list', { name: 'Clone sources' }));
     await user.click(await sources.findByRole('button', { name: /Visible scan/u }));
     const name = dialog.getByRole('textbox', { name: 'Method name' });
-    await user.clear(name);
-    await user.type(name, 'Unchanged Clone');
-    await user.type(dialog.getByRole('textbox', { name: 'Description (optional)' }), 'Keep clone notes');
+    fireEvent.change(name, { target: { value: 'Unchanged Clone' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Description (optional)' }), { target: { value: 'Keep clone notes' } });
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Clone and open editor' })).toBeEnabled());
 
     const reads = vi.mocked(api.getMethod).mock.calls.length;
@@ -528,11 +525,10 @@ describe('C1 method-library navigation and inspection', () => {
     await waitFor(() => expect(last).toHaveFocus());
     await user.keyboard('{Enter}');
     const name = d.getByRole('textbox', { name: 'Method name' });
-    await user.clear(name);
-    await user.type(name, 'New clone outside the filter');
+    fireEvent.change(name, { target: { value: 'New clone outside the filter' } });
     await user.click(d.getByRole('checkbox', { name: 'Create a new folder in the selected location' }));
-    await user.type(d.getByRole('textbox', { name: 'New folder name' }), 'Staged clone folder');
-    await user.type(d.getByRole('textbox', { name: 'Search source methods' }), 'Clone source 01');
+    fireEvent.change(d.getByRole('textbox', { name: 'New folder name' }), { target: { value: 'Staged clone folder' } });
+    fireEvent.change(d.getByRole('textbox', { name: 'Search source methods' }), { target: { value: 'Clone source 01' } });
     expect(await list.findByRole('button', { name: /Clone source 01/u })).not.toHaveAttribute('aria-pressed', 'true');
     expect(d.getByText(/Source: Clone source 26/u)).toBeVisible();
     expect(name).toHaveValue('New clone outside the filter');
@@ -615,9 +611,8 @@ describe('C1 method-library navigation and inspection', () => {
     await user.keyboard(' ');
     await waitFor(() => expect(open).toBeEnabled());
     expect(api.getMethod).toHaveBeenLastCalledWith(first.methodId);
-    await user.clear(name);
-    await user.type(name, 'Manual clone title');
-    await user.type(description, 'Manual notes');
+    fireEvent.change(name, { target: { value: 'Manual clone title' } });
+    fireEvent.change(description, { target: { value: 'Manual notes' } });
     a.focus();
     await user.keyboard('{End}{ArrowUp}');
     expect(c).toHaveFocus();

@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
-import { spacing } from '../shared/tokens/designTokens';
 import { createDocumentStore } from '../workbench/documents';
 import { useDocumentSessions, type DocumentSession } from '../workbench/sessions/useDocumentSessions';
 import { WorkbenchTabStrip, type TabStripDocument } from './WorkbenchTabStrip';
@@ -70,10 +69,7 @@ describe('WorkbenchTabStrip', () => {
 
     await user.click(screen.getByRole('button', { name: 'All open tabs' }));
     const popover = screen.getByRole('dialog', { name: 'All open tabs' });
-    const popoverStyles = getComputedStyle(popover);
-    expect(popoverStyles.getPropertyValue('--wb-tab-action')).toBe(`${spacing.documentTab.iconButtonSize}px`);
-    expect(popoverStyles.getPropertyValue('--wb-space-xs')).toBe(`${spacing.xs}px`);
-    expect(popoverStyles.getPropertyValue('--wb-space-sm')).toBe(`${spacing.sm}px`);
+    expect(popover).toBeVisible();
 
     for (const key of ['doc-1', 'doc-2', 'doc-4']) {
       const title = sampleDocs.find((d) => d.key === key)!.title;

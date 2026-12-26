@@ -18,6 +18,7 @@
     "build": "pnpm check && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:related": "vitest related --run",
     "i18n:export-csv": "node scripts/i18n-csv.mjs export",
     "i18n:import-csv": "node scripts/i18n-csv.mjs import"
   },

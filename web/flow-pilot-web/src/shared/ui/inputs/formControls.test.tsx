@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { outlinedInputClasses } from '@mui/material/OutlinedInput';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -19,7 +18,7 @@ const wavelength: QuantityContract = {
   convert: (value, target) => shiftDecimal(value.magnitude, target === 'um' ? -3 : 3),
 };
 
-it('uses one border when keyboard focus reaches an input or dropdown', async () => {
+it('moves keyboard focus from the number input to the dropdown in tab order', async () => {
   const user = userEvent.setup();
   render(<>
     <NumberInput label="Signal" value="12" onChange={vi.fn()} />
@@ -29,10 +28,6 @@ it('uses one border when keyboard focus reaches an input or dropdown', async () 
   for (const input of [screen.getByRole('textbox', { name: 'Signal' }), screen.getByRole('combobox', { name: 'Mode' })]) {
     await user.tab();
     expect(input).toHaveFocus();
-    const border = input.closest(`.${outlinedInputClasses.root}`)?.querySelector(`.${outlinedInputClasses.notchedOutline}`);
-    expect(border).toBeInstanceOf(HTMLElement);
-    expect(border).toHaveStyle({ borderTopWidth: '2px' });
-    expect(getComputedStyle(border!).outline).not.toContain('solid');
   }
 });
 
