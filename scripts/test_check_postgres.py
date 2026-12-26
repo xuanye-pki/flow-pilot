@@ -34,6 +34,140 @@ def write_trx(directory, outcomes):
     ET.ElementTree(root).write(directory / "test.trx", encoding="utf-8")
 
 
+DB_ATTRIBUTE = r"(?:PostgresRequired|PostgresAcceptance|DisposableSpectralPreviewDatabase|FolderDeleteAcceptance)(?:Fact|Theory)(?:Attribute)?"
+DB_SIGNAL = re.compile(r"\[[^\]]*" + DB_ATTRIBUTE + r"\b|FLOWPILOT_TEST_POSTGRES|RequiresPostgres|PostgresIsolation")
+CLASS = re.compile(r"^public (?:sealed |abstract |partial )*class (\w+)\b[^{;]*\{", re.M)
+TRAIT = re.compile(r'\[Trait\s*\(\s*"(RequiresPostgres|PostgresIsolation)"\s*,\s*"(\w+)"\s*\)\s*\]')
+ATTRIBUTE = re.compile(r"\[\s*" + DB_ATTRIBUTE + r"\s*\]")
+COLLECTION = re.compile(r'\[Collection\s*\(\s*"Postgres"\s*\)\s*\]')
+HELPERS = {
+    ("TestSupport", "PostgresRequiredAttributes.cs"),
+    ("Host.FunctionalTests", "MethodApiTestBase.cs"),
+    ("ScientificData.Tests", "ManagedSpectrumStorageTestFixture.cs"),
+}
+
+
+def test_sources():
+    tests = Path(__file__).resolve().parents[1] / "tests"
+    for path in sorted(tests.rglob("*.cs")):
+        if not {"bin", "obj"} & set(path.parts):
+            yield path, path.read_text(encoding="utf-8-sig")
+
+
+def database_classes(sources):
+    classes = {}
+    partial_keys = set()
+    for path, source in sources:
+        if not DB_SIGNAL.search(source):
+            continue
+        if (path.parent.name, path.name) in HELPERS and not re.search(
+            r"RequiresPostgres|PostgresIsolation|\[[^\]]*" + DB_ATTRIBUTE, source
+        ):
+            continue
+        unsupported = f"{path}: use top-level public classes and one database attribute per bracket"
+        # Keep offsets while ignoring braces in comments and strings.
+        tokens = re.compile(
+            r'//[^\n]*|/\*.*?\*/|""".*?"""|@"(?:[^"]|"")*"|"(?:\\.|[^"\\])*"|'
+            r"'(?:\\.|[^'\\])*'",
+            flags=re.S,
+        )
+        source = tokens.sub(lambda m: " " * len(m[0]) if m[0].startswith("/") else m[0], source)
+        masked = tokens.sub(lambda m: " " * len(m[0]), source)
+        namespace = re.search(r"\bnamespace\s+([\w.]+)\s*;", masked)
+        declarations = list(CLASS.finditer(masked))
+        if not declarations or re.search(r"\bnamespace\s+[\w.]+\s*\{", masked):
+            raise AssertionError(unsupported)
+        start = 0
+        for declaration in declarations:
+            depth = 1
+            for brace in re.finditer(r"[{}]", masked[declaration.end():]):
+                depth += 1 if brace[0] == "{" else -1
+                if not depth:
+                    break
+            if depth or declaration.start() < start:
+                raise AssertionError(unsupported)
+            end = declaration.end() + brace.end()
+            header = source[start:declaration.start()]
+            body = source[declaration.end():end]
+            if DB_SIGNAL.search(
+                TRAIT.sub("", header) + source[declaration.start():declaration.end()]
+            ):
+                raise AssertionError(unsupported)
+            remaining = ATTRIBUTE.sub("", TRAIT.sub("", body))
+            if DB_SIGNAL.search(remaining.replace("FLOWPILOT_TEST_POSTGRES", "")) or re.search(
+                r'\[\s*Collection\b[^\]]*"Postgres"', COLLECTION.sub("", header)
+            ):
+                raise AssertionError(unsupported)
+            prefix = re.sub(r"^public sealed class \w+;\s*", "", masked[start:declaration.start()], flags=re.M)
+            if re.search(r"\b(?:class|struct|record|interface)\s+\w+", prefix):
+                raise AssertionError(unsupported)
+            key = (path.parent, namespace[1] if namespace else "", declaration[1])
+            partial = "partial " in declaration[0]
+            if key in classes and (not partial or key not in partial_keys):
+                raise AssertionError(unsupported)
+            if partial:
+                partial_keys.add(key)
+            classes.setdefault(key, []).append((path, header, body))
+            start = end
+        if DB_SIGNAL.search(source[start:]):
+            raise AssertionError(unsupported)
+    return classes
+
+
+def require_database_traits(classes):
+    for (project, _, name), parts in classes.items():
+        headers = "\n".join(header for _, header, _ in parts)
+        traits = TRAIT.findall(headers)
+        marked = ("RequiresPostgres", "true") in traits
+        if any(key == "RequiresPostgres" and value != "true" for key, value in traits):
+            raise AssertionError(f"{name}: expected RequiresPostgres=true")
+        # These mixed suites also contain ordinary backend tests. A class trait would move them.
+        mixed = (project.name, name) in {
+            ("Host.FunctionalTests", "PostgresMigrationTests"),
+            ("Host.FunctionalTests", "SignalRHubIntegrationTests"),
+            ("ScientificData.Tests", "ManagedSpectrumStorageCrashWindowTests"),
+            ("ScientificData.Tests", "ManagedSpectrumStoragePhaseCTests"),
+        }
+        if mixed and not marked:
+            for path, _, body in parts:
+                for match in ATTRIBUTE.finditer(body):
+                    preceding = body[:match.start()].rstrip().splitlines()[-1:]
+                    if not preceding or not re.fullmatch(
+                        r'\[Trait\("RequiresPostgres",\s*"true"\)\]', preceding[0].strip()
+                    ):
+                        raise AssertionError(f"{path}: database method requires RequiresPostgres")
+                if "FLOWPILOT_TEST_POSTGRES" in body and not ATTRIBUTE.search(body):
+                    raise AssertionError(f"{path}: missing RequiresPostgres")
+            marked = any(ATTRIBUTE.search(body) for _, _, body in parts)
+        for path, _, body in parts:
+            if ATTRIBUTE.search(body) or "FLOWPILOT_TEST_POSTGRES" in body or (
+                project.name == "Host.FunctionalTests" and TRAIT.search(body)
+            ):
+                if not marked:
+                    raise AssertionError(f"{path}: {name} requires class-level RequiresPostgres")
+        if marked and project.name == "Host.FunctionalTests":
+            if sum(key == "PostgresIsolation" for key, _ in traits) != 1:
+                raise AssertionError(f"{name}: expected exactly one PostgresIsolation")
+
+
+def require_host_collections(classes):
+    allowed = {"Exclusive", "Isolated", "WorkflowManagedSpectraA", "WorkflowManagedSpectraB"}
+    seen = {}
+    for (project, _, name), parts in classes.items():
+        if project.name != "Host.FunctionalTests":
+            continue
+        headers = "\n".join(header for _, header, _ in parts)
+        groups = [value for key, value in TRAIT.findall(headers) if key == "PostgresIsolation"]
+        if not groups:
+            continue
+        if len(groups) != 1 or groups[0] not in allowed:
+            raise AssertionError(f"{name}: invalid PostgresIsolation {groups}")
+        if bool(COLLECTION.search(headers)) != (groups[0] != "Isolated"):
+            raise AssertionError(f"{name}: incorrect Postgres collection")
+        seen[name] = groups[0]
+    return seen
+
+
 class PostgresResultTests(unittest.TestCase):
     def test_all_markers_pass(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -199,67 +333,64 @@ class PostgresResultTests(unittest.TestCase):
                     verify_backend(results)
 
     def test_database_attributes_and_environment_require_traits(self):
-        tests = Path(__file__).resolve().parents[1] / "tests"
-        attribute = r"\[\s*(?:PostgresRequired|PostgresAcceptance|DisposableSpectralPreviewDatabase|FolderDeleteAcceptance)(?:Fact|Theory)\b"
-        trait = r'Trait\s*\(\s*"RequiresPostgres"\s*,\s*"true"\s*\)'
-        helpers = {"PostgresRequiredAttributes.cs", "MethodApiTestBase.cs", "ManagedSpectrumStorageTestFixture.cs"}
-        classes = {}
-        for path in sorted(tests.rglob("*.cs")):
-            if {"bin", "obj"} & set(path.parts):
-                continue
-            source = path.read_text(encoding="utf-8-sig")
-            if not re.search(attribute + "|FLOWPILOT_TEST_POSTGRES|" + trait, source):
-                continue
-            declarations = list(re.finditer(r"^public (?:sealed |abstract |partial )*class (\w+)", source, re.M))
-            if path.name in helpers and not re.search(attribute, source):
-                continue
-            self.assertTrue(declarations, str(path))
-            start = 0
-            for index, declaration in enumerate(declarations):
-                end = len(source)
-                if index + 1 < len(declarations):
-                    limit = declarations[index + 1].start()
-                    end = max(source.rfind("}", declaration.end(), limit),
-                              source.rfind(";", declaration.end(), limit)) + 1
-                part = source[start:end]
-                if re.search(attribute + "|FLOWPILOT_TEST_POSTGRES|" + trait, part):
-                    classes.setdefault((path.parent, declaration[1]), []).append((path, part))
-                start = end
-        for (project, name), parts in classes.items():
-            headers = "\n".join(source.split("class " + name, 1)[0].rsplit("}", 1)[-1] for _, source in parts)
-            class_trait = re.search(trait, headers)
-            if project.name == "Host.FunctionalTests":
-                self.assertTrue(class_trait or any(re.search(trait, part) for _, part in parts), name)
-                self.assertEqual(len(re.findall(r'Trait\s*\(\s*"PostgresIsolation"', headers)), 1, name)
-            for path, source in parts:
-                if "FLOWPILOT_TEST_POSTGRES" in source:
-                    self.assertTrue(class_trait or re.search(attribute, source), str(path))
-                for match in re.finditer(attribute, source):
-                    prefix = source[:match.start()].rsplit("}", 1)[-1]
-                    self.assertTrue(class_trait or re.search(trait, prefix), f"{path}:{source.count(chr(10), 0, match.start()) + 1}")
+        require_database_traits(database_classes(test_sources()))
 
     def test_host_postgres_classes_have_valid_isolation_traits_and_collections(self):
-        host_dir = Path(__file__).resolve().parent.parent / "tests" / "Host.FunctionalTests"
-        allowed_groups = {"Exclusive", "Isolated", "WorkflowManagedSpectraA", "WorkflowManagedSpectraB"}
-        seen_classes = {}
-        for cs_file in sorted(host_dir.glob("*.cs")):
-            text = cs_file.read_text(encoding="utf-8")
-            for declaration in re.finditer(r"^public sealed(?: partial)? class (\w+)", text, re.M):
-                cls_name = declaration[1]
-                header = text[:declaration.start()].rsplit("}", 1)[-1]
-                groups = re.findall(r'\[Trait\("PostgresIsolation",\s*"([^"]+)"\)\]', header)
-                if not groups:
-                    continue
-                self.assertEqual(len(groups), 1, cls_name)
-                group = groups[0]
-                self.assertIn(group, allowed_groups, cls_name)
-                self.assertEqual('[Collection("Postgres")]' in header, group != "Isolated", cls_name)
-                seen_classes[cls_name] = group
-        self.assertIn("WorkflowRunApiTests", seen_classes)
+        seen_classes = require_host_collections(database_classes(test_sources()))
         self.assertEqual(seen_classes["WorkflowRunApiTests"], "Isolated")
         self.assertEqual(seen_classes["WorkflowRunExclusiveApiTests"], "Exclusive")
         for shard in "AB":
             self.assertEqual(seen_classes["WorkflowRunManagedSpectraApiTests" + shard], "WorkflowManagedSpectra" + shard)
+
+    def test_invalid_database_classifications(self):
+        host = Path("Host.FunctionalTests/Example.cs")
+        other = Path("Other.Tests/Example.cs")
+        required = '[Trait("RequiresPostgres", "true")]'
+        isolated = '[Trait("PostgresIsolation", "Isolated")]'
+        declaration = "public sealed class Example"
+        method = "[PostgresRequiredFact] public void Run() {}"
+        example = f"{declaration} {{ {method} }}"
+        valid = f"{required}\n{isolated}\n{example}"
+        for case, path, source, error in [
+            ("a", other, example, "RequiresPostgres"),
+            ("b", host, f"{required}\n{example}", "PostgresIsolation"),
+            ("c", host, f"{isolated}\n{valid}", "PostgresIsolation"),
+            ("d", host, f"{isolated}\n{declaration} {{ {required} {method} }}", "RequiresPostgres"),
+            ("e", other, f'{declaration} {{ string value = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES"); }}', "RequiresPostgres"),
+            ("f1", host, f'[Collection("Postgres")]\n{valid}', "collection"),
+            ("f2", host, valid.replace("Isolated", "Exclusive"), "collection"),
+            ("g", host, f"namespace X {{\n    {example}\n}}", "top-level"),
+            ("comment", other, f"// {required}\n{example}", "RequiresPostgres"),
+            ("unrecognized", other, f"internal sealed class Example {{ {method} }}", "top-level"),
+            ("shared", host, f"{valid}\npublic sealed class Other {{ {method} }}", "RequiresPostgres"),
+            ("mixed", host, f"{isolated}\n{example.replace('Example', 'PostgresMigrationTests')}", "RequiresPostgres"),
+            ("h", host, f'[{required[1:-1]}, {isolated[1:-1]}]\n{example}', "one database attribute"),
+        ]:
+            with self.subTest(case=case), self.assertRaisesRegex(AssertionError, error):
+                classes = database_classes([(path, source)])
+                require_database_traits(classes)
+                require_host_collections(classes)
+
+    def test_partial_database_class_combines_attributes_across_files(self):
+        sources = [
+            (Path("Host.FunctionalTests/A.cs"), '[Trait("RequiresPostgres", "true")]\n'
+             '[Trait("PostgresIsolation", "Isolated")]\npublic sealed partial class Example {}'),
+            (Path("Host.FunctionalTests/B.cs"), "public sealed partial class Example {\n"
+             "    [PostgresRequiredFact] public void Run() {}\n}"),
+        ]
+        classes = database_classes(sources)
+        require_database_traits(classes)
+        self.assertEqual(require_host_collections(classes), {"Example": "Isolated"})
+
+    def test_only_database_class_in_shared_file_requires_traits(self):
+        source = """public sealed class Plain { [Fact] public void Run() {} }
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class Database { [PostgresRequiredFact] public void Run() {} }
+"""
+        classes = database_classes([(Path("Host.FunctionalTests/Shared.cs"), source)])
+        require_database_traits(classes)
+        self.assertEqual(require_host_collections(classes), {"Database": "Isolated"})
 
     def test_lane_partitions_are_disjoint_and_complete(self):
         self.assertEqual(EXCLUSIVE_REQUIRED_TESTS & PARALLEL_REQUIRED_TESTS, set())
