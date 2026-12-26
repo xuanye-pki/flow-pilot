@@ -29,16 +29,11 @@ import {
   CONVERT_Y_TARGETS,
   DISCRETE_FILTER_WIDTHS,
   ORDINATE_UNIT_LABELS,
+  convertXIntervals, scanWavelengthUnits, timeAxisUnits,
   isUnaryArithmeticOperator,
   type ProcessingAxisRange,
   type ProcessingStep,
 } from './processingChains';
-
-const timeAxisUnits = ['s', 'min', 'h'] as const;
-const scanWavelengthUnits = ['nm', 'cm-1', 'um', 'A'] as const;
-export const convertXIntervals: Record<string, string> = {
-  'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10',
-};
 
 const pairedThresholdFields = [
   { key: 'thresholdA', label: 'Peak threshold (A)', hint: '0.00001–10 A', unit: 'A' },
