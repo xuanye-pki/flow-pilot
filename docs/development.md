@@ -6,7 +6,7 @@ S1 starts a single Phoenix wavelength Passive Scan. DeviceHost preserves command
 
 - .NET SDK 10.0.300 (see [global.json](../global.json)).
 - Node.js 24 and pnpm 11.5.0.
-- Python 3.10+ for the existing wine-analysis fixture check.
+- Python 3.10+ for the PostgreSQL acceptance scripts.
 - PostgreSQL for S1 persistence; Docker with Compose can provide a local development instance.
 - Linux or Windows for Server/DeviceHost single-instance locking. Checked-in host configuration uses Windows paths and local UDS.
 - Windows PowerShell 5.1+ or PowerShell 7 for the development launcher, or VS Code with the C# extension for the debug launch configurations.
@@ -274,6 +274,13 @@ result also opens its trace directly. Neither entry displays formal result value
 
 Run individual checks from the repository root after [restoring dependencies](#restore-dependencies).
 
+Start with the smallest relevant command. Expand to the module after integration.
+
+- For a known rule use `pnpm --dir web/flow-pilot-web test numberDraft.test.ts` first. For a logic change use `pnpm --dir web/flow-pilot-web test:related --project logic src/features/methods/processing/equationSpectrumCsv.ts`. Omit `--project logic` to include dependent components. Shared utilities can pull in entire workspaces. Static import selection can miss dynamic imports, global setup and configuration changes. Run the affected project or the full suite for these.
+- Run `pnpm --dir web/flow-pilot-web test --project logic` for Node tests or `pnpm --dir web/flow-pilot-web test src/features/methods` for the whole methods module including components.
+- For .NET use `dotnet test tests/Methods.Tests --no-restore --filter FullyQualifiedName~Scan` then remove the name filter for the module. For projects with database tests keep `--filter 'RequiresPostgres!=true'` locally and run the isolated PostgreSQL lane separately.
+- Before merge require all [Validation jobs](../.github/workflows/validation.yml). Windows runs desktop Go tests and regular .NET tests including native Windows file publication. Linux runs the web tests and build, Python checks and the complementary `RequiresPostgres=true` lane. The latter runs the startup test first, then the remaining database tests serially. Three reconnect tests also run on Linux to catch platform-sensitive socket teardown and exclusive login failures. Neither .NET lane alone constitutes full regression.
+
 | Scope | Command |
 | --- | --- |
 | Build all .NET projects | `dotnet build FlowPilot.sln --no-restore` |
@@ -282,10 +289,10 @@ Run individual checks from the repository root after [restoring dependencies](#r
 | PostgreSQL/S1 acceptance with simulated instruments | `bash scripts/check-postgres.sh` |
 | Frontend types | `pnpm --dir web/flow-pilot-web check` |
 | Frontend types and production build | `pnpm --dir web/flow-pilot-web build` |
-| Synthetic wine-analysis fixtures | `python3 tests/fixtures/wine-analysis/verify.py` |
+| Windows desktop | `go -C web/flow-pilot-web/desktop test -count=1 ./...` |
 
-The regular lane builds .NET, runs .NET and Vitest tests, checks and builds the
-web client, and compares the synthetic wine-analysis fixtures. It deliberately
+The regular lane builds .NET, runs .NET and Vitest tests, and checks and builds
+the web client. It deliberately
 unsets the test database configuration and excludes tests marked
 `RequiresPostgres=true` instead of counting their early returns as passes.
 Mark new tests that require a live database with the same trait.
@@ -317,11 +324,7 @@ durability, or production readiness.
 
 ### Form controls
 
-Run `pnpm --dir web/flow-pilot-web storybook` and open [Storybook](http://127.0.0.1:6006). The gallery includes field states, Light/Dark and Standard/Compact. The new-method stories use an in-page demonstration registry and draft editor.
-
 The reusable entry points are [form layout](../web/flow-pilot-web/src/shared/ui/forms/index.ts), [inputs](../web/flow-pilot-web/src/shared/ui/inputs/index.ts), [React Hook Form adapters](../web/flow-pilot-web/src/shared/ui/form-adapters/rhf/index.ts), and [scientific controls](../web/flow-pilot-web/src/shared/scientific-ui/index.ts). Keep numeric drafts as strings through UI validation. At the API boundary, convert according to the target contract. Provide a conversion function for the allowed unit set when consumers can change units.
-
-Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site in `web/flow-pilot-web/artifacts/storybook`.
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 
