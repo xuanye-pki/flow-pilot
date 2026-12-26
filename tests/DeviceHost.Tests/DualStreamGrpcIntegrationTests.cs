@@ -32,7 +32,8 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
     public DualStreamGrpcIntegrationTests()
     {
-        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-grpc-test-{Guid.NewGuid():N}");
+        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows CI runners.
+        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-g-{Guid.NewGuid().ToString("N")[..12]}");
         Directory.CreateDirectory(_tempDir);
     }
 

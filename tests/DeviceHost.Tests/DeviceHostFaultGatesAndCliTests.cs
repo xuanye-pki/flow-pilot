@@ -20,7 +20,8 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
     public DeviceHostFaultGatesAndCliTests()
     {
-        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-s1-06-dh-{Guid.NewGuid():N}");
+        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows CI runners.
+        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-dh-{Guid.NewGuid().ToString("N")[..12]}");
         Directory.CreateDirectory(_tempDir);
     }
 

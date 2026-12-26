@@ -50,7 +50,8 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
 
     private static string CreateTempDir()
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"fp-s1-06-e2e-{Guid.NewGuid():N}");
+        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows.
+        var dir = Path.Combine(Path.GetTempPath(), $"fp-e2e-{Guid.NewGuid().ToString("N")[..12]}");
         Directory.CreateDirectory(dir);
         return dir;
     }
