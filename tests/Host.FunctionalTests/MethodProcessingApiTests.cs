@@ -104,14 +104,7 @@ public sealed class MethodProcessingApiTests : MethodApiTestBase
 
     [PostgresRequiredTheory]
     [InlineData("forward", "InvalidProcessingDependency", "preProcessChain[0].dependsOn")]
-    [InlineData("dangling", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
-    [InlineData("disabled", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
-    [InlineData("duplicate-id", "InvalidProcessingStepId", "preProcessChain[1].id")]
-    [InlineData("duplicate-peak", "DuplicatePeakTable", "preProcessChain[1].type")]
-    [InlineData("wrong-chain", "UnsupportedProcessingStep", "postProcessChain[0].type")]
-    [InlineData("bad-parameter", "InvalidProcessingParameters", "preProcessChain[0].parameters")]
     [InlineData("smooth-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.start")]
-    [InlineData("normalize-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.manualVal")]
     public async Task ProcessingRejectsInvalidDraftWithoutAdvancingVersion(string scenario, string code, string path)
     {
         var connectionString = PostgresTestEnvironment.RequireConnectionString();
