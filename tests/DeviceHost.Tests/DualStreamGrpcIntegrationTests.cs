@@ -2101,12 +2101,14 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
 
         // The terminal response can arrive before the snapshot clears the active operation.
+        // AutoZero 尚未实现；功能实现时需明确"收到终态后立即重放"的契约，并移除此等待。
         await WaitUntilAsync(() => coordinator.GetSessionSnapshot().ActiveOperationId is null);
         var replay = await coordinator.DispatchAutoZeroAsync(req);
         Assert.Equal(Contracts.DeviceCommandStatus.IdempotentReplay, replay.Status);
         Assert.Equal(Contracts.DeviceOperationState.Completed, replay.ExecutionState);
         Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
 
+        // AutoZero 尚未实现；功能实现时需明确"收到终态后立即重放"的契约，并移除此等待。
         await WaitUntilAsync(() => coordinator.GetSessionSnapshot().ActiveOperationId is null);
         var conflictDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent0));
         var conflict = await coordinator.DispatchAutoZeroAsync(req with
