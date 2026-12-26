@@ -104,7 +104,7 @@ dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --
     --filter "FullyQualifiedName=$startup_test" --logger trx --results-directory "$results/startup"
 python3 scripts/check_postgres_results.py "$results/startup" --startup-only
 
-printf '%s\n' 'Running the remaining .NET acceptance tests with disposable PostgreSQL and simulated instruments.'
-dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter "FullyQualifiedName!=$startup_test" \
+printf '%s\n' 'Running remaining PostgreSQL tests. Run the complementary non-database suite on Windows.'
+dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter "RequiresPostgres=true&FullyQualifiedName!=$startup_test" \
     --logger trx --results-directory "$results/remaining"
 python3 scripts/check_postgres_results.py "$results"

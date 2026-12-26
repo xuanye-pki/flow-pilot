@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +43,9 @@ class PostgresResultTests(unittest.TestCase):
 
     def test_external_database_override_fails_before_any_tools(self):
         wrapper = Path(__file__).with_name("check-postgres.sh")
+        # Windows CreateProcess can prefer the WSL launcher over Git Bash on PATH.
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required for the PostgreSQL wrapper tests")
         with tempfile.TemporaryDirectory() as directory:
             fake_docker = Path(directory) / "docker"
             fake_docker.write_text("#!/bin/sh\nprintf 'Docker unexpectedly invoked' >&2\nexit 42\n", encoding="utf-8")
@@ -49,7 +53,7 @@ class PostgresResultTests(unittest.TestCase):
             for variable in ("FLOWPILOT_TEST_POSTGRES", "FLOWPILOT_TEST_POSTGRES_SECOND", "FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW"):
                 with self.subTest(variable=variable):
                     result = subprocess.run(
-                        ["bash", wrapper],
+                        [bash, wrapper],
                         env=os.environ | {"PATH": directory + os.pathsep + os.environ["PATH"], variable: "do-not-use"},
                         capture_output=True, text=True, check=False,
                     )
