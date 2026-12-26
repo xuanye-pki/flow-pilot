@@ -324,6 +324,8 @@ durability, or production readiness.
 
 ### Form controls
 
+Storybook has been removed; perform visual acceptance in the full workbench. Start the stack with `.\scripts\start-develop-host.ps1` (or `pnpm --dir web/flow-pilot-web dev` for frontend-only checks) and open <http://127.0.0.1:5273>. In the top-right workbench toolbar, toggle **Standard/Compact** density (`Standard density` / `Compact density`) and **Light/Dark** theme (`Switch to dark theme` / `Switch to light theme`). Record the viewport size, theme, density, data state, and screenshots.
+
 The reusable entry points are [form layout](../web/flow-pilot-web/src/shared/ui/forms/index.ts), [inputs](../web/flow-pilot-web/src/shared/ui/inputs/index.ts), [React Hook Form adapters](../web/flow-pilot-web/src/shared/ui/form-adapters/rhf/index.ts), and [scientific controls](../web/flow-pilot-web/src/shared/scientific-ui/index.ts). Keep numeric drafts as strings through UI validation. At the API boundary, convert according to the target contract. Provide a conversion function for the allowed unit set when consumers can change units.
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
