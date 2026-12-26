@@ -11,6 +11,7 @@ namespace FlowPilot.Tests.Host;
 public sealed class PostgresCollectionDefinition;
 
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 public sealed class PostgresMigrationTests : IDisposable
 {
     private readonly string _tempDir;

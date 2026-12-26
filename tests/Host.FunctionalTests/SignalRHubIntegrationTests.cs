@@ -39,6 +39,7 @@ using FlowPilot.Tests.Support;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 public sealed class SignalRHubIntegrationTests : IAsyncLifetime
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

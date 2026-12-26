@@ -44,6 +44,7 @@ using FlowPilot.Tests.Support;
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 [Trait("RequiresPostgres", "true")]
 public sealed class WorkflowEndToEndTests : IAsyncLifetime
 {

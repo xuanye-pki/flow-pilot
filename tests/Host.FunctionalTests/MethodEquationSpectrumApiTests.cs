@@ -149,8 +149,8 @@ public sealed class MethodEquationSpectrumKestrelTests
     }
 }
 
-[Collection("Postgres")]
 [Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
 public sealed class MethodEquationSpectrumApiTests : MethodApiTestBase
 {
     [PostgresRequiredFact]

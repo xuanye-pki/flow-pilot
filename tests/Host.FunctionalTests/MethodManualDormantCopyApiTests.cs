@@ -4,8 +4,8 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-[Collection("Postgres")]
 [Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
 public sealed class MethodManualDormantCopyApiTests : MethodApiTestBase
 {
     // Provisional names for the isolated acceptance draft. Do not couple this lane to prepared Save As V1–V6.
