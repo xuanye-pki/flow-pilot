@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../TestSupport/ShortTempDirectory.cs" Link="ShortTempDirectory.cs" />
     <None Include="../fixtures/equation-preview-vectors.json" Link="equation-preview-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/wine-analysis/samples/chianti-1.csv" Link="wine-analysis/chianti-1.csv" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/spectral-reference-preview.json" Link="spectral-reference-preview.json" CopyToOutputDirectory="PreserveNewest" />

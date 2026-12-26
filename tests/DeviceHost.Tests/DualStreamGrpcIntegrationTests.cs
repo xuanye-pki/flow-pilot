@@ -15,6 +15,7 @@ using FlowPilot.InstrumentSimulator.Spectra;
 using Contracts = FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Server.DeviceHostAdapter;
+using FlowPilot.Tests.Support;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
@@ -32,9 +33,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
 
     public DualStreamGrpcIntegrationTests()
     {
-        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows CI runners.
-        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-g-{Guid.NewGuid().ToString("N")[..12]}");
-        Directory.CreateDirectory(_tempDir);
+        _tempDir = ShortTempDirectory.Create("fp-g");
     }
 
     public async ValueTask DisposeAsync()
@@ -1321,6 +1320,7 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
     }
 
     [Fact]
+    [Trait("PlatformSensitive", "true")]
     public async Task RebuildInstrumentSessionViaControlStreamRebuildsTcpAndPreservesOperatorConfirmationGate()
     {
         var sim = StartSimulator(out var faults);

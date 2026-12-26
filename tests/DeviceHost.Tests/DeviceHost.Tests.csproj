@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../TestSupport/ShortTempDirectory.cs" Link="ShortTempDirectory.cs" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost.Protocol/FlowPilot.DeviceHost.Protocol.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.DeviceHost/FlowPilot.DeviceHost.csproj" />
     <ProjectReference Include="../../src/Hosts/FlowPilot.HostRuntime/FlowPilot.HostRuntime.csproj" />

@@ -9,6 +9,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.DeviceHost;
 
@@ -20,9 +21,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
     public DeviceHostFaultGatesAndCliTests()
     {
-        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows CI runners.
-        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-dh-{Guid.NewGuid().ToString("N")[..12]}");
-        Directory.CreateDirectory(_tempDir);
+        _tempDir = ShortTempDirectory.Create("fp-dh");
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

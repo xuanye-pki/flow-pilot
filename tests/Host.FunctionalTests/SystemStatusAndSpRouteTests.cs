@@ -313,6 +313,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("PlatformSensitive", "true")]
     public async Task EndToEndStartupOfflineAutoRecoverPollingTimeoutHoldAndRebuildViaHttpEndpoint()
     {
         var freeInstrumentPort = GetFreeTcpPort();

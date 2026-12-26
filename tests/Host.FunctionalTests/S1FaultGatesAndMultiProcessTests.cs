@@ -26,6 +26,7 @@ using FlowPilot.Server.DeviceHostAdapter;
 using FlowPilot.Server.Endpoints;
 using FlowPilot.Server.Integration;
 using FlowPilot.Server.Persistence;
+using FlowPilot.Tests.Support;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,18 +44,10 @@ public sealed class S1FaultGatesAndMultiProcessTests : IAsyncLifetime
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private readonly string _tempDir = CreateTempDir();
+    private readonly string _tempDir = ShortTempDirectory.Create("fp-e2e");
     private readonly List<IAsyncDisposable> _asyncDisposables = [];
     private readonly List<IDisposable> _disposables = [];
     private readonly List<Process> _childProcesses = [];
-
-    private static string CreateTempDir()
-    {
-        // Keep the temp directory short so nested .sock paths stay under the 108-byte Unix domain socket limit on Windows.
-        var dir = Path.Combine(Path.GetTempPath(), $"fp-e2e-{Guid.NewGuid().ToString("N")[..12]}");
-        Directory.CreateDirectory(dir);
-        return dir;
-    }
 
     public Task InitializeAsync() => Task.CompletedTask;
 
