@@ -276,9 +276,19 @@ Run individual checks from the repository root after [restoring dependencies](#r
 
 Start with the smallest relevant command. Expand to the module after integration.
 
-- For a known rule use `pnpm --dir web/flow-pilot-web test numberDraft.test.ts` first. For a logic change use `pnpm --dir web/flow-pilot-web test:related --project logic src/features/methods/processing/equationSpectrumCsv.ts`. Omit `--project logic` to include dependent components. Shared utilities can pull in entire workspaces. Static import selection can miss dynamic imports, global setup and configuration changes. Run the affected project or the full suite for these.
+- For a known rule use `pnpm --dir web/flow-pilot-web test numberDraft.test.ts` first. For a logic change use `pnpm --dir web/flow-pilot-web test:logic:related src/features/methods/processing/equationSpectrumCsv.ts`. Use `test:related` to include dependent components. Shared utilities can pull in entire workspaces. Static import selection can miss dynamic imports, global setup and configuration changes. Run the affected project or the full suite for these.
 - Run `pnpm --dir web/flow-pilot-web test --project logic` for Node tests or `pnpm --dir web/flow-pilot-web test src/features/methods` for the whole methods module including components.
 - For .NET use `dotnet test tests/Methods.Tests --no-restore --filter FullyQualifiedName~Scan` then remove the name filter for the module. For projects with database tests keep `--filter 'RequiresPostgres!=true'` locally and run the isolated PostgreSQL lane separately.
+### Intermittent test failures
+
+- [Run 51917128548](https://github.com/xuanye-pki/flow-pilot/actions/runs/51917128548) failed the abandoned Windows mutex assertion in `HostRuntimeLockTests.WindowsLockRejectsContentionAndDetectsAbandonedMutexTakeover`. Runs 51917643338, 51922072690 and 51922448632 passed. Check the TRX for the exact assertion, then run `dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore -m:1 --filter "FullyQualifiedName~HostRuntimeLockTests"` on Windows. Compare isolated and concurrent runs. The test uses a unique mutex name and a worker thread that exits while holding it.
+- On Windows under high load, the third `test:related` run for `processingChains.ts` timed out in three tests across two files after two 495-test passes. Record CPU load and the failing files. Repeat `pnpm --dir web/flow-pilot-web test:related src/features/methods/processing/processingChains.ts` with other builds stopped. Use `test:logic:related` for pure rule iteration and retain the full regression check.
+
+### CI test lanes
+
+- The Windows backend builds once and runs up to three test projects concurrently. Each project must produce passing TRX with zero skips.
+- Managed spectra tests use a fixed `scientific_data` schema. Initialization checks `scientific_data.artifacts` and reuses an existing schema. Each shard has its own disposable database and keeps `[Collection("Postgres")]`. Host xUnit enables parallel test collections. Isolated classes use separate collections, while the Postgres collection disables parallel execution.
+
 - Before merge require all [Validation jobs](../.github/workflows/validation.yml): `web-test`, `web-build`, `desktop`, `backend`, `postgres-exclusive`, `postgres-parallel`, and `linux-reconnect`. Windows runs desktop Go tests and regular .NET tests (`RequiresPostgres!=true`) including native Windows file publication. Linux runs web tests and web build in parallel, Python checks, the sharded `RequiresPostgres=true` lanes (`postgres-exclusive` for startup smoke plus schema-resetting/multi-process/simulator fixtures; `postgres-parallel` for `wfrun_a`, `wfrun_b`, `isolated`, and `scidata` in parallel on dedicated databases), and `linux-reconnect` (three `PlatformSensitive=true` socket teardown/exclusive login checks). All .NET CI jobs upload TRX artifacts (`if: always()`). Neither .NET lane alone constitutes full regression.
 
 | Scope | Command |
