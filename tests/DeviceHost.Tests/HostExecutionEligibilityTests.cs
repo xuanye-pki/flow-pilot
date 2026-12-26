@@ -428,15 +428,11 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
                 PollInterval = TimeSpan.FromMilliseconds(15),
             }))
         {
-            var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 2);
+            // Arm the fault before dispatch so the first read cannot race the injection.
+            faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
             var scan1 = await session1.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-hist-unk", "cmd-hist-unk", "PassiveScan", "v1", digest,
                 session1.Journal.HostGeneration, 300, 310, 1, PhoenixScanSpeed.Speed480));
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await barrier.WaitUntilReachedAsync(cts.Token);
-
-            faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
-            barrier.Release();
             await scan1.CompletionTask!;
 
             var batch = await session1.Spool.FetchSpoolChunksAsync("op-hist-unk", "primary", 0, 64, 1024 * 1024);

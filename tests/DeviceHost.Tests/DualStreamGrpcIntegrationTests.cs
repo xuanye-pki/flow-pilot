@@ -2100,11 +2100,14 @@ public sealed class DualStreamGrpcIntegrationTests : IAsyncDisposable
         Assert.Equal(PhoenixAutoZeroMode.Percent100, sim.State.GetAutoZeroMode());
         Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
 
+        // The terminal response can arrive before the snapshot clears the active operation.
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().ActiveOperationId is null);
         var replay = await coordinator.DispatchAutoZeroAsync(req);
         Assert.Equal(Contracts.DeviceCommandStatus.IdempotentReplay, replay.Status);
         Assert.Equal(Contracts.DeviceOperationState.Completed, replay.ExecutionState);
         Assert.Equal(1, Volatile.Read(ref autoZeroCalls));
 
+        await WaitUntilAsync(() => coordinator.GetSessionSnapshot().ActiveOperationId is null);
         var conflictDigest = SemanticDigestCalculator.ComputeAutoZeroDigest("AutoZero", "v1", nameof(Contracts.DeviceAutoZeroMode.Percent0));
         var conflict = await coordinator.DispatchAutoZeroAsync(req with
         {
