@@ -80,6 +80,32 @@ jobs:
         env:
           FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres
         run: bash scripts/check-postgres.sh
+      - name: Upload PostgreSQL test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-trx
+          path: TestResults/postgres
+          if-no-files-found: warn
+
+  linux-reconnect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore FlowPilot.sln
+      - name: Build platform-sensitive test projects
+        run: |
+          dotnet build tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore
+          dotnet build tests/DeviceHost.Tests/DeviceHost.Tests.csproj --no-restore
+          dotnet build tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-restore
       # TCP teardown and exclusive login have also failed specifically on Linux.
       # Run the three projects serially because their tight socket/login timeouts flake under CPU contention.
       - name: Check platform-sensitive reconnects on Linux
@@ -93,12 +119,10 @@ jobs:
           dotnet test tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-build --no-restore -m:1 \
             --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/s0probe"
           python3 scripts/check_platform_sensitive_results.py "$trx_dir"
-      - name: Upload PostgreSQL and reconnect test results
+      - name: Upload Linux reconnect test results
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: postgres-trx
-          path: |
-            TestResults/postgres
-            TestResults/platform-sensitive
+          name: linux-reconnect-trx
+          path: TestResults/platform-sensitive
           if-no-files-found: warn
