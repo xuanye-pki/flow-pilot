@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useTheme } from '@mui/material/styles';
 import { LineChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent } from 'echarts/components';
-import { init, use, type EChartsType } from 'echarts/core';
+import { init, use as registerECharts, type EChartsType } from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useTranslation } from 'react-i18next';
 import { i18n } from '../../shared/i18n';
 import { colors, spacing, typography } from '../../shared/tokens/designTokens';
 import type { SpectrumPoint } from './acquisitionTypes';
 
-use([LineChart, DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent, CanvasRenderer]);
+registerECharts([LineChart, DataZoomComponent, GridComponent, MarkPointComponent, TooltipComponent, CanvasRenderer]);
 
 // The dark Measurement Workspace prototype uses this teal for the same series.
 const spectrumColors = { light: colors.series.teal, dark: '#2CA6AA' };

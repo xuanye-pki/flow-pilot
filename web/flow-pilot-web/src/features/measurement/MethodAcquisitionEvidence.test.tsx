@@ -7,7 +7,8 @@ import type {
   MethodApiClient,
   WavelengthScanMethodRevision,
   WavelengthScanMethodRevisionSummary,
-} from '../methods/methodApi';
+} from '../methods/api/methodApi';
+import { createFakeMethodApi } from '../methods/api/methodApiTestHelper';
 import type { FlowPilotApiClient } from './acquisitionApi';
 import type { AcquisitionRealtimeClient } from './acquisitionRealtime';
 import type { AcquisitionRecord } from './acquisitionTypes';
@@ -256,17 +257,11 @@ describe('Method-based acquisition and device evidence UI', () => {
     };
 
     const status = makeOpenStatus();
-    const methods: MethodApiClient = {
+    const methods: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-      list: vi.fn(async () => []),
-      create: vi.fn(),
-      getMethod: vi.fn(),
-      saveDraft: vi.fn(),
-      validate: vi.fn(),
-      publish: vi.fn(),
       listRevisions: vi.fn(async () => [toSummary(rev)]),
       getRevision: vi.fn(async () => rev),
-    };
+    });
 
     const startAcquisition = vi.fn(async () => completedAcq);
     const apiClient: FlowPilotApiClient = {
@@ -464,17 +459,11 @@ describe('Method-based acquisition and device evidence UI', () => {
     };
 
     const status = makeOpenStatus();
-    const methods: MethodApiClient = {
+    const methods: MethodApiClient = createFakeMethodApi({
       getCapabilities: vi.fn(async () => capabilitiesFixture),
-      list: vi.fn(async () => []),
-      create: vi.fn(),
-      getMethod: vi.fn(),
-      saveDraft: vi.fn(),
-      validate: vi.fn(),
-      publish: vi.fn(),
       listRevisions: vi.fn(async () => [toSummary(pctTRev)]),
       getRevision: vi.fn(async () => pctTRev),
-    };
+    });
 
     const apiClient: FlowPilotApiClient = {
       getSystemStatus: vi.fn(async () => status),
@@ -656,10 +645,10 @@ describe('Method-based acquisition and device evidence UI', () => {
     const original = makeRevision();
     const active = { ...toSummary(original), revisionId: 'another-revision', methodId: 'another-method', methodName: '备用方法' };
     let catalogue = [toSummary(original), active];
-    const methods: MethodApiClient = {
-      getCapabilities: vi.fn(), list: vi.fn(), create: vi.fn(), getMethod: vi.fn(), saveDraft: vi.fn(),
-      validate: vi.fn(), publish: vi.fn(), listRevisions: vi.fn(async () => catalogue), getRevision: vi.fn(async () => original),
-    };
+    const methods: MethodApiClient = createFakeMethodApi({
+      listRevisions: vi.fn(async () => catalogue),
+      getRevision: vi.fn(async () => original),
+    });
     const status = makeOpenStatus();
     const startAcquisition = vi.fn();
     const apiClient: FlowPilotApiClient = {

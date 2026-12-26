@@ -14,14 +14,23 @@ public static class ScientificDataModule
 
     public static IServiceCollection AddScientificDataModule(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<ISpSpectrumCodec, SpSpectrumCodec>();
         return services;
     }
 
-    public static IServiceCollection AddCalculationArtifactStorage(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddCalculationArtifactStorage(
+        this IServiceCollection services,
+        CalculationArtifactStorageOptions options)
     {
-        var settings = new NpgsqlConnectionStringBuilder(connectionString);
-        settings.SearchPath ??= "scientific_data";
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.ConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultSchema);
+
+        services.AddScientificDataModule();
+        var settings = new NpgsqlConnectionStringBuilder(options.ConnectionString);
+        settings.SearchPath ??= options.DefaultSchema;
         return services.AddSingleton<ICalculationArtifactStorage>(
             new PostgresCalculationArtifactStorage(settings.ConnectionString));
     }

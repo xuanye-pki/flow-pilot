@@ -4802,7 +4802,91 @@
         }
       },
       "AcquisitionState": {
-        "type": "integer"
+        "enum": [
+          "Accepted",
+          "Armed",
+          "Running",
+          "Completing",
+          "Completed",
+          "Interrupted",
+          "Failed",
+          "Unknown",
+          "Rejected"
+        ]
+      },
+      "AcquisitionUpdatedHubEvent": {
+        "required": [
+          "acquisitionId",
+          "instrumentId",
+          "state",
+          "stateName",
+          "coverageState",
+          "coverageStateName",
+          "receivedPointCount",
+          "expectedPointCount",
+          "artifactId",
+          "failureReason",
+          "sampleLabel",
+          "version",
+          "updatedAtUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instrumentId": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AcquisitionState"
+          },
+          "stateName": {
+            "type": "string"
+          },
+          "coverageState": {
+            "$ref": "#/components/schemas/SpectrumCoverageState"
+          },
+          "coverageStateName": {
+            "type": "string"
+          },
+          "receivedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expectedPointCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "artifactId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "failureReason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sampleLabel": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updatedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "ApiErrorResponse": {
         "required": [
@@ -7051,6 +7135,33 @@
               "null",
               "string"
             ],
+            "format": "date-time"
+          }
+        }
+      },
+      "InstrumentTelemetryUpdatedHubEvent": {
+        "required": [
+          "instrumentId",
+          "telemetry",
+          "timestampUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "telemetry": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/InstrumentTelemetryDto"
+              }
+            ]
+          },
+          "timestampUtc": {
+            "type": "string",
             "format": "date-time"
           }
         }
@@ -13264,8 +13375,47 @@
           }
         }
       },
+      "SpectrumChunkStagedHubEvent": {
+        "required": [
+          "acquisitionId",
+          "startIndex",
+          "points",
+          "totalReceivedPoints"
+        ],
+        "type": "object",
+        "properties": {
+          "acquisitionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startIndex": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpectrumPointJsonDto"
+            }
+          },
+          "totalReceivedPoints": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "yUnit": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "SpectrumCoverageState": {
-        "type": "integer"
+        "enum": [
+          "None",
+          "Partial",
+          "Full"
+        ]
       },
       "SpectrumPointJsonDto": {
         "required": [
@@ -13395,6 +13545,33 @@
                 "$ref": "#/components/schemas/AcquisitionRecord"
               }
             ]
+          }
+        }
+      },
+      "SystemStatusChangedHubEvent": {
+        "required": [
+          "instrumentId",
+          "gateState",
+          "reason",
+          "timestampUtc"
+        ],
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "gateState": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "timestampUtc": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

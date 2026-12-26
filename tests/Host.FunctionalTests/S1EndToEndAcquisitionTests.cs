@@ -217,7 +217,7 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
             builder.Services.AddSingleton(customSignalDispatcher);
         }
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,

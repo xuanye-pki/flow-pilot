@@ -14,9 +14,12 @@ internal static class WorkflowDefinitionRules
     private sealed record PortSpec(string Id, PortType Type, bool Required = true, bool Multiple = false);
     private sealed record MethodProcessingNodeConfig(string SourceMode, string? MethodRevisionId);
 
-    public static IReadOnlyList<WorkflowIssue> CheckDraft(SaveWorkflowDraft request, out WorkflowDefinition definition)
+    public static IReadOnlyList<WorkflowIssue> CheckDraft(
+        SaveWorkflowDraft request,
+        out WorkflowDefinition definition,
+        string? expectedDefinitionId = null)
     {
-        var issues = CheckStructure(request.Definition, out var formulas, out _);
+        var issues = CheckStructure(request.Definition, expectedDefinitionId ?? ChiantiWorkflow.DefinitionId, out var formulas, out _);
         definition = request.Definition;
         if (request.Positions is null)
         {
@@ -43,9 +46,10 @@ internal static class WorkflowDefinitionRules
         WorkflowDefinition definition,
         IWorkflowDependencyLookup dependencies,
         IWorkflowFormulaValidator formulaValidator,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? expectedDefinitionId = null)
     {
-        var issues = CheckStructure(definition, out var formulas, out var methodBindings);
+        var issues = CheckStructure(definition, expectedDefinitionId ?? ChiantiWorkflow.DefinitionId, out var formulas, out var methodBindings);
         if (issues.Count > 0)
         {
             return (null, issues);
@@ -212,17 +216,24 @@ internal static class WorkflowDefinitionRules
             b.From.PortId == "spectrum" && order.TryGetValue(b.From.NodeId, out var from) &&
             order.TryGetValue(nodeId, out var to) && from < to).ToArray();
 
-    private static List<WorkflowIssue> CheckStructure(WorkflowDefinition? definition,
+    private static List<WorkflowIssue> CheckStructure(
+        WorkflowDefinition? definition,
+        string expectedDefinitionId,
         out Dictionary<string, WorkflowFormula> formulas,
         out Dictionary<string, MethodProcessingNodeConfig> methodBindings)
     {
         formulas = new(StringComparer.Ordinal);
         methodBindings = new(StringComparer.Ordinal);
         List<WorkflowIssue> issues = [];
-        if (definition is null || definition.SchemaVersion != 1 || definition.DefinitionId != ChiantiWorkflow.DefinitionId ||
+        if (definition is null || definition.SchemaVersion != 1 ||
+            string.IsNullOrWhiteSpace(expectedDefinitionId) || expectedDefinitionId.Contains('\0') ||
+            definition.DefinitionId != expectedDefinitionId ||
             !IsDraftText(definition.Title) || definition.Nodes is null || definition.Edges is null || definition.Bindings is null)
         {
-            issues.Add(new("InvalidDefinition", "提供适用于 Chianti 的第 1 版工作流定义。"));
+            var message = string.Equals(expectedDefinitionId, ChiantiWorkflow.DefinitionId, StringComparison.Ordinal)
+                ? "提供适用于 Chianti 的第 1 版工作流定义。"
+                : $"提供适用于 {expectedDefinitionId} 的第 1 版工作流定义。";
+            issues.Add(new("InvalidDefinition", message));
             return issues;
         }
 

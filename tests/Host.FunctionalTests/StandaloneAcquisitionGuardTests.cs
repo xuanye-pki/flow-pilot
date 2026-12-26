@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Methods;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Server.Endpoints;
 using Microsoft.AspNetCore.Builder;
@@ -32,18 +33,18 @@ public sealed class StandaloneAcquisitionGuardTests
     [Fact]
     public void AllowsNullEmptyAndSingleNonControlSampleTemplate()
     {
-        var issues = new List<AcquisitionEndpoints.MethodCompatibilityIssueHttpDto>();
-        AcquisitionEndpoints.EvaluateSampleTemplateCompatibility(null, issues);
-        AcquisitionEndpoints.EvaluateSampleTemplateCompatibility(new([], []), issues);
-        AcquisitionEndpoints.EvaluateSampleTemplateCompatibility(
-            new([Row("Single_1", "Sample")], [], ReplicatesPerSample: 1,
-                FormatSettings: new(ControlAtStart: false, ControlEveryRows: null, ControlAtEnd: false)),
-            issues);
-        AcquisitionEndpoints.EvaluateSampleTemplateCompatibility(
-            new([Row("Blank_1", "Blank")], []),
-            issues);
+        var compatibility = new ServiceCollection()
+            .AddMethodsModule()
+            .BuildServiceProvider()
+            .GetRequiredService<IMethodAcquisitionCompatibility>();
 
-        Assert.Empty(issues);
+        Assert.Empty(compatibility.EvaluateSampleTemplateCompatibility(null));
+        Assert.Empty(compatibility.EvaluateSampleTemplateCompatibility(new([], [])));
+        Assert.Empty(compatibility.EvaluateSampleTemplateCompatibility(
+            new([Row("Single_1", "Sample")], [], ReplicatesPerSample: 1,
+                FormatSettings: new(ControlAtStart: false, ControlEveryRows: null, ControlAtEnd: false))));
+        Assert.Empty(compatibility.EvaluateSampleTemplateCompatibility(
+            new([Row("Blank_1", "Blank")], [])));
     }
 
     [Theory]
@@ -130,6 +131,7 @@ public sealed class StandaloneAcquisitionGuardTests
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.AddMethodsModule();
         builder.Services.AddSingleton(acqService);
         builder.Services.AddSingleton(methodQueries);
         builder.Services.AddSingleton(methodCapabilities);
@@ -147,7 +149,7 @@ public sealed class StandaloneAcquisitionGuardTests
             Assert.False(check["isCompatible"]!.GetValue<bool>(), caseName);
             Assert.False(check["canStartAcquisition"]!.GetValue<bool>(), caseName);
             Assert.Contains(check["compatibilityIssues"]!.AsArray(), item =>
-                item!["code"]!.GetValue<string>() == AcquisitionEndpoints.MultiSampleAcquisitionNotSupportedCode &&
+                item!["code"]!.GetValue<string>() == MethodAcquisitionCompatibilityConstants.MultiSampleAcquisitionNotSupportedCode &&
                 item["field"]!.GetValue<string>() == expectedField);
 
             using var startResp = await client.PostAsJsonAsync("/api/acquisitions", new
@@ -163,7 +165,7 @@ public sealed class StandaloneAcquisitionGuardTests
             Assert.Equal(HttpStatusCode.BadRequest, startResp.StatusCode);
             var err = await startResp.Content.ReadFromJsonAsync<JsonObject>();
             Assert.NotNull(err);
-            Assert.Equal(AcquisitionEndpoints.MultiSampleAcquisitionNotSupportedCode, err["code"]!.GetValue<string>());
+            Assert.Equal(MethodAcquisitionCompatibilityConstants.MultiSampleAcquisitionNotSupportedCode, err["code"]!.GetValue<string>());
             Assert.False(string.IsNullOrWhiteSpace(err["message"]!.GetValue<string>()));
             Assert.Equal(0, startCalls);
         }

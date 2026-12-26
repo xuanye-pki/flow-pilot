@@ -1,4 +1,4 @@
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { MethodEquationOperandSchema } from '../api/methodContractTypes';
 
 export const formulaTextareaValue = (text: string) => text.replace(/\r\n?/gu, '\n');
 
@@ -17,7 +17,7 @@ export function formulaWireOffset(text: string, domOffset: number): number {
 export const maxMethodFormulaLength = 512;
 export const maxMethodEquationOperands = 12;
 
-export type EquationOperand = components['schemas']['MethodEquationOperand'];
+export type EquationOperand = MethodEquationOperandSchema;
 export type EquationOperandIssue = { index: number; field: 'name' | 'unit'; message: string };
 export const emptyEquationOperands: EquationOperand[] = [];
 

@@ -1,21 +1,75 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 
-namespace FlowPilot.Tests.Architecture;
-
+namespace FlowPilot.Tests.Architecture
+{
 public sealed class ModuleBoundaryTests
 {
-    public static TheoryData<string> ModuleNames => new()
+    private const string ModulePrefix = "FlowPilot.Modules.";
+    private const int ExpectedModuleCount = 8;
+
+    public static TheoryData<string> ModuleNames => BuildModuleTheoryData();
+
+    [Fact]
+    public void R3_ModulesDirectoryMatchesExpectedConvention()
     {
-        "Workflow",
-        "Samples",
-        "Methods",
-        "Measurement",
-        "Instruments",
-        "ScientificProcessing",
-        "ScientificData",
-        "Reporting",
-    };
+        var modulesRoot = Path.Combine(IntegrationBoundaryTests.FindRepositoryRoot(), "src", "Modules");
+        var (discovered, violations) = DiscoverAndValidateModules(modulesRoot, ExpectedModuleCount);
+
+        Assert.Empty(violations);
+        Assert.Equal(ExpectedModuleCount, discovered.Length);
+
+        foreach (var moduleName in discovered)
+        {
+            var assembly = Assembly.Load($"{ModulePrefix}{moduleName}");
+            Assert.Equal($"{ModulePrefix}{moduleName}", assembly.GetName().Name);
+        }
+    }
+
+    [Fact]
+    public void R3_Negative_DetectsWrongCountMultipleOrMissingProjectsAndAssemblyNameMismatch()
+    {
+        var tempRoot = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"fp-r3-{Guid.NewGuid():N}"));
+        try
+        {
+            // Valid 8-module layout passes.
+            var validRoot = Path.Combine(tempRoot.FullName, "valid");
+            for (var i = 1; i <= 8; i++)
+            {
+                var name = $"FlowPilot.Modules.Mod{i}";
+                var dir = Directory.CreateDirectory(Path.Combine(validRoot, name));
+                File.WriteAllText(Path.Combine(dir.FullName, $"{name}.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            }
+
+            var (validNames, validViolations) = DiscoverAndValidateModules(validRoot, 8);
+            Assert.Empty(validViolations);
+            Assert.Equal(8, validNames.Length);
+
+            // Invalid layout triggers count, missing csproj, multiple csproj, prefix, and AssemblyName violations.
+            var badRoot = Path.Combine(tempRoot.FullName, "bad");
+            Directory.CreateDirectory(Path.Combine(badRoot, "FlowPilot.Modules.Empty"));
+            var multiDir = Directory.CreateDirectory(Path.Combine(badRoot, "FlowPilot.Modules.Multi"));
+            File.WriteAllText(Path.Combine(multiDir.FullName, "FlowPilot.Modules.Multi.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            File.WriteAllText(Path.Combine(multiDir.FullName, "Extra.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+            var mismatchDir = Directory.CreateDirectory(Path.Combine(badRoot, "FlowPilot.Modules.Mismatch"));
+            File.WriteAllText(Path.Combine(mismatchDir.FullName, "FlowPilot.Modules.Mismatch.csproj"),
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><AssemblyName>Other.Name</AssemblyName></PropertyGroup></Project>");
+            var badPrefixDir = Directory.CreateDirectory(Path.Combine(badRoot, "StrayFolder"));
+            File.WriteAllText(Path.Combine(badPrefixDir.FullName, "StrayFolder.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+
+            var (_, badViolations) = DiscoverAndValidateModules(badRoot, 8);
+            Assert.Contains(badViolations, v => v.Contains("Expected 8 module directories", StringComparison.Ordinal));
+            Assert.Contains(badViolations, v => v.Contains("FlowPilot.Modules.Empty", StringComparison.Ordinal) && v.Contains("expected 1 .csproj", StringComparison.Ordinal));
+            Assert.Contains(badViolations, v => v.Contains("FlowPilot.Modules.Multi", StringComparison.Ordinal) && v.Contains("found 2", StringComparison.Ordinal));
+            Assert.Contains(badViolations, v => v.Contains("FlowPilot.Modules.Mismatch", StringComparison.Ordinal) && v.Contains("Other.Name", StringComparison.Ordinal));
+            Assert.Contains(badViolations, v => v.Contains("StrayFolder", StringComparison.Ordinal) && v.Contains(ModulePrefix, StringComparison.Ordinal));
+        }
+        finally
+        {
+            tempRoot.Delete(recursive: true);
+        }
+    }
 
     [Theory]
     [MemberData(nameof(ModuleNames))]
@@ -41,6 +95,33 @@ public sealed class ModuleBoundaryTests
                 type.Namespace == $"{moduleNamespace}.Contracts" ||
                 (type.Namespace?.StartsWith($"{moduleNamespace}.Contracts.", StringComparison.Ordinal) ?? false),
                 $"{type.FullName} exposes an implementation outside Contracts."));
+    }
+
+    [Theory]
+    [MemberData(nameof(ModuleNames))]
+    public void R4_ModulesGrantInternalsVisibleToOnlyOwnUnitTests(string moduleName)
+    {
+        var assembly = Assembly.Load($"{ModulePrefix}{moduleName}");
+        var granted = assembly.GetCustomAttributes<InternalsVisibleToAttribute>()
+            .Select(attr => attr.AssemblyName);
+
+        Assert.Empty(FindInternalsVisibleToViolations(moduleName, granted));
+    }
+
+    [Fact]
+    public void R4_Negative_DetectsForeignInternalsVisibleToAndAllowsOwnTestProject()
+    {
+        Assert.Empty(FindInternalsVisibleToViolations("Measurement", []));
+        Assert.Empty(FindInternalsVisibleToViolations("Measurement", ["Measurement.Tests"]));
+
+        var violations = FindInternalsVisibleToViolations(
+            "ScientificProcessing",
+            ["ScientificProcessing.Tests", "Host.FunctionalTests", "FlowPilot.Server.Integration", "Methods.Tests"]);
+
+        Assert.Equal(3, violations.Count);
+        Assert.Contains(violations, v => v.Contains("Host.FunctionalTests", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("FlowPilot.Server.Integration", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("Methods.Tests", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -82,9 +163,12 @@ public sealed class ModuleBoundaryTests
 
     public static TheoryData<string, bool> LayeredModules => new()
     {
+        { "Instruments", true },
+        { "Measurement", true },
         { "Methods", true },
         { "ScientificData", false },
         { "ScientificProcessing", true },
+        { "Workflow", true },
     };
 
     [Theory]
@@ -131,184 +215,232 @@ public sealed class ModuleBoundaryTests
             requireTypes: requireApplicationLayer);
     }
 
+    [Fact]
+    public void R7_Negative_DetectsImplicitIlMethodBodyViolationsAcrossTypeKinds()
+    {
+        const string root = "FlowPilot.Tests.Architecture.Fixtures.BadLayered";
+        var violations = EndpointIsolationTests.FindForbiddenTypeReferences(
+            typeof(ModuleBoundaryTests).Assembly,
+            $"{root}.Contracts",
+            type => MatchesAnyNamespace(
+                type.Namespace,
+                [$"{root}.Domain", $"{root}.Application", $"{root}.Infrastructure", "Dapper", "Npgsql", "Microsoft.AspNetCore"]),
+            requireTargetTypes: true);
+
+        Assert.Contains(violations, v => v.Contains("StaticFacadeCall", StringComparison.Ordinal) && v.Contains("Domain.HiddenDomainLogic", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("RecordImplicitDapper", StringComparison.Ordinal) && v.Contains("Dapper.DynamicParameters", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("IBadDefaultMethod", StringComparison.Ordinal) && v.Contains("Npgsql.NpgsqlConnectionStringBuilder", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("AsyncAspNetCall", StringComparison.Ordinal) && v.Contains("Microsoft.AspNetCore.Http.DefaultHttpContext", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("LambdaInfrastructureCall", StringComparison.Ordinal) && v.Contains("Infrastructure.HiddenInfra", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void R7_Negative_AllowsCleanSpFormatStyleContractsFixture()
+    {
+        const string root = "FlowPilot.Tests.Architecture.Fixtures.CleanLayered";
+        var violations = EndpointIsolationTests.FindForbiddenTypeReferences(
+            typeof(ModuleBoundaryTests).Assembly,
+            $"{root}.Contracts",
+            type => MatchesAnyNamespace(
+                type.Namespace,
+                [$"{root}.Domain", $"{root}.Application", $"{root}.Infrastructure", "Dapper", "Npgsql", "Microsoft.AspNetCore"]),
+            requireTargetTypes: true);
+
+        Assert.Empty(violations);
+    }
+
+    private static TheoryData<string> BuildModuleTheoryData()
+    {
+        var modulesRoot = Path.Combine(IntegrationBoundaryTests.FindRepositoryRoot(), "src", "Modules");
+        var (discovered, violations) = DiscoverAndValidateModules(modulesRoot, ExpectedModuleCount);
+        if (discovered.Length == 0)
+        {
+            throw new InvalidOperationException(
+                $"No module directories discovered under '{modulesRoot}'. Violations: {string.Join("; ", violations)}");
+        }
+
+        var data = new TheoryData<string>();
+        foreach (var moduleName in discovered)
+        {
+            data.Add(moduleName);
+        }
+
+        return data;
+    }
+
+    internal static (string[] ModuleShortNames, List<string> Violations) DiscoverAndValidateModules(
+        string modulesRoot,
+        int expectedCount)
+    {
+        var violations = new List<string>();
+        if (!Directory.Exists(modulesRoot))
+        {
+            violations.Add($"Modules directory '{modulesRoot}' does not exist.");
+            return ([], violations);
+        }
+
+        var directories = Directory.GetDirectories(modulesRoot)
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .ToArray();
+
+        if (directories.Length != expectedCount)
+        {
+            violations.Add($"Expected {expectedCount} module directories under '{modulesRoot}', found {directories.Length}.");
+        }
+
+        var discovered = new List<string>(directories.Length);
+        foreach (var dir in directories)
+        {
+            var dirName = Path.GetFileName(dir);
+            if (!dirName.StartsWith(ModulePrefix, StringComparison.Ordinal) || dirName.Length <= ModulePrefix.Length)
+            {
+                violations.Add($"Module directory '{dirName}' must start with '{ModulePrefix}'.");
+                continue;
+            }
+
+            var shortName = dirName[ModulePrefix.Length..];
+            discovered.Add(shortName);
+
+            var projects = Directory.GetFiles(dir, "*.csproj", SearchOption.AllDirectories)
+                .Where(path => !IntegrationBoundaryTests.IsBuildArtifactPath(path))
+                .ToArray();
+
+            if (projects.Length != 1)
+            {
+                violations.Add($"Module directory '{dirName}' expected 1 .csproj file, found {projects.Length}.");
+                continue;
+            }
+
+            var projectPath = projects[0];
+            var projectStem = Path.GetFileNameWithoutExtension(projectPath);
+            var doc = XDocument.Load(projectPath);
+            var explicitAssemblyName = doc.Descendants("AssemblyName")
+                .Select(el => el.Value.Trim())
+                .FirstOrDefault(val => !string.IsNullOrEmpty(val));
+            var effectiveAssemblyName = explicitAssemblyName ?? projectStem;
+
+            if (!string.Equals(projectStem, dirName, StringComparison.Ordinal))
+            {
+                violations.Add($"Module directory '{dirName}' contains project file '{Path.GetFileName(projectPath)}' whose name does not match directory name.");
+            }
+
+            if (!string.Equals(effectiveAssemblyName, dirName, StringComparison.Ordinal))
+            {
+                violations.Add($"Module directory '{dirName}' has AssemblyName '{effectiveAssemblyName}', expected '{dirName}'.");
+            }
+        }
+
+        return (discovered.ToArray(), violations);
+    }
+
+    internal static List<string> FindInternalsVisibleToViolations(string moduleName, IEnumerable<string> grantedAssemblies)
+    {
+        var expected = $"{moduleName}.Tests";
+        return grantedAssemblies
+            .Where(name => !string.Equals(name, expected, StringComparison.Ordinal))
+            .Select(name => $"{ModulePrefix}{moduleName} grants InternalsVisibleTo to '{name}', only '{expected}' is allowed.")
+            .ToList();
+    }
+
     private static void AssertLayerDependencies(
         Assembly assembly,
         string layerNamespace,
         string[] forbiddenNamespaces,
         bool requireTypes)
     {
-        var layerTypes = assembly.GetTypes()
-            .Where(type => IsInNamespace(type.Namespace, layerNamespace))
-            .ToArray();
+        var violations = EndpointIsolationTests.FindForbiddenTypeReferences(
+            assembly,
+            layerNamespace,
+            type => MatchesAnyNamespace(type.Namespace, forbiddenNamespaces),
+            requireTargetTypes: requireTypes);
 
-        if (requireTypes)
+        Assert.Empty(violations);
+    }
+
+    private static string? MatchesAnyNamespace(string? actualNamespace, string[] forbiddenNamespaces)
+    {
+        if (actualNamespace is null)
         {
-            Assert.NotEmpty(layerTypes);
+            return null;
         }
 
-        // Structural/signature reflection intentionally does not scan IL method bodies for static calls.
-        var violations = new List<string>();
-        foreach (var type in layerTypes)
-        {
-            foreach (var referenced in CollectStructuralTypeReferences(type))
-            {
-                if (referenced.Namespace is null)
-                {
-                    continue;
-                }
-
-                var forbidden = forbiddenNamespaces.FirstOrDefault(ns => IsInNamespace(referenced.Namespace, ns));
-                if (forbidden is not null)
-                {
-                    violations.Add($"{type.FullName} -> {referenced.FullName} (forbidden namespace '{forbidden}')");
-                }
-            }
-        }
-
-        Assert.Empty(violations.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+        var forbidden = forbiddenNamespaces.FirstOrDefault(ns => IsInNamespace(actualNamespace, ns));
+        return forbidden is null ? null : $"forbidden namespace '{forbidden}'";
     }
 
     private static bool IsInNamespace(string? actualNamespace, string targetNamespace) =>
         actualNamespace is not null &&
         (string.Equals(actualNamespace, targetNamespace, StringComparison.Ordinal) ||
          actualNamespace.StartsWith(targetNamespace + ".", StringComparison.Ordinal));
+}
+}
 
-    private static HashSet<Type> CollectStructuralTypeReferences(Type type)
+namespace FlowPilot.Tests.Architecture.Fixtures.BadLayered.Domain
+{
+    internal static class HiddenDomainLogic
     {
-        var visited = new HashSet<Type>();
-        const BindingFlags DeclaredMembers = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static |
-            BindingFlags.Public | BindingFlags.NonPublic;
+        public static int Compute(int value) => value * 2;
+    }
+}
 
-        void AddType(Type? candidate)
+namespace FlowPilot.Tests.Architecture.Fixtures.BadLayered.Infrastructure
+{
+    internal static class HiddenInfra
+    {
+        public static string ReadConnection() => "unused";
+    }
+}
+
+namespace FlowPilot.Tests.Architecture.Fixtures.BadLayered.Contracts
+{
+    internal static class StaticFacadeCall
+    {
+        public static int CallDomain(int value) =>
+            FlowPilot.Tests.Architecture.Fixtures.BadLayered.Domain.HiddenDomainLogic.Compute(value);
+    }
+
+    internal sealed record RecordImplicitDapper(string Name)
+    {
+        public int CountParams()
         {
-            if (candidate is null || !visited.Add(candidate))
-            {
-                return;
-            }
-
-            if (candidate.IsArray || candidate.IsByRef || candidate.IsPointer)
-            {
-                AddType(candidate.GetElementType());
-                return;
-            }
-
-            if (candidate.IsGenericType)
-            {
-                if (!candidate.IsGenericTypeDefinition)
-                {
-                    AddType(candidate.GetGenericTypeDefinition());
-                }
-
-                foreach (var arg in candidate.GetGenericArguments())
-                {
-                    AddType(arg);
-                }
-            }
+            var parameters = new Dapper.DynamicParameters();
+            parameters.Add("name", Name);
+            return parameters.ParameterNames.Count();
         }
+    }
 
-        void AddAttributes(IEnumerable<CustomAttributeData> attributes)
+    internal interface IBadDefaultMethod
+    {
+        string BuildDefault()
         {
-            foreach (var attribute in attributes)
-            {
-                AddType(attribute.AttributeType);
-                foreach (var arg in attribute.ConstructorArguments)
-                {
-                    AddType(arg.ArgumentType);
-                    if (arg.Value is Type typeValue)
-                    {
-                        AddType(typeValue);
-                    }
-                }
-
-                foreach (var named in attribute.NamedArguments)
-                {
-                    AddType(named.TypedValue.ArgumentType);
-                    if (named.TypedValue.Value is Type typeValue)
-                    {
-                        AddType(typeValue);
-                    }
-                }
-            }
+            var builder = new Npgsql.NpgsqlConnectionStringBuilder();
+            return builder.ConnectionString;
         }
+    }
 
-        void AddMethodBase(MethodBase method)
+    internal sealed class AsyncAspNetCall
+    {
+        public async Task<int> RunAsync()
         {
-            AddAttributes(method.GetCustomAttributesData());
-            if (method is MethodInfo methodInfo)
-            {
-                AddType(methodInfo.ReturnType);
-                AddAttributes(methodInfo.ReturnParameter.GetCustomAttributesData());
-
-                if (methodInfo.IsGenericMethodDefinition)
-                {
-                    foreach (var genericArg in methodInfo.GetGenericArguments())
-                    {
-                        AddAttributes(genericArg.GetCustomAttributesData());
-                        foreach (var constraint in genericArg.GetGenericParameterConstraints())
-                        {
-                            AddType(constraint);
-                        }
-                    }
-                }
-            }
-
-            foreach (var parameter in method.GetParameters())
-            {
-                AddType(parameter.ParameterType);
-                AddAttributes(parameter.GetCustomAttributesData());
-            }
-
-            try
-            {
-                if (method.GetMethodBody() is { LocalVariables: var locals })
-                {
-                    foreach (var local in locals)
-                    {
-                        AddType(local.LocalType);
-                    }
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // Ignore dynamic or unavailable method bodies.
-            }
+            await Task.Yield();
+            return new Microsoft.AspNetCore.Http.DefaultHttpContext().Response.StatusCode;
         }
+    }
 
-        AddType(type.BaseType);
-        AddAttributes(type.GetCustomAttributesData());
-        foreach (var iface in type.GetInterfaces())
-        {
-            AddType(iface);
-        }
+    internal sealed class LambdaInfrastructureCall
+    {
+        public Func<string> Create() => () =>
+            FlowPilot.Tests.Architecture.Fixtures.BadLayered.Infrastructure.HiddenInfra.ReadConnection();
+    }
+}
 
-        foreach (var field in type.GetFields(DeclaredMembers))
-        {
-            AddType(field.FieldType);
-            AddAttributes(field.GetCustomAttributesData());
-        }
+namespace FlowPilot.Tests.Architecture.Fixtures.CleanLayered.Contracts
+{
+    public sealed class SampleSpFormatException(string message) : FormatException(message);
 
-        foreach (var property in type.GetProperties(DeclaredMembers))
-        {
-            AddType(property.PropertyType);
-            AddAttributes(property.GetCustomAttributesData());
-        }
-
-        foreach (var ev in type.GetEvents(DeclaredMembers))
-        {
-            AddType(ev.EventHandlerType);
-            AddAttributes(ev.GetCustomAttributesData());
-        }
-
-        foreach (var ctor in type.GetConstructors(DeclaredMembers))
-        {
-            AddMethodBase(ctor);
-        }
-
-        foreach (var method in type.GetMethods(DeclaredMembers))
-        {
-            AddMethodBase(method);
-        }
-
-        return visited;
+    public sealed class SampleSpDocument(string id, IReadOnlyList<double> values)
+    {
+        public string Id { get; } = id;
+        public IReadOnlyList<double> Values { get; } = values;
     }
 }

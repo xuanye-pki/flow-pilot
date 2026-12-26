@@ -1,8 +1,8 @@
-import { lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { lazy, useCallback, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { Cpu, FlaskConical, History, LineChart, PlayCircle, ShieldCheck, Workflow } from 'lucide-react';
-import { createWorkbenchQueryClient } from '../infrastructure/query/queryClient';
+import type { QueryClient } from '@tanstack/react-query';
 import { i18n } from '../shared/i18n';
 import { InstrumentsWorkspace } from '../features/instruments/InstrumentsWorkspace';
 import {
@@ -13,13 +13,14 @@ import type { AcquisitionRecord, PublishedMethodRevisionSummary } from '../featu
 import { createHttpApiClient } from '../features/measurement/acquisitionApi';
 import { SpectrumPlot } from '../features/measurement/SpectrumPlot';
 import { useAcquisitionConsole, type AcquisitionClients } from '../features/measurement/useAcquisitionConsole';
-import { createMethodApiClient, type MethodApiClient } from '../features/methods/methodApi';
-import { createMethodEditorController, type NewMethodDraft } from '../features/methods/methodEditorStore';
-import { MethodEditorWorkspace } from '../features/methods/MethodEditorWorkspace';
-import { MethodLibraryWorkspace, methodsListKey } from '../features/methods/MethodLibraryWorkspace';
+import { createMethodApiClient, type MethodApiClient } from '../features/methods/api/methodApi';
+import { createMethodEditorPort } from '../features/methods/api/methodEditorPort';
+import { methodFoldersKey, methodsListKey } from '../features/methods/api/methodQueries';
+import { createMethodEditorController, type NewMethodDraft } from '../features/methods/store/methodEditorStore';
+import { MethodEditorWorkspace } from '../features/methods/components/MethodEditorWorkspace';
+import { MethodLibraryWorkspace } from '../features/methods/components/MethodLibraryWorkspace';
 import type { RecordedSpectrumPreviewPorts } from '../features/methods/processing/RecordedSpectrumPreview';
-import { methodFoldersKey } from '../features/methods/methodFolderUi';
-import { MethodRevisionDocument } from '../features/methods/MethodRevisionDocument';
+import { MethodRevisionDocument } from '../features/methods/components/MethodRevisionDocument';
 import { createWorkflowClient } from '../features/workflows/designer/workflowClient';
 import { createWorkflowDocument } from '../features/workflows/designer/workflowDocument';
 import { createWorkflowRunClient } from '../features/workflows/runs/workflowRunClient';
@@ -154,9 +155,9 @@ export const liveDocuments = {
 
 function createWorkbenchComposition(
   offlineWorkflow: boolean,
+  query: QueryClient,
   methodApiClient?: MethodApiClient,
 ) {
-  const query = createWorkbenchQueryClient();
   const methodsClient = methodApiClient ?? createMethodApiClient();
 
   function openRevision(revision: MethodRevisionLinkRef) {
@@ -268,7 +269,7 @@ function createWorkbenchComposition(
   function openMethodEditor(key: string, title: string, target: string | NewMethodDraft) {
     const controller = createMethodEditorController(
       target,
-      methodsClient,
+      createMethodEditorPort(methodsClient, query),
       ({ title, dirty }) => {
         documents.getState().updateTitle(key, title);
         documents.getState().setDirty(key, dirty);
@@ -378,7 +379,6 @@ function createWorkbenchComposition(
         },
       ];
   return {
-    query,
     documents,
     workflowDesigner,
     navigationGroups,
@@ -394,19 +394,10 @@ export type WorkbenchProps = AcquisitionClients & {
 export function useWorkbenchComposition(
   offlineWorkflow: boolean,
   clients: AcquisitionClients & { methods?: MethodApiClient },
+  query: QueryClient,
 ) {
-  const [composition] = useState(() => createWorkbenchComposition(offlineWorkflow, clients.methods));
+  const [composition] = useState(() => createWorkbenchComposition(offlineWorkflow, query, clients.methods));
   const runtime = useAcquisitionConsole(clients, { enabled: !offlineWorkflow });
-  const { api, setRegisteredInstruments } = runtime;
-
-  useEffect(() => {
-    if (offlineWorkflow || !api.instruments) return;
-    let disposed = false;
-    void api.instruments.list().then((items) => { if (!disposed) setRegisteredInstruments(items); }).catch(() => {
-      // The instrument workspace reports the GET error when the user opens it.
-    });
-    return () => { disposed = true; };
-  }, [api, setRegisteredInstruments, offlineWorkflow]);
 
   return { ...composition, runtime };
 }

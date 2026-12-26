@@ -17,6 +17,7 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
@@ -264,10 +265,13 @@ public sealed partial class MethodAcquisitionEndToEndTests : IAsyncLifetime
         builder.Services.AddMethodsModule();
         builder.Services.AddScientificProcessingModule();
         builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
-        builder.Services.AddMethodsPersistence(connectionString);
+        builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+        {
+            ConnectionString = connectionString,
+        });
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,
@@ -1227,7 +1231,7 @@ public sealed partial class MethodAcquisitionEndToEndTests : IAsyncLifetime
         services.AddSingleton<IAcquisitionInstrumentPort>(stagedPort);
         services.AddSingleton<IAcquisitionScientificDataPort>(sciPort);
         services.AddSingleton<IAcquisitionEventPublisher>(recorder);
-        services.AddMeasurementRuntime(
+        services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = connectionString,

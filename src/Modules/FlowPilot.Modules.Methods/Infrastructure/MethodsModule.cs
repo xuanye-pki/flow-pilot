@@ -15,20 +15,28 @@ namespace FlowPilot.Modules.Methods;
 public static class MethodsModule
 {
     public static IEnumerable<MethodCapability> Capabilities(string model, string tier) =>
-        tier == "mid-range" && model is "Lambda 35 Peak" or "Lambda 365" or "Lambda 365+"
-            ? Domain.MethodProcessingRules.Capabilities(model, tier) : [];
+        Domain.MethodProcessingRules.Capabilities(model, tier, DefaultMethodInstrumentCatalog.Instance);
 
     public static IServiceCollection AddMethodsModule(this IServiceCollection services)
     {
+        ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton<IMethodCapabilities, MethodCapabilitiesService>();
         services.TryAddSingleton<IMethodValidation, MethodValidationService>();
+        services.TryAddSingleton<IMethodAcquisitionCompatibility, MethodAcquisitionCompatibilityService>();
         return services;
     }
 
-    public static IServiceCollection AddMethodsPersistence(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddMethodsPersistence(
+        this IServiceCollection services,
+        MethodsPersistenceOptions options)
     {
-        var settings = new NpgsqlConnectionStringBuilder(connectionString);
-        settings.SearchPath ??= "methods";
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.ConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.DefaultSchema);
+
+        var settings = new NpgsqlConnectionStringBuilder(options.ConnectionString);
+        settings.SearchPath ??= options.DefaultSchema;
 
         services.AddMethodsModule();
         services.TryAddSingleton<IMethodInstrumentCatalog>(DefaultMethodInstrumentCatalog.Instance);

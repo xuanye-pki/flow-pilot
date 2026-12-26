@@ -14,16 +14,17 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
-using FlowPilot.Modules.ScientificProcessing.Infrastructure;
 using FlowPilot.Modules.Workflow;
 using FlowPilot.Modules.Workflow.Contracts;
 using FlowPilot.Server;
 using FlowPilot.Server.Endpoints;
+using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,6 +63,53 @@ public sealed class WorkflowRunApiTests
         var field = Assert.Single(run["currentWait"]!["sampleRow"]!["fields"]!.AsArray());
         Assert.Equal("PathLength", field!["name"]!.GetValue<string>());
         Assert.Equal("mm", field["unit"]!.GetValue<string>());
+    }
+
+    [PostgresRequiredFact]
+    public async Task FormulaTraceRejectsMissingOrMismatchedConfirmedSampleInputEvidence()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var fixture = ReadGoldenChianti();
+        var boundary = new SimulatedScanBoundary { FrozenValues = fixture };
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+        var revisionId = await PublishGoldenAsync(client);
+        var sampleId = await CreateSampleAsync(client);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        var runId = run["runId"]!.GetValue<Guid>();
+        var runUrl = $"{RunsUrl}/{runId}";
+        var wait = run["currentWait"]!;
+        var rowId = wait["sampleRow"]!["rowId"]!.GetValue<Guid>();
+        using (var confirmResp = await client.PostAsJsonAsync($"{runUrl}/waits/{wait["waitId"]!.GetValue<Guid>()}/confirm", new
+        {
+            responseKey = Guid.NewGuid(),
+            operatorName = "Operator Chen",
+            instrumentId = "chianti-simulator",
+            sampleInput = new { rowId, fields = new[] { new { name = "PathLength", unit = "mm", value = 1.0 } } },
+        }))
+        {
+            confirmResp.EnsureSuccessStatusCode();
+        }
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+        var completed = await WaitForStatusAsync(client, runUrl, "Completed", TimeSpan.FromSeconds(25));
+        var calcId = completed["registration"]!["calculationIds"]![0]!.GetValue<Guid>();
+
+        // Mismatched sample input field unit must return 409 WorkflowSampleInputEvidenceMissing.
+        await storage.CorruptConfirmedSampleInputFieldAsync(runId);
+        foreach (var path in new[] { $"{runUrl}/nodes/colour/formula-trace", $"{runUrl}/results/{calcId}/steps/5/formula-trace" })
+        {
+            using var response = await client.GetAsync(path);
+            await AssertCompatibilityErrorAsync(response, HttpStatusCode.Conflict, "WorkflowSampleInputEvidenceMissing");
+        }
+
+        // Deleted confirmed sample input must return 409 WorkflowSampleInputEvidenceMissing.
+        await storage.DeleteConfirmedSampleInputAsync(runId);
+        foreach (var path in new[] { $"{runUrl}/nodes/colour/formula-trace", $"{runUrl}/results/{calcId}/steps/5/formula-trace" })
+        {
+            using var response = await client.GetAsync(path);
+            await AssertCompatibilityErrorAsync(response, HttpStatusCode.Conflict, "WorkflowSampleInputEvidenceMissing");
+        }
     }
 
     [PostgresRequiredFact]
@@ -2729,22 +2777,35 @@ public sealed class WorkflowRunApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup>(sp =>
                 new TestWorkflowDependencyLookup(enableResults ? sp.GetRequiredService<IScientificCalculations>() : null));
-            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
-            builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.Integration.WorkflowFormulaAdapter>();
+            builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             settings.SearchPath = _samplesSchema;
-            builder.Services.AddSamplesPersistence(settings.ConnectionString, _samplesSchema);
-            builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.WorkflowSampleInputStoreAdapter>();
+            builder.Services.AddSamplesPersistence(new SamplesPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+                AnalysisSchema = _samplesSchema,
+            });
+            builder.Services.AddSingleton<IWorkflowSampleInputStore, FlowPilot.Server.Integration.WorkflowSampleInputStoreAdapter>();
             settings.SearchPath = _processingSchema;
-            builder.Services.AddScientificCalculations(settings.ConnectionString);
             if (executorUnavailable)
             {
-                var processing = settings.ConnectionString;
-                builder.Services.AddSingleton<IScientificCalculations>(sp => new PostgresScientificCalculations(processing,
-                    sp.GetRequiredService<ICalculationSpectrumSource>(), sp.GetRequiredService<ICalculationArtifactStore>(),
-                    new SequentialPipeline([])));
+                builder.Services.AddScientificCalculationsWithoutProcessors(settings.ConnectionString);
+            }
+            else
+            {
+                builder.Services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+                {
+                    ConnectionString = settings.ConnectionString,
+                });
             }
             settings.SearchPath = _scientificDataSchema;
-            builder.Services.AddCalculationArtifactStorage(settings.ConnectionString);
+            builder.Services.AddCalculationArtifactStorage(new CalculationArtifactStorageOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             builder.Services.AddSingleton<ICalculationArtifactStore>(sp =>
             {
                 var artifacts = new ManagedCalculationArtifactStore(sp.GetRequiredService<ICalculationArtifactStorage>());
@@ -2765,9 +2826,12 @@ public sealed class WorkflowRunApiTests
                     ConnectionString = connectionString,
                     StorageRoot = _storageRoot,
                 }, allowDevelopmentUnverifiedWindowsPublication: true);
+                builder.Services.AddSingleton<IWorkflowCalculationEvidenceReader, WorkflowCalculationEvidenceReaderAdapter>();
                 builder.Services.AddHostedService(sp => new WorkflowResultCoordinator(
                     sp.GetRequiredService<FlowPilot.Modules.Workflow.Contracts.IWorkflowRuns>(),
-                    sp.GetRequiredService<IScientificCalculations>(), sp.GetRequiredService<ILogger<WorkflowResultCoordinator>>()));
+                    sp.GetRequiredService<IScientificCalculations>(),
+                    sp.GetRequiredService<IWorkflowResultTransitions>(),
+                    sp.GetRequiredService<ILogger<WorkflowResultCoordinator>>()));
                 if (enableRecovery)
                 {
                     builder.Services.AddHostedService<ScientificCalculationRecovery>();
@@ -2851,6 +2915,17 @@ public sealed class WorkflowRunApiTests
             UPDATE {_processingSchema}.calculation_executions
             SET settlement = settlement - 'provenance'
             WHERE calculation_id = '{calculationId:D}';
+            """);
+
+        public Task DeleteConfirmedSampleInputAsync(Guid runId) => ExecuteAsync($"""
+            DELETE FROM {_samplesSchema}.confirmed_sample_inputs
+            WHERE run_id = '{runId:D}';
+            """);
+
+        public Task CorruptConfirmedSampleInputFieldAsync(Guid runId) => ExecuteAsync($$"""
+            UPDATE {{_samplesSchema}}.confirmed_sample_inputs
+            SET fields = jsonb_set(fields, '{0,unit}', '"cm"')
+            WHERE run_id = '{{runId:D}}';
             """);
 
         public Task SwapCalculationFunctionsAsync(Guid calculationId) => ExecuteAsync($$"""

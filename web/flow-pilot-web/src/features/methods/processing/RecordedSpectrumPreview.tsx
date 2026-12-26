@@ -8,15 +8,15 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { createApiClient } from '../../../infrastructure/http/client';
 import { requireData } from '../../../infrastructure/http/apiError';
-import type { components } from '../../../infrastructure/http/generated/schema';
+import type { MethodProcessingPreviewResponseSchema, SpectralPreviewPointSchema } from '../api/methodContractTypes';
 import { formControlSx } from '../../../shared/ui/forms/formStyles';
 import { processingStepLabel, type ProcessingStep } from './processingChains';
 import { referenceRequired } from './ProcessingReferenceField';
 import { formatPeakNumber } from './peakTablePrecision';
 import { hasPeakThresholdPair, peakThresholdHeaders, peakThresholdVersionHeader } from './peakThresholdPair';
 
-type PreviewResponse = components['schemas']['MethodProcessingPreviewResponse'];
-type PreviewPoint = components['schemas']['SpectralPreviewPoint'];
+type PreviewResponse = MethodProcessingPreviewResponseSchema;
+type PreviewPoint = SpectralPreviewPointSchema;
 const api = createApiClient();
 export type RecordedSource = { acquisitionId: string; label: string; createdAtUtc: string };
 export type RecordedSourcePage = { sources: RecordedSource[]; nextOffset: number | null };

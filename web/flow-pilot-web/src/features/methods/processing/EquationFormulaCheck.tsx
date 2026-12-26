@@ -2,11 +2,11 @@ import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'reac
 import { Alert, Button, Stack, Typography } from '@mui/material';
 import { requireData } from '../../../infrastructure/http/apiError';
 import { createApiClient } from '../../../infrastructure/http/client';
-import type { components } from '../../../infrastructure/http/generated/schema';
-import type { EquationTextDraft } from '../methodEditorStore';
+import type { EquationPreviewResultSchema } from '../api/methodContractTypes';
+import type { EquationTextDraft } from '../store/methodEditorStore';
 import { formulaTextareaOffset, formulaTextareaValue } from './equationOperandCompletion';
 
-type Result = components['schemas']['EquationPreviewResult'];
+type Result = EquationPreviewResultSchema;
 type Diagnostic = NonNullable<Result['diagnostic']>;
 type Outcome = { scope: object } & (
   { state: 'checking' } | { state: 'empty' } | { state: 'error'; message: string } | { state: 'response'; result: Result }

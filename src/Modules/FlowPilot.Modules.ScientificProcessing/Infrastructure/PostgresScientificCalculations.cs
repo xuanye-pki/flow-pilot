@@ -7,9 +7,10 @@ namespace FlowPilot.Modules.ScientificProcessing.Infrastructure;
 
 internal sealed class PostgresScientificCalculations(string connectionString, ICalculationSpectrumSource spectra,
     ICalculationArtifactStore artifacts, SequentialPipeline pipeline,
-    ICalculationEvidenceVerifier? evidenceVerifier = null) : IScientificCalculations
+    ICalculationEvidenceVerifier evidenceVerifier) : IScientificCalculations
 {
-    private readonly ICalculationEvidenceVerifier _evidenceVerifier = evidenceVerifier ?? new CalculationEvidenceVerifier();
+    private readonly ICalculationEvidenceVerifier _evidenceVerifier =
+        evidenceVerifier ?? throw new ArgumentNullException(nameof(evidenceVerifier));
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int RetryBudget = 5;
     private readonly string claimConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;

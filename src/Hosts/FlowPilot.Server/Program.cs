@@ -5,7 +5,9 @@ using FlowPilot.Modules.Instruments.Contracts;
 using FlowPilot.Modules.Measurement;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Methods;
+using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.Samples;
+using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificProcessing;
@@ -108,16 +110,20 @@ using (singleInstanceLock)
     builder.Services.AddSingleton<IDeviceHostGateObserver>(sp => new RuntimeGateDeviceHostObserver(
         gateState,
         defaultInstrumentId,
-        sp));
+        sp,
+        InstrumentTelemetryMapper.Map));
 
     builder.Services.AddHealthChecks();
     builder.Services.AddFlowPilotOpenApi();
-    builder.Services.AddSignalR();
+    builder.Services.AddFlowPilotSignalR();
     builder.Services.AddSingleton<IAcquisitionEventPublisher, SignalRAcquisitionEventPublisher>();
+    builder.Services.AddInstrumentsModule();
     builder.Services.AddMeasurementModule();
     builder.Services.AddMethodsModule();
+    builder.Services.AddSamplesModule();
     builder.Services.AddScientificDataModule();
     builder.Services.AddScientificProcessingModule();
+    builder.Services.AddWorkflowModule();
     builder.Services.AddServerDeviceHostAdapter(preRegisteredHost);
 
     var storageOptions = string.IsNullOrWhiteSpace(connectionString)
@@ -142,17 +148,32 @@ using (singleInstanceLock)
         builder.Services.AddServerIntegration();
         builder.Services.AddSingleton<IWorkflowDependencyLookup, WorkflowDependencyLookupAdapter>();
         builder.Services.AddSingleton<IWorkflowFormulaValidator, WorkflowFormulaAdapter>();
-        builder.Services.AddWorkflowDefinitions(storageOptions.ConnectionString);
-        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
-        builder.Services.AddSingleton<FlowPilot.Modules.Methods.Contracts.IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
-        builder.Services.AddMethodsPersistence(storageOptions.ConnectionString);
+        builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+        {
+            ConnectionString = storageOptions.ConnectionString,
+        });
+        builder.Services.AddSingleton<IWorkflowMethodReferenceReader, WorkflowMethodReferenceReaderAdapter>();
+        builder.Services.AddSingleton<IMethodInstrumentCatalog, MethodInstrumentCatalogAdapter>();
+        builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+        {
+            ConnectionString = storageOptions.ConnectionString,
+        });
         builder.Services.AddSingleton<IMethodRevisionLookupPort, MethodRevisionLookupPortAdapter>();
-        builder.Services.AddSamplesPersistence(storageOptions.ConnectionString);
+        builder.Services.AddSamplesPersistence(new SamplesPersistenceOptions
+        {
+            ConnectionString = storageOptions.ConnectionString,
+        });
         builder.Services.AddSingleton<IWorkflowSampleInputStore, WorkflowSampleInputStoreAdapter>();
         builder.Services.AddSingleton<WorkflowScanCoordinator>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<WorkflowScanCoordinator>());
-        builder.Services.AddScientificCalculations(storageOptions.ConnectionString);
-        builder.Services.AddCalculationArtifactStorage(storageOptions.ConnectionString);
+        builder.Services.AddScientificProcessingPersistence(new ScientificProcessingPersistenceOptions
+        {
+            ConnectionString = storageOptions.ConnectionString,
+        });
+        builder.Services.AddCalculationArtifactStorage(new CalculationArtifactStorageOptions
+        {
+            ConnectionString = storageOptions.ConnectionString,
+        });
         builder.Services.AddSingleton<ICalculationSpectrumSource, ManagedCalculationSpectrumSource>();
         builder.Services.AddSingleton<ICalculationArtifactStore, ManagedCalculationArtifactStore>();
         builder.Services.AddHostedService<ScientificCalculationRecovery>();
@@ -177,7 +198,7 @@ using (singleInstanceLock)
             storageOptions,
             allowDevelopmentUnverifiedWindowsPublication: developmentStorageOverrideConfigured);
 
-        builder.Services.AddMeasurementRuntime(
+        builder.Services.AddMeasurementPersistence(
             new MeasurementPersistenceOptions
             {
                 ConnectionString = storageOptions.ConnectionString,

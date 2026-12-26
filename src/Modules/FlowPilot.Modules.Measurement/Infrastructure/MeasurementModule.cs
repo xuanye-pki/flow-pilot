@@ -1,5 +1,8 @@
+using FlowPilot.Modules.Measurement.Application;
+using FlowPilot.Modules.Measurement.Application.Ports;
 using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Measurement.Infrastructure;
+using FlowPilot.Modules.Measurement.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -16,7 +19,7 @@ public static class MeasurementModule
         return services;
     }
 
-    public static IServiceCollection AddMeasurementRuntime(
+    public static IServiceCollection AddMeasurementPersistence(
         this IServiceCollection services,
         MeasurementPersistenceOptions persistenceOptions,
         MeasurementAdvancementOptions? advancementOptions = null)
@@ -28,6 +31,10 @@ public static class MeasurementModule
         services.AddMeasurementModule();
         services.TryAddSingleton(persistenceOptions);
         services.TryAddSingleton(advancementOptions ?? new MeasurementAdvancementOptions());
+        services.TryAddSingleton<IMeasurementUnitOfWork>(_ =>
+            new PostgresMeasurementUnitOfWork(persistenceOptions.ConnectionString));
+        services.TryAddSingleton<IMeasurementReadQueries>(_ =>
+            new PostgresMeasurementReadQueries(persistenceOptions.ConnectionString));
         services.TryAddSingleton<IMeasurementAcquisitionService, MeasurementAcquisitionService>();
         services.AddHostedService<AcquisitionAdvancementWorker>();
         return services;

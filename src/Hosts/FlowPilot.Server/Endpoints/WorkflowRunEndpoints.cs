@@ -3,8 +3,8 @@ using FlowPilot.Modules.Measurement.Contracts;
 using FlowPilot.Modules.Samples.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
+using FlowPilot.Server.Integration;
 using Microsoft.AspNetCore.Mvc;
-using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 
 namespace FlowPilot.Server.Endpoints;
 
@@ -22,10 +22,13 @@ internal static class WorkflowRunEndpoints
             await samples.GetAsync(sampleId, ct) is { } sample ? Results.Ok(sample) : SampleNotFound())
             .WithName("GetSample").Produces<SampleRecord>()
             .Produces<ApiErrorResponse>(StatusCodes.Status404NotFound);
-        group.MapPost("", async (CreateSampleRequest request, [FromServices] ISamples samples, CancellationToken ct) =>
+        group.MapPost("", async (
+            CreateSampleRequest request,
+            [FromServices] ISamples samples,
+            [FromServices] IWorkflowRunEvaluation evaluation,
+            CancellationToken ct) =>
         {
-            var name = request.Name?.Trim();
-            if (name is null || name.Length is 0 or > 200 || name.Contains('\0'))
+            if (evaluation.NormalizeDisplayName(request.Name) is not { } name)
             {
                 return Results.BadRequest(new ApiErrorResponse("InvalidSampleName", "样品名称需包含 1 至 200 个字符。"));
             }
@@ -80,8 +83,12 @@ internal static class WorkflowRunEndpoints
             .Produces<ApiErrorResponse>(StatusCodes.Status409Conflict);
     }
 
-    private static async Task<IResult> GetResultAsync(Guid runId, [FromServices] IWorkflowRuns runs,
-        [FromServices] IScientificCalculations calculations, CancellationToken ct)
+    private static async Task<IResult> GetResultAsync(
+        Guid runId,
+        [FromServices] IWorkflowRuns runs,
+        [FromServices] IScientificCalculations calculations,
+        [FromServices] IWorkflowRunEvaluation evaluation,
+        CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is not { Status: WorkflowRunStatus.Completed })
@@ -89,13 +96,7 @@ internal static class WorkflowRunEndpoints
             return WorkflowResultNotFound();
         }
 
-        var registeredIds = run.Registration?.CalculationIds.ToHashSet();
-        var calculationId = run.Calculations?.FirstOrDefault(c =>
-                c.ConfigId == ColourIntensityConfigId &&
-                c.CalculationId is { } id &&
-                (registeredIds is null || registeredIds.Contains(id)))?.CalculationId
-            ?? run.Result?.CalculationId;
-        if (calculationId is not { } targetId)
+        if (evaluation.SelectRegisteredCalculationId(run, ColourIntensityConfigId) is not { } targetId)
         {
             return WorkflowResultNotFound();
         }
@@ -127,9 +128,14 @@ internal static class WorkflowRunEndpoints
     private static IResult WorkflowResultNotFound() =>
         Results.NotFound(new ApiErrorResponse("WorkflowResultNotFound", "此运行尚无已登记的色强结果。"));
 
-    private static async Task<IResult> GetResultsAsync(Guid runId, [FromServices] IWorkflowRuns runs,
-        [FromServices] IWorkflowRevisions revisions, [FromServices] IScientificCalculations calculations,
-        [FromServices] IMeasurementAcquisitionService measurement, CancellationToken ct)
+    private static async Task<IResult> GetResultsAsync(
+        Guid runId,
+        [FromServices] IWorkflowRuns runs,
+        [FromServices] IWorkflowRevisions revisions,
+        [FromServices] IScientificCalculations calculations,
+        [FromServices] IMeasurementAcquisitionService measurement,
+        [FromServices] IWorkflowRunEvaluation evaluation,
+        CancellationToken ct)
     {
         var run = await runs.GetRunAsync(runId, ct);
         if (run is not { Status: WorkflowRunStatus.Completed, Registration: { } registration })
@@ -195,10 +201,18 @@ internal static class WorkflowRunEndpoints
 
             if (result.Outputs is { } outputs)
             {
-                var registered = (registration.Steps ?? []).Where(step => step.CalculationId == calculationId).ToArray();
-                if (!registered.SequenceEqual(outputs.Select(output => new WorkflowRegisteredStep(calculationId,
-                        workflow.CalculationNodeId, output.StepNumber, output.VariableName))))
+                var stepIdentities = outputs
+                    .Select(output => new WorkflowOutputStepIdentity(output.StepNumber, output.VariableName))
+                    .ToArray();
+                if (!evaluation.HasMatchingRegisteredSteps(
+                        registration.Steps,
+                        calculationId,
+                        workflow.CalculationNodeId,
+                        stepIdentities))
+                {
                     return Results.Conflict(new ApiErrorResponse("CalculationRegistrationInputMismatch", "缺少匹配的已登记计算步骤。"));
+                }
+
                 foreach (var output in outputs)
                     registeredResults.Add(new(workflow.CalculationNodeId, nodeTitle, calculationId, calculation.Input,
                         calculation.Config, result with { Value = output.Value, Unit = output.Unit, Outputs = null, ScalarValues =
@@ -266,12 +280,17 @@ internal static class WorkflowRunEndpoints
         return (new(calculation, workflow, result, manifest), null);
     }
 
-    private static async Task<IResult> ConfirmAsync(Guid runId, Guid waitId, ConfirmPreparationRequest request,
-        [FromServices] IWorkflowRuns runs, [FromServices] IWorkflowRevisions revisions,
-        IServiceProvider services, CancellationToken ct)
+    private static async Task<IResult> ConfirmAsync(
+        Guid runId,
+        Guid waitId,
+        ConfirmPreparationRequest request,
+        [FromServices] IWorkflowRuns runs,
+        [FromServices] IWorkflowRevisions revisions,
+        [FromServices] IWorkflowRunEvaluation evaluation,
+        IServiceProvider services,
+        CancellationToken ct)
     {
-        var name = request.OperatorName?.Trim();
-        if (request.ResponseKey == Guid.Empty || name is null || name.Length is 0 or > 200 || name.Contains('\0'))
+        if (request.ResponseKey == Guid.Empty || evaluation.NormalizeDisplayName(request.OperatorName) is not { } name)
         {
             return Results.BadRequest(new ApiErrorResponse("InvalidPreparationResponse", "需提供响应键和实际操作员姓名。"));
         }
@@ -287,30 +306,14 @@ internal static class WorkflowRunEndpoints
             return RunNotFound();
         }
 
-        var activeWait = run.CurrentWait ?? (run.Preparation is { } prep
-            ? new WorkflowRunWait(prep.WaitId, run.CurrentStep.Id, run.CurrentStep.Title, WorkflowStepRoles.Preparation, prep.Instruction, prep.Receipt)
-            : null);
-
+        var activeWait = evaluation.ResolveActiveWait(run);
         if (activeWait is null || activeWait.Receipt is not null || activeWait.WaitId != waitId)
         {
             return await ConfirmWaitAsync();
         }
 
         var revision = await revisions.GetRevisionAsync(run.Revision.RevisionId, ct);
-        var nextIsScan = false;
-        if (revision is not null)
-        {
-            for (var i = 0; i < revision.Plan.Steps.Count - 1; i++)
-            {
-                if (revision.Plan.Steps[i].Id == activeWait.NodeId)
-                {
-                    nextIsScan = revision.Plan.Steps[i + 1].TypeId == WorkflowNodeTypes.MeasurementScan;
-                    break;
-                }
-            }
-        }
-
-        if (!nextIsScan)
+        if (!evaluation.IsNextStepScan(revision, activeWait.NodeId))
         {
             return await ConfirmWaitAsync();
         }
@@ -472,57 +475,4 @@ internal static class WorkflowRunEndpoints
 
     private static IResult RunNotFound() =>
         Results.NotFound(new ApiErrorResponse("WorkflowRunNotFound", "未找到所选运行。"));
-
-    public sealed record WorkflowRegisteredAcquisition(
-        string ScanNodeId,
-        string ScanNodeTitle,
-        Guid AcquisitionId,
-        Guid RequestId,
-        Guid? OperationId,
-        string InstrumentId,
-        Guid? ArtifactId,
-        int ReceivedPointCount,
-        int ExpectedPointCount,
-        PassiveScanMethodSnapshot MethodSnapshot);
-
-    public sealed record WorkflowRegisteredResult(
-        string CalculationNodeId,
-        string CalculationNodeTitle,
-        Guid CalculationId,
-        CalculationInput Input,
-        ProcessingConfigSnapshot Config,
-        CalculationResult Result,
-        CalculationResultManifest ResultManifest,
-        CalculationProvenance? Provenance,
-        int? StepNumber = null,
-        string? VariableName = null);
-
-    public sealed record WorkflowRegisteredConfirmation(
-        string NodeId,
-        string NodeTitle,
-        string Role,
-        string Instruction,
-        Guid WaitId,
-        Guid ResponseKey,
-        string OperatorName,
-        DateTimeOffset ConfirmedAtUtc,
-        string NextNodeId);
-
-    public sealed record WorkflowRegistrationRecord(
-        Guid RunId,
-        WorkflowSampleSnapshot Sample,
-        WorkflowRevisionSummary Revision,
-        string WorkflowTitle,
-        string RegistrationNodeId,
-        DateTimeOffset RegisteredAtUtc,
-        IReadOnlyList<WorkflowRegisteredAcquisition> Acquisitions,
-        IReadOnlyList<WorkflowRegisteredResult> Results,
-        IReadOnlyList<WorkflowRegisteredConfirmation> Confirmations);
-
-    private sealed record ScanTargetResponse(WorkflowScanTarget? Target);
-    private sealed record BeginScanRequest(string? InstrumentId);
-    private sealed record CreateSampleRequest(string? Name);
-    private sealed record StartWorkflowRunRequest(Guid SampleId, Guid RevisionId);
-    private sealed record ConfirmPreparationRequest(Guid ResponseKey, string? OperatorName, string? InstrumentId = null,
-        WorkflowSampleInputSubmission? SampleInput = null);
 }

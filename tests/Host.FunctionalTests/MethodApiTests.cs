@@ -1805,8 +1805,11 @@ public sealed partial class MethodApiTests
             builder.Services.AddScientificProcessingModule();
             builder.Services.AddFlowPilotOpenApi();
             builder.Services.AddSingleton<IWorkflowMethodReferenceReader, EmptyWorkflowMethodReferenceReader>();
-            builder.Services.AddSingleton<IMethodInstrumentCatalog, FlowPilot.Server.MethodInstrumentCatalogAdapter>();
-            builder.Services.AddMethodsPersistence(settings.ConnectionString);
+            builder.Services.AddSingleton<IMethodInstrumentCatalog, FlowPilot.Server.Integration.MethodInstrumentCatalogAdapter>();
+            builder.Services.AddMethodsPersistence(new MethodsPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             _app = builder.Build();
             // Synthetic identity at the test boundary; production continues to use its principal.
             _app.Use(async (context, next) =>

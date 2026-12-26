@@ -2,7 +2,7 @@ import { useState, type Dispatch, type SetStateAction } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EquationTextDraft } from '../methodEditorStore';
+import type { EquationTextDraft } from '../store/methodEditorStore';
 import { EquationTextDialog } from './EquationTextDialog';
 import { firstEquationOperandIssue } from './equationOperandCompletion';
 import { newProcessingStep } from './processingChains';

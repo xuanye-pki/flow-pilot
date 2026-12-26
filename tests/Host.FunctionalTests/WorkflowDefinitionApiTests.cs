@@ -1006,8 +1006,11 @@ public sealed class WorkflowDefinitionApiTests
             builder.Logging.ClearProviders();
             builder.Services.AddSingleton<IWorkflowDependencyLookup, StubWorkflowDependencyLookup>();
             builder.Services.AddScientificProcessingModule();
-            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.WorkflowFormulaAdapter>();
-            builder.Services.AddWorkflowDefinitions(settings.ConnectionString);
+            builder.Services.AddSingleton<IWorkflowFormulaValidator, FlowPilot.Server.Integration.WorkflowFormulaAdapter>();
+            builder.Services.AddWorkflowPersistence(new WorkflowPersistenceOptions
+            {
+                ConnectionString = settings.ConnectionString,
+            });
             _app = builder.Build();
             if (publisher is not null)
                 _app.Use(async (context, next) =>

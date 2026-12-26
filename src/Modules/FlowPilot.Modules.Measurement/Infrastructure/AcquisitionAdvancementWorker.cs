@@ -1,4 +1,5 @@
 using FlowPilot.Modules.Measurement.Contracts;
+using FlowPilot.Modules.Measurement.Domain;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -35,12 +36,8 @@ internal sealed class AcquisitionAdvancementWorker : BackgroundService
             return;
         }
 
-        var rescanInterval = _options.RescanInterval > TimeSpan.Zero
-            ? _options.RescanInterval
-            : TimeSpan.FromSeconds(2);
-        var activeDelay = _options.ActivePollDelay > TimeSpan.Zero
-            ? _options.ActivePollDelay
-            : TimeSpan.FromMilliseconds(50);
+        var rescanInterval = AcquisitionAdvancementRules.ResolveRescanInterval(_options.RescanInterval);
+        var activeDelay = AcquisitionAdvancementRules.ResolveActivePollDelay(_options.ActivePollDelay);
 
         using var timer = new PeriodicTimer(rescanInterval);
 

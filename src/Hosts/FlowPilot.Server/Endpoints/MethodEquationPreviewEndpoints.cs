@@ -7,7 +7,6 @@ using Microsoft.Extensions.Options;
 using FlowPilot.Modules.Methods.Contracts;
 using FlowPilot.Modules.ScientificProcessing.Contracts;
 using Microsoft.AspNetCore.Mvc;
-using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 
 namespace FlowPilot.Server.Endpoints;
 

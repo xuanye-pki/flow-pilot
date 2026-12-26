@@ -4,7 +4,7 @@ import {
   DEVICE_CONTROL_TIMEOUT_MS,
   type ApiHttpClient,
 } from '../../infrastructure/http/client';
-import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments/instrumentApi';
+import { createInstrumentApiClient, type InstrumentApiClient } from '../instruments';
 import {
   normalizeAcquisitionState,
   normalizeCoverageState,
@@ -13,9 +13,16 @@ import {
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
   type ArtifactInfo,
-  type RawAcquisitionRecord,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
+
+function normalizeAcquisitionRecord(raw: AcquisitionRecord): AcquisitionRecord {
+  return {
+    ...raw,
+    state: normalizeAcquisitionState(raw.state),
+    coverageState: normalizeCoverageState(raw.coverageState),
+  };
+}
 import type {
   ConfirmRecoveryPayload,
   RebuildInstrumentSessionPayload,
@@ -36,14 +43,6 @@ export interface FlowPilotApiClient {
   checkMethodRevision?(methodRevisionId: string, instrumentId?: string): Promise<AcquisitionMethodCheckResult>;
   stopAcquisition(id: string, reason?: string): Promise<void>;
   rebuildInstrumentSession(payload?: RebuildInstrumentSessionPayload): Promise<RebuildInstrumentSessionResult>;
-}
-
-function mapAcquisitionRecord(raw: RawAcquisitionRecord): AcquisitionRecord {
-  return {
-    ...raw,
-    state: normalizeAcquisitionState(raw.state),
-    coverageState: normalizeCoverageState(raw.coverageState),
-  };
 }
 
 export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch): FlowPilotApiClient {
@@ -73,7 +72,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       const raw = requireData(data);
       return {
         totalCount: raw.totalCount,
-        items: raw.items.map(mapAcquisitionRecord),
+        items: raw.items.map(normalizeAcquisitionRecord),
       };
     },
 
@@ -81,7 +80,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
       const { data } = await http.GET('/api/acquisitions/{id}', {
         params: { path: { id } },
       });
-      return mapAcquisitionRecord(requireData(data));
+      return normalizeAcquisitionRecord(requireData(data));
     },
 
     async getAcquisitionByIdempotencyKey(idempotencyKey: string): Promise<AcquisitionRecord | null> {
@@ -89,7 +88,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
         const { data } = await http.GET('/api/acquisitions/by-idempotency-key', {
           params: { query: { idempotencyKey } },
         });
-        return mapAcquisitionRecord(requireData(data));
+        return normalizeAcquisitionRecord(requireData(data));
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
           return null;
@@ -121,7 +120,7 @@ export function createHttpApiClient(clientOrFetch?: ApiHttpClient | typeof fetch
 
     async startAcquisition(payload: StartAcquisitionPayload): Promise<AcquisitionRecord> {
       const { data } = await http.POST('/api/acquisitions', { body: payload });
-      return mapAcquisitionRecord(requireData(data));
+      return normalizeAcquisitionRecord(requireData(data));
     },
 
     async checkMethodRevision(

@@ -1,17 +1,7 @@
 import type { components } from '../../infrastructure/http/generated/schema';
 
-export type AcquisitionStateName =
-  | 'Accepted'
-  | 'Armed'
-  | 'Running'
-  | 'Completing'
-  | 'Completed'
-  | 'Interrupted'
-  | 'Failed'
-  | 'Unknown'
-  | 'Rejected';
-
-export type SpectrumCoverageStateName = 'None' | 'Partial' | 'Full';
+export type AcquisitionStateName = components['schemas']['AcquisitionState'];
+export type SpectrumCoverageStateName = components['schemas']['SpectrumCoverageState'];
 
 const ACQUISITION_STATES: readonly AcquisitionStateName[] = [
   'Accepted',
@@ -31,12 +21,27 @@ const COVERAGE_STATES: readonly SpectrumCoverageStateName[] = [
   'Full',
 ];
 
-export function normalizeAcquisitionState(raw: number | string): AcquisitionStateName {
-  if (typeof raw === 'number' && raw >= 0 && raw < ACQUISITION_STATES.length) {
+function parseNonNegativeIndex(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function normalizeAcquisitionState(
+  raw: AcquisitionStateName | number | string | null | undefined,
+): AcquisitionStateName {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < ACQUISITION_STATES.length) {
     return ACQUISITION_STATES[raw];
   }
   if (typeof raw === 'string') {
-    const matched = ACQUISITION_STATES.find((s) => s.toLowerCase() === raw.toLowerCase());
+    const trimmed = raw.trim();
+    const index = parseNonNegativeIndex(trimmed);
+    if (index !== null && index < ACQUISITION_STATES.length) {
+      return ACQUISITION_STATES[index];
+    }
+    const matched = ACQUISITION_STATES.find((s) => s.toLowerCase() === trimmed.toLowerCase());
     if (matched) {
       return matched;
     }
@@ -44,12 +49,19 @@ export function normalizeAcquisitionState(raw: number | string): AcquisitionStat
   return 'Unknown';
 }
 
-export function normalizeCoverageState(raw: number | string): SpectrumCoverageStateName {
-  if (typeof raw === 'number' && raw >= 0 && raw < COVERAGE_STATES.length) {
+export function normalizeCoverageState(
+  raw: SpectrumCoverageStateName | number | string | null | undefined,
+): SpectrumCoverageStateName {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < COVERAGE_STATES.length) {
     return COVERAGE_STATES[raw];
   }
   if (typeof raw === 'string') {
-    const matched = COVERAGE_STATES.find((s) => s.toLowerCase() === raw.toLowerCase());
+    const trimmed = raw.trim();
+    const index = parseNonNegativeIndex(trimmed);
+    if (index !== null && index < COVERAGE_STATES.length) {
+      return COVERAGE_STATES[index];
+    }
+    const matched = COVERAGE_STATES.find((s) => s.toLowerCase() === trimmed.toLowerCase());
     if (matched) {
       return matched;
     }
@@ -74,12 +86,7 @@ export function isTerminalAcquisitionState(state: AcquisitionStateName): boolean
 export type PassiveScanMethodSnapshot = components['schemas']['PassiveScanMethodSnapshot'];
 export type OpticalVerificationEvidence = components['schemas']['OpticalVerificationEvidence'];
 export type RecoveryConfirmationInfo = components['schemas']['RecoveryConfirmationInfo'];
-export type RawAcquisitionRecord = components['schemas']['AcquisitionRecord'];
-
-export type AcquisitionRecord = Omit<RawAcquisitionRecord, 'state' | 'coverageState'> & {
-  state: AcquisitionStateName;
-  coverageState: SpectrumCoverageStateName;
-};
+export type AcquisitionRecord = components['schemas']['AcquisitionRecord'];
 
 export interface AcquisitionListResult {
   items: AcquisitionRecord[];
@@ -95,3 +102,8 @@ export type PublishedMethodRevision = components['schemas']['WavelengthScanMetho
 export type MethodCompatibilityIssue = components['schemas']['MethodCompatibilityIssueHttpDto'];
 export type MethodCheckTargetInstrument = components['schemas']['MethodCheckTargetInstrumentHttpDto'];
 export type AcquisitionMethodCheckResult = components['schemas']['AcquisitionMethodCheckHttpResponse'];
+
+export type AcquisitionUpdatedHubEvent = components['schemas']['AcquisitionUpdatedHubEvent'];
+export type SpectrumChunkStagedHubEvent = components['schemas']['SpectrumChunkStagedHubEvent'];
+export type SystemStatusChangedHubEvent = components['schemas']['SystemStatusChangedHubEvent'];
+export type InstrumentTelemetryUpdatedHubEvent = components['schemas']['InstrumentTelemetryUpdatedHubEvent'];

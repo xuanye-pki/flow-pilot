@@ -1,9 +1,6 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
-using FlowPilot.Modules.ScientificProcessing.Contracts;
 using FlowPilot.Modules.Workflow.Contracts;
 using Microsoft.AspNetCore.Mvc;
-using ApiErrorResponse = FlowPilot.Server.Endpoints.AcquisitionEndpoints.ApiErrorResponse;
 
 namespace FlowPilot.Server.Endpoints;
 
@@ -46,147 +43,81 @@ internal static class WorkflowFormulaTraceEndpoints
             .Produces<ApiErrorResponse>(409);
     }
 
-    private static async Task<IResult> GetRevisionAsync(Guid revisionId, string nodeId,
-        [FromServices] IWorkflowRevisions revisions, CancellationToken ct)
+    private static async Task<IResult> GetRevisionAsync(
+        Guid revisionId,
+        string nodeId,
+        [FromServices] IWorkflowFormulaTraceQueries traceQueries,
+        CancellationToken ct) =>
+        MapResult(await traceQueries.GetRevisionTraceAsync(revisionId, nodeId, ct));
+
+    private static async Task<IResult> GetRunAsync(
+        Guid runId,
+        string nodeId,
+        [FromServices] IWorkflowFormulaTraceQueries traceQueries,
+        [FromServices] IWorkflowCalculationEvidenceReader evidenceReader,
+        CancellationToken ct) =>
+        MapResult(await traceQueries.GetRunTraceAsync(runId, nodeId, evidenceReader, ct));
+
+    private static async Task<IResult> GetResultAsync(
+        Guid runId,
+        Guid calculationId,
+        int stepNumber,
+        [FromServices] IWorkflowFormulaTraceQueries traceQueries,
+        [FromServices] IWorkflowCalculationEvidenceReader evidenceReader,
+        CancellationToken ct) =>
+        MapResult(await traceQueries.GetRegisteredResultTraceAsync(runId, calculationId, stepNumber, evidenceReader, ct));
+
+    private static IResult MapResult(WorkflowFormulaTraceResult result) => result.Status switch
     {
-        var revision = await revisions.GetRevisionAsync(revisionId, ct);
-        if (revision is null)
-            return NotFound("WorkflowRevisionNotFound", "未找到已发布修订。");
-        var processing = FindProcessing(revision, nodeId);
-        if (processing is null)
-            return NotFound("WorkflowProcessingNodeNotFound", "未找到处理节点。");
+        WorkflowFormulaTraceStatus.Ok when result.ExecutionTrace is { } execution =>
+            Results.Ok(ToExecutionDto(execution)),
+        WorkflowFormulaTraceStatus.Ok when result.Trace is { } trace =>
+            Results.Ok(ToTraceDto(trace)),
+        WorkflowFormulaTraceStatus.RevisionNotFound =>
+            NotFound("WorkflowRevisionNotFound", "未找到已发布修订。"),
+        WorkflowFormulaTraceStatus.RunNotFound =>
+            NotFound("WorkflowRunNotFound", "未找到工作流运行。"),
+        WorkflowFormulaTraceStatus.ProcessingNodeNotFound =>
+            NotFound("WorkflowProcessingNodeNotFound", "未找到处理节点。"),
+        WorkflowFormulaTraceStatus.RegisteredStepNotFound =>
+            NotFound("WorkflowRegisteredStepNotFound", "未找到已登记的处理步骤。"),
+        WorkflowFormulaTraceStatus.MissingEvidence =>
+            Results.Conflict(new ApiErrorResponse(
+                "WorkflowFormulaTraceEvidenceUnavailable",
+                "缺少匹配的冻结公式、计算输入或执行证据，无法提供处理节点追溯。")),
+        _ => throw new InvalidOperationException($"Unexpected formula trace status '{result.Status}'."),
+    };
 
-        return processing.ProcessingConfigSnapshot is { } snapshot
-            ? Results.Ok(Project(nodeId, snapshot))
-            : MissingEvidence();
-    }
+    private static WorkflowFormulaTrace ToTraceDto(WorkflowFormulaTraceData data) =>
+        new(
+            data.NodeId,
+            new(data.Spectrum.Name, data.Spectrum.Type, data.Spectrum.Unit,
+                data.Spectrum.SourceNodeId, data.Spectrum.SourcePortId),
+            data.SampleFields.Select(f => new FormulaTraceSampleField(f.Name, f.Type, f.Unit, f.Source, f.FieldName)).ToArray(),
+            data.Steps.Select(s => new FormulaTraceEquation(s.Name, s.Expression, s.Unit, s.RegisterResult)).ToArray(),
+            data.FormulaRevision,
+            data.FormatVersion,
+            data.NumericPolicy,
+            ToVersionDto(data.FrozenVersion),
+            data.MethodBinding);
 
-    private static WorkflowProcessing? FindProcessing(WorkflowRevision revision, string nodeId) =>
-        revision.Plan.Steps.FirstOrDefault(step => step.Id == nodeId)?.Processing;
+    private static WorkflowExecutionFormulaTrace ToExecutionDto(WorkflowExecutionFormulaTraceData data) =>
+        new(
+            ToTraceDto(data.Trace),
+            data.Status,
+            data.ActualInputs?.Select(i => new FormulaTraceActualInput(i.Name, i.Unit, i.Value)).ToArray(),
+            data.ExecutedVersions?.Select(ToVersionDto).ToArray());
 
-    private static async Task<IResult> GetRunAsync(Guid runId, string nodeId, [FromServices] IWorkflowRuns runs,
-        [FromServices] IWorkflowRevisions revisions, [FromServices] IScientificCalculations calculations,
-        [FromServices] ICalculationEvidenceVerifier evidenceVerifier,
-        CancellationToken ct)
-    {
-        var run = await runs.GetRunAsync(runId, ct);
-        return run is null
-            ? NotFound("WorkflowRunNotFound", "未找到工作流运行。")
-            : await ReadRunTraceAsync(run, nodeId, revisions, calculations, evidenceVerifier, ct);
-    }
+    private static FormulaTraceVersion ToVersionDto(WorkflowFormulaTraceVersion version) =>
+        new(
+            version.ProcessorId,
+            version.ProcessorVersion,
+            version.ParserVersion,
+            version.ExpressionSemanticsVersion,
+            version.Functions.Select(f => new FormulaTraceFunction(f.Name, f.Arity, f.Version)).ToArray());
 
-    private static async Task<IResult> GetResultAsync(Guid runId, Guid calculationId, int stepNumber,
-        [FromServices] IWorkflowRuns runs, [FromServices] IWorkflowRevisions revisions,
-        [FromServices] IScientificCalculations calculations,
-        [FromServices] ICalculationEvidenceVerifier evidenceVerifier, CancellationToken ct)
-    {
-        var run = await runs.GetRunAsync(runId, ct);
-        if (run is not { Status: WorkflowRunStatus.Completed })
-            return ResultNotFound();
-        if (run.Registration is not { } registration)
-            return run.Calculations?.Any(node => node.CalculationId == calculationId) == true
-                ? MissingEvidence() : ResultNotFound();
-        if (!registration.CalculationIds.Contains(calculationId))
-            return ResultNotFound();
-        if (registration.Steps is not { } steps)
-            return MissingEvidence();
-
-        var matches = steps.Where(step => step.CalculationId == calculationId && step.StepNumber == stepNumber).ToArray();
-        return matches switch
-        {
-            [var registered] => await ReadRunTraceAsync(run, registered.CalculationNodeId, revisions, calculations, evidenceVerifier, ct, registered),
-            [] => ResultNotFound(),
-            _ => MissingEvidence(),
-        };
-    }
-
-    private static async Task<IResult> ReadRunTraceAsync(WorkflowRun run, string nodeId, IWorkflowRevisions revisions,
-        IScientificCalculations calculations, ICalculationEvidenceVerifier evidenceVerifier, CancellationToken ct,
-        WorkflowRegisteredStep? registered = null)
-    {
-        var revision = await revisions.GetRevisionAsync(run.Revision.RevisionId, ct);
-        if (revision is null)
-            return MissingEvidence();
-        var processing = FindProcessing(revision, nodeId);
-        if (processing is null)
-            return registered is null ? NotFound("WorkflowProcessingNodeNotFound", "未找到处理节点。") : MissingEvidence();
-        if (processing.ProcessingConfigSnapshot is not { } snapshot)
-            return MissingEvidence();
-
-        if (registered is not null && (registered.StepNumber < 1 || registered.StepNumber > snapshot.Steps.Count ||
-            snapshot.Steps[registered.StepNumber - 1] is not { RegisterResult: true } step || step.Name != registered.VariableName))
-            return MissingEvidence();
-
-        var trace = Project(nodeId, snapshot);
-        var node = run.Calculations?.FirstOrDefault(candidate => candidate.NodeId == nodeId);
-        var calculation = await calculations.FindWorkflowCalculationAsync(run.RunId, nodeId, ct);
-        if (calculation is null)
-            return node?.CalculationId is not null || node?.Status == "Completed" || run.Status == WorkflowRunStatus.Completed
-                ? MissingEvidence()
-                : Results.Ok(new WorkflowExecutionFormulaTrace(trace, node?.Status ?? "Pending"));
-
-        var expectedConfig = WorkflowFormulaAdapter.MapSnapshot(snapshot);
-        if (calculation.Workflow is not { } origin || origin.RunId != run.RunId || origin.CalculationNodeId != nodeId ||
-            (node?.CalculationId is { } id && id != calculation.CalculationId) ||
-            (registered is not null && (registered.CalculationId != calculation.CalculationId || calculation.Status != "Completed")) ||
-            JsonSerializer.Serialize(calculation.Config) != JsonSerializer.Serialize(expectedConfig))
-            return MissingEvidence();
-
-        if (!TryProjectInputs(calculation, snapshot.SampleFields, run.RunId, out var actualInputs))
-            return MissingEvidence();
-        var provenance = calculation.Provenance;
-        if ((calculation.Status == "Completed" || node?.Status == "Completed") && provenance is null ||
-            provenance is not null && !evidenceVerifier.MatchesVersionBasis(calculation, provenance))
-            return MissingEvidence();
-
-        return Results.Ok(new WorkflowExecutionFormulaTrace(trace, node?.Status ?? calculation.Status, actualInputs,
-            provenance?.Steps.Select(step => new FormulaTraceVersion(step.ProcessorId, step.ProcessorVersion,
-                step.ParserVersion, step.ExpressionSemanticsVersion, step.Functions.Select(function =>
-                    new FormulaTraceFunction(function.Name, function.Arity, function.Version)).ToArray())).ToArray()));
-    }
-
-    private static bool TryProjectInputs(CalculationExecution calculation, IReadOnlyList<WorkflowNumericVariable> declarations,
-        Guid runId, out IReadOnlyList<FormulaTraceActualInput> actualInputs)
-    {
-        actualInputs = [];
-        if (calculation.Input.SampleInput is not { } input)
-            return declarations.Count == 0;
-        if (input.AnalysisScopeId != runId || input.RowId == Guid.Empty || input.InputRevisionId == Guid.Empty ||
-            input.Fields is null || input.Fields.Count != declarations.Count)
-            return false;
-        var fields = new List<FormulaTraceActualInput>(declarations.Count);
-        foreach (var (declaration, field) in declarations.Zip(input.Fields))
-        {
-            if (field is null || field.Name != declaration.Name || field.Unit != declaration.Unit ||
-                !double.IsFinite(field.Value) || field.Value <= 0)
-                return false;
-            fields.Add(new(field.Name, DisplayUnit(field.Unit), field.Value));
-        }
-        actualInputs = fields;
-        return true;
-    }
-
-    private static WorkflowFormulaTrace Project(string nodeId, WorkflowProcessingConfigSnapshot snapshot) =>
-        new(nodeId, new(snapshot.Spectrum.Name, snapshot.Spectrum.Type, snapshot.Spectrum.Unit,
-                snapshot.Spectrum.Source.NodeId, snapshot.Spectrum.Source.PortId),
-            snapshot.SampleFields.Select(field => new FormulaTraceSampleField(field.Name, field.Type,
-                DisplayUnit(field.Unit), "sampleRow", field.Name)).ToArray(),
-            snapshot.Steps.Select(step => new FormulaTraceEquation(step.Name, step.Expression,
-                DisplayUnit(step.Unit), step.RegisterResult)).ToArray(),
-            snapshot.FormulaRevision, snapshot.FormatVersion, snapshot.NumericPolicy,
-            new(snapshot.ProcessorId, snapshot.ProcessorVersion, snapshot.ParserVersion,
-                snapshot.ExpressionSemanticsVersion, snapshot.Functions.Select(function =>
-                    new FormulaTraceFunction(function.Name, function.Arity, function.Version)).ToArray()),
-            snapshot.MethodBinding);
-
-    private static string? DisplayUnit(string? unit) => string.IsNullOrEmpty(unit) ? null : unit;
-
-    private static IResult NotFound(string code, string message) => Results.NotFound(new ApiErrorResponse(code, message));
-
-    private static IResult ResultNotFound() => NotFound("WorkflowRegisteredStepNotFound", "未找到已登记的处理步骤。");
-
-    private static IResult MissingEvidence() => Results.Conflict(new ApiErrorResponse(
-        "WorkflowFormulaTraceEvidenceUnavailable", "缺少匹配的冻结公式、计算输入或执行证据，无法提供处理节点追溯。"));
+    private static IResult NotFound(string code, string message) =>
+        Results.NotFound(new ApiErrorResponse(code, message));
 }
 
 internal record WorkflowFormulaTrace(string NodeId, FormulaTraceSpectrum Spectrum,
