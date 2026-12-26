@@ -70,9 +70,22 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet restore FlowPilot.sln
       - run: dotnet build FlowPilot.sln --no-restore
-      - run: dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true' --logger trx --results-directory TestResults/backend
-      - name: Require all backend tests to pass without skips
-        run: python -B -c "from pathlib import Path; from scripts.check_postgres_results import verify_backend; verify_backend(Path('TestResults/backend'))"
+      - name: Run backend projects concurrently and require zero skips
+        shell: pwsh
+        run: |
+          $projects = Get-ChildItem tests/*/*.csproj |
+            Where-Object Name -ne 'ScientificData.CrashHarness.csproj' |
+            Sort-Object { $_.BaseName -notin 'DeviceHost.Tests', 'FlowPilot.S0Probe.Tests' }
+          if (!$projects) { throw 'No backend projects found' }
+          $passed = $projects | ForEach-Object -Parallel {
+            $results = "TestResults/backend/$($_.BaseName)"
+            dotnet test $_.FullName --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true' --logger trx --results-directory $results | Out-Host
+            if ($LASTEXITCODE) { throw "Test failure in $($_.Name)" }
+            python -B -c "from pathlib import Path; from scripts.check_postgres_results import verify_backend; verify_backend(Path('$results'))" | Out-Host
+            if ($LASTEXITCODE) { throw "Invalid TRX in $($_.Name)" }
+            $_.Name
+          } -ThrottleLimit 3
+          if ($passed.Count -ne $projects.Count) { throw 'Incomplete backend test run' }
       - name: Upload backend test results
         if: always()
         uses: actions/upload-artifact@v6
