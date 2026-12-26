@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from check_platform_sensitive_results import REQUIRED_TESTS as PLATFORM_SENSITIVE_TESTS
 from check_postgres_results import REQUIRED_TESTS, SPECTRAL_PREVIEW_TEST, STARTUP_TEST, verify
 
 
@@ -68,6 +70,47 @@ class PostgresResultTests(unittest.TestCase):
             write_trx(results, outcomes)
             with self.assertRaisesRegex(ValueError, SPECTRAL_PREVIEW_TEST[1]):
                 verify(results)
+
+    def test_platform_sensitive_all_three_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            write_trx(results, dict.fromkeys(PLATFORM_SENSITIVE_TESTS, "Passed"))
+            verify(results, PLATFORM_SENSITIVE_TESTS)
+
+    def test_platform_sensitive_empty_skipped_or_failed_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            with self.assertRaisesRegex(ValueError, "EndToEndStartupOfflineAutoRecoverPollingTimeoutHoldAndRebuildViaHttpEndpoint"):
+                verify(results, PLATFORM_SENSITIVE_TESTS)
+            first = next(iter(sorted(PLATFORM_SENSITIVE_TESTS)))
+            write_trx(results, dict.fromkeys(PLATFORM_SENSITIVE_TESTS, "Passed") | {first: "NotExecuted"})
+            with self.assertRaisesRegex(ValueError, first[1]):
+                verify(results, PLATFORM_SENSITIVE_TESTS)
+            write_trx(results, dict.fromkeys(PLATFORM_SENSITIVE_TESTS, "Passed") | {first: "Failed"})
+            with self.assertRaisesRegex(ValueError, first[1]):
+                verify(results, PLATFORM_SENSITIVE_TESTS)
+
+    def test_trait_project_lists_match_source(self):
+        tests_dir = Path(__file__).resolve().parent.parent / "tests"
+
+        def projects_with_trait(trait_name):
+            pattern = re.compile(rf'\[\s*Trait\(\s*"{re.escape(trait_name)}"\s*,')
+            matched = set()
+            for cs_file in tests_dir.rglob("*.cs"):
+                if "bin" in cs_file.parts or "obj" in cs_file.parts:
+                    continue
+                if pattern.search(cs_file.read_text(encoding="utf-8")):
+                    matched.add(cs_file.relative_to(tests_dir).parts[0])
+            return matched
+
+        self.assertEqual(
+            projects_with_trait("RequiresPostgres"),
+            {"Host.FunctionalTests", "ScientificData.Tests"},
+        )
+        self.assertEqual(
+            projects_with_trait("PlatformSensitive"),
+            {"Host.FunctionalTests", "DeviceHost.Tests", "FlowPilot.S0Probe.Tests"},
+        )
 
 
 if __name__ == "__main__":

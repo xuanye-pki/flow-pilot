@@ -46,6 +46,11 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
       - run: dotnet restore FlowPilot.sln
       - run: dotnet build FlowPilot.sln --no-restore
       - run: dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true'
@@ -57,13 +62,23 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
       - run: python3 -B -m unittest discover -s scripts -p test_check_postgres.py
       - run: dotnet restore FlowPilot.sln
       - run: bash scripts/check-postgres.sh
       # TCP teardown and exclusive login have also failed specifically on Linux.
-      - name: Check simulator reconnects on Linux
+      # Run the three projects serially because their tight socket/login timeouts flake under CPU contention.
+      - name: Check platform-sensitive reconnects on Linux
         run: |
-          filter='FullyQualifiedName~EndToEndStartupOfflineAutoRecoverPollingTimeoutHoldAndRebuildViaHttpEndpoint'
-          filter+='|FullyQualifiedName~RebuildInstrumentSessionViaControlStreamRebuildsTcpAndPreservesOperatorConfirmationGate'
-          filter+='|FullyQualifiedName~Cli_ExecutesAllWindows_AgainstLambda35PeakRealHardwareProfile_AndPasses'
-          dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter "$filter"
+          trx_dir="$(mktemp -d)"
+          dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/host"
+          dotnet test tests/DeviceHost.Tests/DeviceHost.Tests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/devicehost"
+          dotnet test tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/s0probe"
+          python3 scripts/check_platform_sensitive_results.py "$trx_dir"
