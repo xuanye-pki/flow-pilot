@@ -116,17 +116,19 @@ cluster_id="$("${compose[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$POS
 [[ "$cluster_id" =~ ^[0-9]+$ ]] || fail 'invalid cluster identifier'
 export FLOWPILOT_TEST_POSTGRES_CLUSTER_ID="$cluster_id"
 
-# B4, spectral preview, and ScientificData.Tests each require their own fresh database so
-# schema-resetting Host.FunctionalTests fixtures never collide with parallel ScientificData.Tests runs.
+# B4, spectral preview, WorkflowManagedSpectra, Isolated Host tests, and ScientificData.Tests each
+# require their own fresh database so schema-resetting fixtures never collide in parallel runs.
 second_db="${POSTGRES_DB}_second"
 spectral_preview_db="${POSTGRES_DB}_spectral_preview"
 scidata_db="${POSTGRES_DB}_scidata"
+isolated_db="${POSTGRES_DB}_isolated"
+wfrun_db="${POSTGRES_DB}_wfrun"
 "${compose[@]}" exec -T postgres sh -ec '
     export PGPASSWORD="$POSTGRES_PASSWORD"
     for database in "$@"; do
         createdb -h 127.0.0.1 -U "$POSTGRES_USER" -T template0 "$database"
     done
-' sh "$second_db" "$spectral_preview_db" "$scidata_db" || fail 'could not create dedicated test databases'
+' sh "$second_db" "$spectral_preview_db" "$scidata_db" "$isolated_db" "$wfrun_db" || fail 'could not create dedicated test databases'
 
 printf '%s\n' 'Verifying the disposable PostgreSQL connection and real Server startup before running schema-reset fixtures.'
 export FLOWPILOT_TEST_POSTGRES="Host=127.0.0.1;Port=$port;Database=$POSTGRES_DB;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
@@ -134,6 +136,8 @@ export FLOWPILOT_TEST_POSTGRES_SECOND="Host=127.0.0.1;Port=$port;Database=$secon
 export FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW="Host=127.0.0.1;Port=$port;Database=$spectral_preview_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 scidata_postgres="Host=127.0.0.1;Port=$port;Database=$scidata_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+isolated_postgres="Host=127.0.0.1;Port=$port;Database=$isolated_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+wfrun_postgres="Host=127.0.0.1;Port=$port;Database=$wfrun_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
 startup_started="$(phase_start)"
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
@@ -141,36 +145,61 @@ dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --
 python3 scripts/check_postgres_results.py "$results/startup" --startup-only
 phase_log 'startup-smoke' "$startup_started"
 
-# Intra-project tests stay serial (-m:1) because Host.FunctionalTests resets schemas and starts
-# local host processes against FLOWPILOT_TEST_POSTGRES. ScientificData.Tests uses its own fresh
-# database ($scidata_db), unique temp storage roots, and no TCP ports or lock directories, so the
-# two projects can run concurrently without targeting unrelated solution projects.
-printf '%s\n' 'Running remaining PostgreSQL tests across Host.FunctionalTests and ScientificData.Tests in parallel.'
+# Run the four disjoint PostgreSQL groups concurrently against separate disposable databases.
+# Exclusive keeps -m:1 + [Collection("Postgres")] on the primary DB (fixed schemas, simulators, B4/spectral preview DBs).
+# WorkflowManagedSpectra keeps [Collection("Postgres")] on $wfrun_db (fixed scientific_data schema, no ports/simulators).
+# Isolated runs class-level parallel collections (configured in tests/Host.FunctionalTests/xunit.runner.json) on $isolated_db.
+# ScientificData.Tests runs on $scidata_db.
+printf '%s\n' 'Running PostgreSQL test groups in parallel: exclusive, wfrun, isolated, scidata.'
 remaining_started="$(phase_start)"
 (
-    host_started="$(phase_start)"
+    s="$(phase_start)"
     dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
-        --filter "RequiresPostgres=true&FullyQualifiedName!=$startup_test" \
-        --logger trx --results-directory "$results/remaining/host"
-    host_rc=$?
-    phase_log 'remaining-host' "$host_started"
-    exit "$host_rc"
+        --filter "RequiresPostgres=true&PostgresIsolation=Exclusive&FullyQualifiedName!=$startup_test" \
+        --logger trx --results-directory "$results/remaining/exclusive"
+    rc=$?
+    phase_log 'remaining-exclusive' "$s"
+    exit "$rc"
 ) &
-host_pid=$!
+excl_pid=$!
 (
-    scidata_started="$(phase_start)"
+    s="$(phase_start)"
+    FLOWPILOT_TEST_POSTGRES="$wfrun_postgres" \
+        dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
+        --filter "RequiresPostgres=true&PostgresIsolation=WorkflowManagedSpectra" \
+        --logger trx --results-directory "$results/remaining/wfrun"
+    rc=$?
+    phase_log 'remaining-wfrun' "$s"
+    exit "$rc"
+) &
+wfrun_pid=$!
+(
+    s="$(phase_start)"
+    FLOWPILOT_TEST_POSTGRES="$isolated_postgres" \
+        dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
+        --filter "RequiresPostgres=true&PostgresIsolation=Isolated" \
+        --logger trx --results-directory "$results/remaining/isolated"
+    rc=$?
+    phase_log 'remaining-isolated' "$s"
+    exit "$rc"
+) &
+iso_pid=$!
+(
+    s="$(phase_start)"
     FLOWPILOT_TEST_POSTGRES="$scidata_postgres" \
         dotnet test tests/ScientificData.Tests/ScientificData.Tests.csproj --no-build --no-restore -m:1 \
         --filter "RequiresPostgres=true" \
         --logger trx --results-directory "$results/remaining/scidata"
-    scidata_rc=$?
-    phase_log 'remaining-scidata' "$scidata_started"
-    exit "$scidata_rc"
+    rc=$?
+    phase_log 'remaining-scidata' "$s"
+    exit "$rc"
 ) &
 scidata_pid=$!
 test_status=0
-wait "$host_pid" || test_status=1
+wait "$excl_pid" || test_status=1
+wait "$wfrun_pid" || test_status=1
+wait "$iso_pid" || test_status=1
 wait "$scidata_pid" || test_status=1
 phase_log 'remaining-total' "$remaining_started"
-(( test_status == 0 )) || fail 'one or more PostgreSQL test projects failed'
-python3 scripts/check_postgres_results.py "$results"
+(( test_status == 0 )) || fail 'one or more PostgreSQL test groups failed'
+python3 scripts/check_postgres_results.py "$results" --require-groups

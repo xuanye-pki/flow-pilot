@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from check_platform_sensitive_results import REQUIRED_TESTS as PLATFORM_SENSITIVE_TESTS
-from check_postgres_results import REQUIRED_TESTS, SPECTRAL_PREVIEW_TEST, STARTUP_TEST, verify
+from check_postgres_results import REQUIRED_GROUPS, REQUIRED_TESTS, SPECTRAL_PREVIEW_TEST, STARTUP_TEST, verify
 
 
 def write_trx(directory, outcomes):
@@ -121,6 +121,77 @@ class PostgresResultTests(unittest.TestCase):
             write_trx(results, dict.fromkeys(PLATFORM_SENSITIVE_TESTS, "Passed") | {first: "Failed"})
             with self.assertRaisesRegex(ValueError, first[1]):
                 verify(results, PLATFORM_SENSITIVE_TESTS)
+
+    def test_duplicate_test_execution_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            (results / "a").mkdir()
+            (results / "b").mkdir()
+            write_trx(results / "a", dict.fromkeys(REQUIRED_TESTS, "Passed"))
+            write_trx(results / "b", {STARTUP_TEST: "Passed"})
+            with self.assertRaisesRegex(ValueError, r"duplicate \(1\)"):
+                verify(results)
+
+    def test_distinct_test_ids_with_truncated_same_display_name_in_one_trx_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            root = ET.Element("TestRun", xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010")
+            definitions = ET.SubElement(root, "TestDefinitions")
+            res_el = ET.SubElement(root, "Results")
+            idx = 0
+            for (cls, meth) in REQUIRED_TESTS:
+                qc = f"FlowPilot.Tests.{cls}"
+                t = ET.SubElement(definitions, "UnitTest", id=str(idx))
+                ET.SubElement(t, "TestMethod", className=f"{qc}, FlowPilot.Tests", name=f"{qc}.{meth}")
+                ET.SubElement(res_el, "UnitTestResult", testId=str(idx), testName=f"{qc}.{meth}", outcome="Passed")
+                idx += 1
+            # Two distinct theory rows whose TRX testName is truncated identically by xUnit.
+            for _ in range(2):
+                qc = "FlowPilot.Tests.MethodApiTests"
+                t = ET.SubElement(definitions, "UnitTest", id=str(idx))
+                ET.SubElement(t, "TestMethod", className=f"{qc}, FlowPilot.Tests", name=f"{qc}.TheoryRow")
+                ET.SubElement(res_el, "UnitTestResult", testId=str(idx), testName=f'{qc}.TheoryRow(payload: "truncated···")', outcome="Passed")
+                idx += 1
+            ET.ElementTree(root).write(results / "one.trx", encoding="utf-8")
+            self.assertEqual(verify(results), len(REQUIRED_TESTS) + 2)
+
+    def test_require_groups_rejects_missing_or_empty_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory)
+            for rel in REQUIRED_GROUPS[:-1]:
+                group_dir = results / rel
+                group_dir.mkdir(parents=True)
+                write_trx(group_dir, {("G" + rel.replace("/", "_"), "T"): "Passed"})
+            # Put required markers in startup for simplicity
+            write_trx(results / "startup", dict.fromkeys(REQUIRED_TESTS, "Passed"))
+            with self.assertRaisesRegex(ValueError, r"remaining/scidata"):
+                verify(results, require_groups=True)
+
+    def test_host_postgres_classes_have_valid_isolation_traits_and_collections(self):
+        host_dir = Path(__file__).resolve().parent.parent / "tests" / "Host.FunctionalTests"
+        allowed_groups = {"Exclusive", "Isolated", "WorkflowManagedSpectra"}
+        seen_classes = {}
+        for cs_file in sorted(host_dir.glob("*.cs")):
+            text = cs_file.read_text(encoding="utf-8")
+            if 'Trait("RequiresPostgres", "true")' not in text:
+                continue
+            class_match = re.search(r"public sealed(?: partial)? class (\w+)", text)
+            self.assertIsNotNone(class_match, f"Could not find class declaration in {cs_file.name}")
+            cls_name = class_match.group(1)
+            groups = re.findall(r'\[Trait\("PostgresIsolation",\s*"([^"]+)"\)\]', text)
+            self.assertEqual(len(groups), 1, f"{cs_file.name} ({cls_name}) must declare exactly one PostgresIsolation trait, found {groups}")
+            group = groups[0]
+            self.assertIn(group, allowed_groups, f"{cs_file.name} ({cls_name}) has unknown PostgresIsolation group '{group}'")
+            has_collection = bool(re.search(r'\[Collection\("Postgres"\)\]', text))
+            if group == "Isolated":
+                self.assertFalse(has_collection, f"{cs_file.name} ({cls_name}) is Isolated and must not use [Collection(\"Postgres\")]")
+            else:
+                self.assertTrue(has_collection, f"{cs_file.name} ({cls_name}) is {group} and must keep [Collection(\"Postgres\")]")
+            seen_classes[cls_name] = group
+        self.assertIn("WorkflowRunApiTests", seen_classes)
+        self.assertEqual(seen_classes["WorkflowRunApiTests"], "Isolated")
+        self.assertEqual(seen_classes["WorkflowRunExclusiveApiTests"], "Exclusive")
+        self.assertEqual(seen_classes["WorkflowRunManagedSpectraApiTests"], "WorkflowManagedSpectra")
 
     def test_trait_project_lists_match_source(self):
         tests_dir = Path(__file__).resolve().parent.parent / "tests"
