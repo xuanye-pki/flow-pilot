@@ -27,7 +27,8 @@ EXCLUSIVE_GROUPS = (
     "remaining/exclusive",
 )
 PARALLEL_GROUPS = (
-    "remaining/wfrun",
+    "remaining/wfrun_a",
+    "remaining/wfrun_b",
     "remaining/isolated",
     "remaining/scidata",
 )

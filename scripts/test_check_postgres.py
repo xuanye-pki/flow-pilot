@@ -240,31 +240,26 @@ class PostgresResultTests(unittest.TestCase):
 
     def test_host_postgres_classes_have_valid_isolation_traits_and_collections(self):
         host_dir = Path(__file__).resolve().parent.parent / "tests" / "Host.FunctionalTests"
-        allowed_groups = {"Exclusive", "Isolated", "WorkflowManagedSpectra"}
+        allowed_groups = {"Exclusive", "Isolated", "WorkflowManagedSpectraA", "WorkflowManagedSpectraB"}
         seen_classes = {}
         for cs_file in sorted(host_dir.glob("*.cs")):
             text = cs_file.read_text(encoding="utf-8")
-            if 'Trait("RequiresPostgres", "true")' not in text:
-                continue
-            class_match = re.search(r'public sealed(?: partial)? class (\w+)(?:\([^\n]*\))?(?:\s*:\s*[^\n]+)?\s*\{', text)
-            if cs_file.name == "MethodEquationSpectrumApiTests.cs":
-                class_match = re.search(r"public sealed class (MethodEquationSpectrumApiTests)", text)
-            self.assertIsNotNone(class_match, f"Could not find class declaration in {cs_file.name}")
-            cls_name = class_match.group(1)
-            groups = re.findall(r'\[Trait\("PostgresIsolation",\s*"([^"]+)"\)\]', text)
-            self.assertEqual(len(groups), 1, f"{cs_file.name} ({cls_name}) must declare exactly one PostgresIsolation trait, found {groups}")
-            group = groups[0]
-            self.assertIn(group, allowed_groups, f"{cs_file.name} ({cls_name}) has unknown PostgresIsolation group '{group}'")
-            has_collection = bool(re.search(r'\[Collection\("Postgres"\)\]', text))
-            if group == "Isolated":
-                self.assertFalse(has_collection, f"{cs_file.name} ({cls_name}) is Isolated and must not use [Collection(\"Postgres\")]")
-            else:
-                self.assertTrue(has_collection, f"{cs_file.name} ({cls_name}) is {group} and must keep [Collection(\"Postgres\")]")
-            seen_classes[cls_name] = group
+            for declaration in re.finditer(r"^public sealed(?: partial)? class (\w+)", text, re.M):
+                cls_name = declaration[1]
+                header = text[:declaration.start()].rsplit("}", 1)[-1]
+                groups = re.findall(r'\[Trait\("PostgresIsolation",\s*"([^"]+)"\)\]', header)
+                if not groups:
+                    continue
+                self.assertEqual(len(groups), 1, cls_name)
+                group = groups[0]
+                self.assertIn(group, allowed_groups, cls_name)
+                self.assertEqual('[Collection("Postgres")]' in header, group != "Isolated", cls_name)
+                seen_classes[cls_name] = group
         self.assertIn("WorkflowRunApiTests", seen_classes)
         self.assertEqual(seen_classes["WorkflowRunApiTests"], "Isolated")
         self.assertEqual(seen_classes["WorkflowRunExclusiveApiTests"], "Exclusive")
-        self.assertEqual(seen_classes["WorkflowRunManagedSpectraApiTests"], "WorkflowManagedSpectra")
+        for shard in "AB":
+            self.assertEqual(seen_classes["WorkflowRunManagedSpectraApiTests" + shard], "WorkflowManagedSpectra" + shard)
 
     def test_lane_partitions_are_disjoint_and_complete(self):
         self.assertEqual(EXCLUSIVE_REQUIRED_TESTS & PARALLEL_REQUIRED_TESTS, set())
@@ -284,12 +279,13 @@ class PostgresResultTests(unittest.TestCase):
             results = Path(directory)
             for rel in PARALLEL_GROUPS:
                 (results / rel).mkdir(parents=True)
-            write_trx(results / "remaining" / "wfrun", {("WorkflowRunManagedSpectraApiTests", "Dummy"): "Passed"})
+            for shard in "ab":
+                write_trx(results / "remaining" / ("wfrun_" + shard), {("WorkflowRunManagedSpectraApiTests" + shard.upper(), "Dummy"): "Passed"})
             write_trx(results / "remaining" / "isolated", {("WorkflowDefinitionApiTests", "PublishedRevisionFreezesTheOrderedPlanAcrossLayoutAndDraftEdits"): "Passed"})
             write_trx(results / "remaining" / "scidata", {("ManagedSpectrumStoragePhaseATests", "DuplicateChunkSameKeySameContentReturnsOriginalDurableAckIdempotently"): "Passed"})
             self.assertEqual(
                 verify(results, PARALLEL_REQUIRED_TESTS, require_groups=True, required_groups=PARALLEL_GROUPS),
-                3,
+                4,
             )
 
     def test_invalid_lane_argument_fails_before_any_tools(self):

@@ -35,8 +35,8 @@ using FlowPilot.Tests.Support;
 namespace FlowPilot.Tests.Host;
 [Collection("Postgres")]
 [Trait("RequiresPostgres", "true")]
-[Trait("PostgresIsolation", "WorkflowManagedSpectra")]
-public sealed class WorkflowRunManagedSpectraApiTests : WorkflowRunApiTestBase
+[Trait("PostgresIsolation", "WorkflowManagedSpectraA")]
+public sealed class WorkflowRunManagedSpectraApiTestsA : WorkflowRunApiTestBase
 {
     [PostgresRequiredFact]
     public async Task FormulaTraceRejectsMissingOrMismatchedConfirmedSampleInputEvidence()
@@ -386,6 +386,70 @@ public sealed class WorkflowRunManagedSpectraApiTests : WorkflowRunApiTestBase
     }
 
     [PostgresRequiredTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkflowRegistrationResumesTheOriginalCalculationAfterDeploymentChanges(bool afterPublication)
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var boundary = new SimulatedScanBoundary();
+        var interruption = new InterruptedPublication(afterPublication);
+        string runUrl;
+        Guid calculationId;
+        await using (var first = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
+            wrapArtifacts: interruption.Wrap))
+        {
+            using var client = first.GetTestClient();
+            var revisionId = await PublishStandardAsync(client);
+            var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
+            runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
+            var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
+            using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
+            {
+                responseKey = Guid.NewGuid(),
+                operatorName = "Operator Chen",
+                instrumentId = "chianti-simulator",
+            });
+            Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+            await boundary.PublishSpectrumAsync(first.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+            calculationId = await interruption.Interrupted.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            var accepted = await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
+            Assert.Equal("Accepted", accepted!.Status);
+        }
+
+        if (!afterPublication)
+        {
+            await using var blocked = await storage.StartServerAsync(boundary, enableResults: true, executorUnavailable: true);
+            using var client = blocked.GetTestClient();
+            var needsAttention = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
+            Assert.Equal(calculationId, needsAttention["result"]!["calculationId"]!.GetValue<Guid>());
+            Assert.Equal("FrozenVersionUnavailable", needsAttention["result"]!["failureCode"]!.GetValue<string>());
+        }
+
+        await using var restarted = await storage.StartServerAsync(boundary, enableResults: true,
+            spectrumUnavailable: afterPublication, executorUnavailable: afterPublication);
+        using var history = restarted.GetTestClient();
+        var registered = await WaitForStatusAsync(history, runUrl, "Completed", TimeSpan.FromSeconds(12));
+        Assert.Equal(calculationId, registered["result"]!["calculationId"]!.GetValue<Guid>());
+        var completed = await history.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
+        Assert.Equal("workflow/chianti-colour-analysis/colour", completed!.Config.ConfigId);
+        Assert.Equal(7.7, completed.Result!.Value, 1e-12);
+        Assert.Equal(calculationId, completed.Provenance!.CalculationId);
+        if (afterPublication)
+        {
+            Assert.Equal(interruption.Receipt, completed.ResultManifest);
+            Assert.Equal(interruption.AttemptId, completed.Provenance.AttemptId);
+        }
+        Assert.Single(boundary.Requests);
+    }
+}
+
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "WorkflowManagedSpectraB")]
+public sealed class WorkflowRunManagedSpectraApiTestsB : WorkflowRunApiTestBase
+{
+    [PostgresRequiredTheory]
     [InlineData(false, "rowId")]
     [InlineData(false, "value")]
     [InlineData(true, "inputRevisionId")]
@@ -720,64 +784,6 @@ public sealed class WorkflowRunManagedSpectraApiTests : WorkflowRunApiTestBase
         using var artifact = await client.GetAsync(url + "/artifact");
         Assert.Equal(HttpStatusCode.NotFound, artifact.StatusCode);
         Assert.Empty(boundary.Requests);
-    }
-
-    [PostgresRequiredTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WorkflowRegistrationResumesTheOriginalCalculationAfterDeploymentChanges(bool afterPublication)
-    {
-        await using var storage = await WorkflowRunTestStorage.CreateAsync(
-            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
-        var boundary = new SimulatedScanBoundary();
-        var interruption = new InterruptedPublication(afterPublication);
-        string runUrl;
-        Guid calculationId;
-        await using (var first = await storage.StartServerAsync(boundary, enableResults: true, enableRecovery: false,
-            wrapArtifacts: interruption.Wrap))
-        {
-            using var client = first.GetTestClient();
-            var revisionId = await PublishStandardAsync(client);
-            var run = await StartRunAsync(client, await CreateSampleAsync(client), revisionId);
-            runUrl = $"{RunsUrl}/{run["runId"]!.GetValue<Guid>()}";
-            var waitId = run["preparation"]!["waitId"]!.GetValue<Guid>();
-            using var confirmed = await client.PostAsJsonAsync($"{runUrl}/waits/{waitId}/confirm", new
-            {
-                responseKey = Guid.NewGuid(),
-                operatorName = "Operator Chen",
-                instrumentId = "chianti-simulator",
-            });
-            Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
-            await boundary.PublishSpectrumAsync(first.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
-            calculationId = await interruption.Interrupted.Task.WaitAsync(TimeSpan.FromSeconds(8));
-            var accepted = await client.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
-            Assert.Equal("Accepted", accepted!.Status);
-        }
-
-        if (!afterPublication)
-        {
-            await using var blocked = await storage.StartServerAsync(boundary, enableResults: true, executorUnavailable: true);
-            using var client = blocked.GetTestClient();
-            var needsAttention = await WaitForStatusAsync(client, runUrl, "CalculationNeedsAttention");
-            Assert.Equal(calculationId, needsAttention["result"]!["calculationId"]!.GetValue<Guid>());
-            Assert.Equal("FrozenVersionUnavailable", needsAttention["result"]!["failureCode"]!.GetValue<string>());
-        }
-
-        await using var restarted = await storage.StartServerAsync(boundary, enableResults: true,
-            spectrumUnavailable: afterPublication, executorUnavailable: afterPublication);
-        using var history = restarted.GetTestClient();
-        var registered = await WaitForStatusAsync(history, runUrl, "Completed", TimeSpan.FromSeconds(12));
-        Assert.Equal(calculationId, registered["result"]!["calculationId"]!.GetValue<Guid>());
-        var completed = await history.GetFromJsonAsync<CalculationExecution>($"/api/scientific-calculations/{calculationId}");
-        Assert.Equal("workflow/chianti-colour-analysis/colour", completed!.Config.ConfigId);
-        Assert.Equal(7.7, completed.Result!.Value, 1e-12);
-        Assert.Equal(calculationId, completed.Provenance!.CalculationId);
-        if (afterPublication)
-        {
-            Assert.Equal(interruption.Receipt, completed.ResultManifest);
-            Assert.Equal(interruption.AttemptId, completed.Provenance.AttemptId);
-        }
-        Assert.Single(boundary.Requests);
     }
 
     [PostgresRequiredFact]
@@ -1318,5 +1324,4 @@ public sealed class WorkflowRunManagedSpectraApiTests : WorkflowRunApiTestBase
         var work = await blockedRuns.GetPendingResultWorkAsync(calcRunId);
         Assert.NotNull(work);
     }
-
 }

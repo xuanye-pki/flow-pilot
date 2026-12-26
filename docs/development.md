@@ -279,7 +279,7 @@ Start with the smallest relevant command. Expand to the module after integration
 - For a known rule use `pnpm --dir web/flow-pilot-web test numberDraft.test.ts` first. For a logic change use `pnpm --dir web/flow-pilot-web test:related --project logic src/features/methods/processing/equationSpectrumCsv.ts`. Omit `--project logic` to include dependent components. Shared utilities can pull in entire workspaces. Static import selection can miss dynamic imports, global setup and configuration changes. Run the affected project or the full suite for these.
 - Run `pnpm --dir web/flow-pilot-web test --project logic` for Node tests or `pnpm --dir web/flow-pilot-web test src/features/methods` for the whole methods module including components.
 - For .NET use `dotnet test tests/Methods.Tests --no-restore --filter FullyQualifiedName~Scan` then remove the name filter for the module. For projects with database tests keep `--filter 'RequiresPostgres!=true'` locally and run the isolated PostgreSQL lane separately.
-- Before merge require all [Validation jobs](../.github/workflows/validation.yml): `web-test`, `web-build`, `desktop`, `backend`, `postgres-exclusive`, `postgres-parallel`, and `linux-reconnect`. Windows runs desktop Go tests and regular .NET tests (`RequiresPostgres!=true`) including native Windows file publication. Linux runs web tests and web build in parallel, Python checks, the sharded `RequiresPostgres=true` lanes (`postgres-exclusive` for startup smoke plus schema-resetting/multi-process/simulator fixtures; `postgres-parallel` for `wfrun`, `isolated`, and `scidata` in parallel on dedicated databases), and `linux-reconnect` (three `PlatformSensitive=true` socket teardown/exclusive login checks). All .NET CI jobs upload TRX artifacts (`if: always()`). Neither .NET lane alone constitutes full regression.
+- Before merge require all [Validation jobs](../.github/workflows/validation.yml): `web-test`, `web-build`, `desktop`, `backend`, `postgres-exclusive`, `postgres-parallel`, and `linux-reconnect`. Windows runs desktop Go tests and regular .NET tests (`RequiresPostgres!=true`) including native Windows file publication. Linux runs web tests and web build in parallel, Python checks, the sharded `RequiresPostgres=true` lanes (`postgres-exclusive` for startup smoke plus schema-resetting/multi-process/simulator fixtures; `postgres-parallel` for `wfrun_a`, `wfrun_b`, `isolated`, and `scidata` in parallel on dedicated databases), and `linux-reconnect` (three `PlatformSensitive=true` socket teardown/exclusive login checks). All .NET CI jobs upload TRX artifacts (`if: always()`). Neither .NET lane alone constitutes full regression.
 
 | Scope | Command |
 | --- | --- |
@@ -304,7 +304,7 @@ any development Server and DeviceHost: the actual startup tests take the same
 machine-wide mutexes as the running application.
 
 ```sh
-# Default local run executes 2 stages: Exclusive serially first, then wfrun/isolated/scidata in parallel.
+# Default local run executes 2 stages: Exclusive serially first, then wfrun_a/wfrun_b/isolated/scidata in parallel.
 bash scripts/check-postgres.sh
 
 # Run a single lane (used by CI sharding) or retain TRX in a specific directory for analysis:

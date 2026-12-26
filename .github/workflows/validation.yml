@@ -120,7 +120,7 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet restore FlowPilot.sln
-      - name: Run parallel PostgreSQL lane (wfrun, isolated, scidata)
+      - name: Run parallel PostgreSQL lane (wfrun_a, wfrun_b, isolated, scidata)
         env:
           FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres-parallel
         run: bash scripts/check-postgres.sh --lane parallel

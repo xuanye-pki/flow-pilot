@@ -134,13 +134,14 @@ second_db="${POSTGRES_DB}_second"
 spectral_preview_db="${POSTGRES_DB}_spectral_preview"
 scidata_db="${POSTGRES_DB}_scidata"
 isolated_db="${POSTGRES_DB}_isolated"
-wfrun_db="${POSTGRES_DB}_wfrun"
+wfrun_a_db="${POSTGRES_DB}_wfrun_a"
+wfrun_b_db="${POSTGRES_DB}_wfrun_b"
 dbs_to_create=()
 if [[ "$lane" == "all" || "$lane" == "exclusive" ]]; then
     dbs_to_create+=("$second_db" "$spectral_preview_db")
 fi
 if [[ "$lane" == "all" || "$lane" == "parallel" ]]; then
-    dbs_to_create+=("$scidata_db" "$isolated_db" "$wfrun_db")
+    dbs_to_create+=("$scidata_db" "$isolated_db" "$wfrun_a_db" "$wfrun_b_db")
 fi
 "${compose[@]}" exec -T postgres sh -ec '
     export PGPASSWORD="$POSTGRES_PASSWORD"
@@ -155,7 +156,8 @@ export FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW="Host=127.0.0.1;Port=$port;Datab
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 scidata_postgres="Host=127.0.0.1;Port=$port;Database=$scidata_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 isolated_postgres="Host=127.0.0.1;Port=$port;Database=$isolated_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
-wfrun_postgres="Host=127.0.0.1;Port=$port;Database=$wfrun_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+wfrun_a_postgres="Host=127.0.0.1;Port=$port;Database=$wfrun_a_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
+wfrun_b_postgres="Host=127.0.0.1;Port=$port;Database=$wfrun_b_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
 
 if [[ "$lane" == "all" || "$lane" == "exclusive" ]]; then
@@ -177,23 +179,26 @@ if [[ "$lane" == "all" || "$lane" == "exclusive" ]]; then
 fi
 
 if [[ "$lane" == "all" || "$lane" == "parallel" ]]; then
-    # WorkflowManagedSpectra keeps [Collection("Postgres")] on $wfrun_db (fixed scientific_data schema, no ports/simulators).
+    # WorkflowManagedSpectraA/B keep [Collection("Postgres")] on separate databases (fixed scientific_data schema, no ports/simulators).
     # Isolated runs class-level parallel collections (tests/Host.FunctionalTests/xunit.runner.json, default maxParallelThreads:
     # 2 timed out at 171s on 1 runner; 4 sharded took 160s/165s; default sharded took 161s/155s and won) on $isolated_db.
     # ScientificData.Tests runs on $scidata_db.
-    printf '%s\n' 'Running parallel PostgreSQL test groups: wfrun, isolated, scidata.'
+    printf '%s\n' 'Running parallel PostgreSQL test groups: wfrun_a, wfrun_b, isolated, scidata.'
     remaining_started="$(phase_start)"
-    (
-        s="$(phase_start)"
-        FLOWPILOT_TEST_POSTGRES="$wfrun_postgres" \
+    run_wfrun() {
+        local shard="$1" connection="$2" started rc=0
+        started="$(phase_start)"
+        FLOWPILOT_TEST_POSTGRES="$connection" \
             dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
-            --filter "RequiresPostgres=true&PostgresIsolation=WorkflowManagedSpectra" \
-            --logger trx --results-directory "$results/remaining/wfrun"
-        rc=$?
-        phase_log 'remaining-wfrun' "$s"
-        exit "$rc"
-    ) &
-    wfrun_pid=$!
+            --filter "RequiresPostgres=true&PostgresIsolation=WorkflowManagedSpectra${shard^^}" \
+            --logger trx --results-directory "$results/remaining/wfrun_$shard" || rc=$?
+        phase_log "remaining-wfrun_$shard" "$started"
+        return "$rc"
+    }
+    run_wfrun a "$wfrun_a_postgres" &
+    wfrun_a_pid=$!
+    run_wfrun b "$wfrun_b_postgres" &
+    wfrun_b_pid=$!
     (
         s="$(phase_start)"
         FLOWPILOT_TEST_POSTGRES="$isolated_postgres" \
@@ -217,7 +222,8 @@ if [[ "$lane" == "all" || "$lane" == "parallel" ]]; then
     ) &
     scidata_pid=$!
     test_status=0
-    wait "$wfrun_pid" || test_status=1
+    wait "$wfrun_a_pid" || test_status=1
+    wait "$wfrun_b_pid" || test_status=1
     wait "$iso_pid" || test_status=1
     wait "$scidata_pid" || test_status=1
     phase_log 'remaining-parallel-total' "$remaining_started"
