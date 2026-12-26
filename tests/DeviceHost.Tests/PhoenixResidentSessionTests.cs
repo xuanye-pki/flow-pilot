@@ -254,7 +254,10 @@ public sealed class PhoenixResidentSessionTests : IAsyncDisposable
 
         // Wait for reconnect on the still-listening simulator -> TCP reconnects and mints new ConnectionSessionId,
         // but CanExecuteNewScan MUST remain false until Server confirms recovery!
-        await AdvanceUntilAsync(fakeTime, TimeSpan.FromMilliseconds(200), () => session.IsConnected);
+        await AdvanceUntilAsync(
+            fakeTime,
+            TimeSpan.FromMilliseconds(200),
+            () => session.IsConnected && !string.Equals(session.Store.ConnectionSessionId, oldConnSessionId, StringComparison.Ordinal));
         Assert.Equal(InstrumentLinkState.Connected, session.CurrentInstrumentLinkState);
         Assert.NotEqual(oldConnSessionId, session.Store.ConnectionSessionId);
         Assert.False((await session.EvaluateExecutionEligibilityAsync()).CanExecuteNewScan);
