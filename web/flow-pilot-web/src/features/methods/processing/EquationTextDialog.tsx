@@ -20,7 +20,7 @@ import { EquationSpectrumPreview } from './EquationSpectrumPreview';
 import { sameEquationCondition, sameEquationResult } from './equationFormatting';
 import { formulaTextareaOffset, formulaTextareaValue, formulaWireOffset, maxMethodEquationOperands,
   maxMethodFormulaLength, newEquationOperand, operandCompletions, sameEquationOperands } from './equationOperandCompletion';
-import { processingSections, processingStepLabel } from './processingChains';
+import { processingChainLabel, processingStepLabel } from './processingChains';
 import type { RecordedSpectrumPreviewPorts } from './RecordedSpectrumPreview';
 import { ReferenceSpectrumDialog } from './ReferenceSpectrumDialog';
 
@@ -100,8 +100,7 @@ export function EquationTextDialog({
   const filter = query.trim().toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(filter);
   const variables = operands.filter(({ name }) => matches(name));
-  const chainLabel = (methodType ? processingSections(methodType).find(({ key }) => key === draft.chain)?.label : undefined)
-    ?? (draft.chain === 'preProcessChain' ? 'Pre-Processing' : 'Post-Processing');
+  const chainLabel = processingChainLabel(methodType, draft.chain);
   const steps = draft.configuration[draft.chain];
   const stepIndex = steps.findIndex(({ id }) => id === draft.step.id);
   const earlierSteps = stepIndex < 0 ? [] : [

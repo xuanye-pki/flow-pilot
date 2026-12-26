@@ -30,6 +30,11 @@ export function processingSections(methodType: string): ChainSpec[] {
   }
 }
 
+export function processingChainLabel(methodType: string | undefined, chain: ChainKey): string {
+  return (methodType ? processingSections(methodType).find(({ key }) => key === chain)?.label : undefined)
+    ?? (chain === 'preProcessChain' ? 'Pre-Processing' : 'Post-Processing');
+}
+
 export type StepGroup = 'Spectral Transforms' | 'Extraction & Calculation';
 export type StepParameter = {
   key: string; label: string; initial: string;

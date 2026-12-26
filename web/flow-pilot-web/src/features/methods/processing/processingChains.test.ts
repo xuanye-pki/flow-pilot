@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TimeUnit } from '../domain/timeDriveDraft';
 import {
-  allowedStepTypes, downstreamSteps, newProcessingStep, newStepAtPosition, processingInputRange, processingSections,
-  type ProcessingStep,
+  allowedStepTypes, downstreamSteps, newProcessingStep, newStepAtPosition, processingChainLabel, processingInputRange,
+  processingSections, type ProcessingStep,
 } from './processingChains';
 
 describe('processing configuration', () => {
@@ -16,6 +16,23 @@ describe('processing configuration', () => {
   ])('places chains for %s as in the pinned Spectrum UV', (type, labels, chains) => {
     expect(processingSections(type).map(({ label }) => label)).toEqual(labels);
     expect(processingSections(type).map(({ key }) => key)).toEqual(chains);
+  });
+
+  it.each([
+    ['Scan', 'preProcessChain', 'Processing'],
+    ['WavelengthProgram', 'preProcessChain', 'Processing'],
+    ['ThermalDenaturation', 'preProcessChain', 'Processing'],
+    ['WavelengthQuant', 'postProcessChain', 'Processing'],
+    ['ScanningQuant', 'preProcessChain', 'Pre-Processing'],
+    ['ScanningQuant', 'postProcessChain', 'Post-Processing'],
+    ['TimeDrive', 'preProcessChain', 'Processing'],
+    ['TimeDrive', 'postProcessChain', 'Post-Processing'],
+    [undefined, 'preProcessChain', 'Pre-Processing'],
+    [undefined, 'postProcessChain', 'Post-Processing'],
+    ['UnknownMethod', 'preProcessChain', 'Pre-Processing'],
+    ['UnknownMethod', 'postProcessChain', 'Post-Processing'],
+  ] as const)('resolves Equation header label for %s %s as %s', (methodType, chain, label) => {
+    expect(processingChainLabel(methodType, chain)).toBe(label);
   });
 
   it('uses method- and chain-specific step choices without expanding support', () => {

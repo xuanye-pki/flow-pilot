@@ -350,11 +350,6 @@ describe('Equation Studio panels', () => {
     expect(applied).toHaveBeenCalledExactlyOnceWith('2*3');
   });
 
-  it('distinguishes the pre-processing header on a two-chain method', () => {
-    const { modal } = fixture('2', undefined, { methodType: 'ScanningQuant', chain: 'preProcessChain' });
-    expect(modal().getByText('Pre-Processing')).toBeInTheDocument();
-  });
-
   it('lists preProcessChain steps under Earlier steps for a postProcessChain Equation', () => {
     const preStep = { ...newProcessingStep('Smooth', []), name: 'Baseline smooth' };
     const { modal } = fixture('2', undefined, {
