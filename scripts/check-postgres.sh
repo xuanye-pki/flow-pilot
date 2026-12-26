@@ -178,7 +178,8 @@ fi
 
 if [[ "$lane" == "all" || "$lane" == "parallel" ]]; then
     # WorkflowManagedSpectra keeps [Collection("Postgres")] on $wfrun_db (fixed scientific_data schema, no ports/simulators).
-    # Isolated runs class-level parallel collections (configured in tests/Host.FunctionalTests/xunit.runner.json) on $isolated_db.
+    # Isolated runs class-level parallel collections (tests/Host.FunctionalTests/xunit.runner.json, default maxParallelThreads:
+    # 2 timed out at 171s on 1 runner; 4 sharded took 160s/165s; default sharded took 161s/155s and won) on $isolated_db.
     # ScientificData.Tests runs on $scidata_db.
     printf '%s\n' 'Running parallel PostgreSQL test groups: wfrun, isolated, scidata.'
     remaining_started="$(phase_start)"

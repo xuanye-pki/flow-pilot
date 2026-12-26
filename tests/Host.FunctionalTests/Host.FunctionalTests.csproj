@@ -2,6 +2,10 @@
   <ItemGroup>
     <Compile Include="../TestSupport/PostgresRequiredAttributes.cs" Link="PostgresRequiredAttributes.cs" />
     <Compile Include="../TestSupport/ShortTempDirectory.cs" Link="ShortTempDirectory.cs" />
+    <!-- 3-way CI maxParallelThreads sweep (Isolated lane):
+         2 (single runner): postgres FAILED 171s (10s TimeoutException in S1FaultGatesAndMultiProcessTests);
+         4 (sharded): postgres-exclusive 160s, postgres-parallel 165s;
+         default/omitted (sharded, run 51917643338): postgres-exclusive 161s, postgres-parallel 155s (selected). -->
     <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/equation-preview-vectors.json" Link="equation-preview-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/wine-analysis/samples/chianti-1.csv" Link="wine-analysis/chianti-1.csv" CopyToOutputDirectory="PreserveNewest" />
