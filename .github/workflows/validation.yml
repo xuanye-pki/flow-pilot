@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
+  web-test:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -27,6 +27,23 @@ jobs:
           cache_dependency_path: web/flow-pilot-web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  web-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/flow-pilot-web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/flow-pilot-web/package.json
+          cache: true
+          cache_dependency_path: web/flow-pilot-web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build
 
   desktop:
