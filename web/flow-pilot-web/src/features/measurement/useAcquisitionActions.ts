@@ -14,7 +14,6 @@ import {
   isActiveAcquisitionState,
   type AcquisitionListResult,
   type AcquisitionRecord,
-  type AcquisitionSpectrumResult,
   type StartAcquisitionPayload,
 } from './acquisitionTypes';
 import type { ConfirmRecoveryPayload } from './recoveryTypes';
@@ -74,7 +73,7 @@ export interface UseAcquisitionActionsOptions {
   instrumentIdRef: RefObject<string | null>;
   acquisitionsRef: RefObject<AcquisitionRecord[]>;
   setSelectedId: Dispatch<SetStateAction<string | null>>;
-  setLivePreviewAcquisitionId: Dispatch<SetStateAction<string | null>>;
+  initializeLivePreview: (created: AcquisitionRecord) => void;
   resyncAll: (preferredSelectedId?: string | null, options?: { reuseInFlight?: boolean }) => Promise<{
     statusReachable: boolean;
     canAcceptNewWork: boolean;
@@ -92,7 +91,7 @@ export function useAcquisitionActions({
   instrumentIdRef,
   acquisitionsRef,
   setSelectedId,
-  setLivePreviewAcquisitionId,
+  initializeLivePreview,
   resyncAll,
   onInitialSyncCompleteRef,
 }: UseAcquisitionActionsOptions) {
@@ -167,23 +166,11 @@ export function useAcquisitionActions({
         acquisitionQueryKeys.detail(created.acquisitionId),
         (prev) => (prev && created.version < prev.version ? prev : created),
       );
-      queryClient.setQueryData<AcquisitionSpectrumResult>(
-        acquisitionQueryKeys.preview(created.acquisitionId),
-        {
-          acquisitionId: created.acquisitionId,
-          artifactId: null,
-          isPartial: true,
-          pointCount: 0,
-          xUnit: 'nm',
-          yUnit: created.resultUnit || (created.measurementMode === 'PercentTransmittance' ? '%T' : 'A'),
-          points: [],
-        },
-      );
-      setLivePreviewAcquisitionId(created.acquisitionId);
+      initializeLivePreview(created);
       await realtime?.subscribeAcquisition(created.acquisitionId);
       setActionNotice(i18n.t('measurement:console.scanAccepted', { shortId: created.acquisitionId.slice(0, 8) }));
     },
-    [acquisitionsRef, queryClient, realtime, resyncAll, selectedIdRef, setLivePreviewAcquisitionId, setSelectedId, updatePendingUnknownScan],
+    [acquisitionsRef, initializeLivePreview, queryClient, realtime, resyncAll, selectedIdRef, setSelectedId, updatePendingUnknownScan],
   );
 
   const reconcilePendingScan = useCallback(

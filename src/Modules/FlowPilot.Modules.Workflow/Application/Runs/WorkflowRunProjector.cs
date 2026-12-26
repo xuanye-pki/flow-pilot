@@ -83,6 +83,34 @@ internal static class WorkflowRunProjector
         return row.Waits.Any(wait => wait.ResponseKey is not null && wait.NodeId == prepNodeId);
     }
 
+    public static Task<WorkflowSampleInputEvidence?> ReadRequiredSampleEvidenceAsync(
+        WorkflowStoredRun row,
+        IWorkflowSampleInputStore sampleInputs,
+        CancellationToken ct = default) =>
+        NeedsSampleEvidenceForRead(row)
+            ? sampleInputs.ReadAsync(row.RunId, null, ct)
+            : Task.FromResult<WorkflowSampleInputEvidence?>(null);
+
+    public static void ValidateSamplePreparationEvidence(
+        WorkflowStoredRun row,
+        WorkflowSampleInputEvidence? evidence)
+    {
+        foreach (var wait in row.Waits)
+        {
+            _ = ToRunWait(wait, row.SampleRowId, row.Plan, evidence);
+        }
+    }
+
+    public static async Task<WorkflowSampleInputEvidence?> ReadAndValidateSampleEvidenceAsync(
+        WorkflowStoredRun row,
+        IWorkflowSampleInputStore sampleInputs,
+        CancellationToken ct = default)
+    {
+        var evidence = await ReadRequiredSampleEvidenceAsync(row, sampleInputs, ct).ConfigureAwait(false);
+        ValidateSamplePreparationEvidence(row, evidence);
+        return evidence;
+    }
+
     public static WorkflowResultWork? ToPendingResultWork(WorkflowStoredRun row)
     {
         if (!WorkflowRunRules.IsPendingResultWork(row.Status, row.CurrentNodeId, row.Calculations, row.Result))

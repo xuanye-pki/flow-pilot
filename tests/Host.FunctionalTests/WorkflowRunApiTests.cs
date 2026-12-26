@@ -66,6 +66,53 @@ public sealed class WorkflowRunApiTests
     }
 
     [PostgresRequiredFact]
+    public async Task FormulaTraceRejectsMissingOrMismatchedConfirmedSampleInputEvidence()
+    {
+        await using var storage = await WorkflowRunTestStorage.CreateAsync(
+            Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")!, managedSpectra: true);
+        var fixture = ReadGoldenChianti();
+        var boundary = new SimulatedScanBoundary { FrozenValues = fixture };
+        await using var app = await storage.StartServerAsync(boundary, enableResults: true);
+        using var client = app.GetTestClient();
+        var revisionId = await PublishGoldenAsync(client);
+        var sampleId = await CreateSampleAsync(client);
+        var run = await StartRunAsync(client, sampleId, revisionId);
+        var runId = run["runId"]!.GetValue<Guid>();
+        var runUrl = $"{RunsUrl}/{runId}";
+        var wait = run["currentWait"]!;
+        var rowId = wait["sampleRow"]!["rowId"]!.GetValue<Guid>();
+        using (var confirmResp = await client.PostAsJsonAsync($"{runUrl}/waits/{wait["waitId"]!.GetValue<Guid>()}/confirm", new
+        {
+            responseKey = Guid.NewGuid(),
+            operatorName = "Operator Chen",
+            instrumentId = "chianti-simulator",
+            sampleInput = new { rowId, fields = new[] { new { name = "PathLength", unit = "mm", value = 1.0 } } },
+        }))
+        {
+            confirmResp.EnsureSuccessStatusCode();
+        }
+        await boundary.PublishSpectrumAsync(app.Services.GetRequiredService<IManagedSpectrumStorage>(), null);
+        var completed = await WaitForStatusAsync(client, runUrl, "Completed", TimeSpan.FromSeconds(25));
+        var calcId = completed["registration"]!["calculationIds"]![0]!.GetValue<Guid>();
+
+        // Mismatched sample input field unit must return 409 WorkflowSampleInputEvidenceMissing.
+        await storage.CorruptConfirmedSampleInputFieldAsync(runId);
+        foreach (var path in new[] { $"{runUrl}/nodes/colour/formula-trace", $"{runUrl}/results/{calcId}/steps/5/formula-trace" })
+        {
+            using var response = await client.GetAsync(path);
+            await AssertCompatibilityErrorAsync(response, HttpStatusCode.Conflict, "WorkflowSampleInputEvidenceMissing");
+        }
+
+        // Deleted confirmed sample input must return 409 WorkflowSampleInputEvidenceMissing.
+        await storage.DeleteConfirmedSampleInputAsync(runId);
+        foreach (var path in new[] { $"{runUrl}/nodes/colour/formula-trace", $"{runUrl}/results/{calcId}/steps/5/formula-trace" })
+        {
+            using var response = await client.GetAsync(path);
+            await AssertCompatibilityErrorAsync(response, HttpStatusCode.Conflict, "WorkflowSampleInputEvidenceMissing");
+        }
+    }
+
+    [PostgresRequiredFact]
     public async Task PublishedFormulaTraceContainsOnlyFrozenDeclarationsAndVersionEvidence()
     {
         await using var storage = await WorkflowRunTestStorage.CreateAsync(
@@ -2868,6 +2915,17 @@ public sealed class WorkflowRunApiTests
             UPDATE {_processingSchema}.calculation_executions
             SET settlement = settlement - 'provenance'
             WHERE calculation_id = '{calculationId:D}';
+            """);
+
+        public Task DeleteConfirmedSampleInputAsync(Guid runId) => ExecuteAsync($"""
+            DELETE FROM {_samplesSchema}.confirmed_sample_inputs
+            WHERE run_id = '{runId:D}';
+            """);
+
+        public Task CorruptConfirmedSampleInputFieldAsync(Guid runId) => ExecuteAsync($$"""
+            UPDATE {{_samplesSchema}}.confirmed_sample_inputs
+            SET fields = jsonb_set(fields, '{0,unit}', '"cm"')
+            WHERE run_id = '{{runId:D}}';
             """);
 
         public Task SwapCalculationFunctionsAsync(Guid calculationId) => ExecuteAsync($$"""

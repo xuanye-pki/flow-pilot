@@ -41,10 +41,12 @@ export function useAcquisitionConsole(
   const realtimeSlice = useAcquisitionRealtime({
     realtime,
     selectedId: queries.selectedId,
+    instrumentId: queries.instrumentId,
     selectedIdRef: queries.selectedIdRef,
     instrumentIdRef: queries.instrumentIdRef,
     acquisitionsRef: queries.acquisitionsRef,
-    setLivePreviewAcquisitionId: queries.setLivePreviewAcquisitionId,
+    applySpectrumChunk: queries.applySpectrumChunk,
+    resetPreview: queries.resetPreview,
     resyncAll: queries.resyncAll,
     telemetryBridgeRef,
     onInitialSyncCompleteRef,
@@ -58,7 +60,7 @@ export function useAcquisitionConsole(
     instrumentIdRef: queries.instrumentIdRef,
     acquisitionsRef: queries.acquisitionsRef,
     setSelectedId: queries.setSelectedId,
-    setLivePreviewAcquisitionId: queries.setLivePreviewAcquisitionId,
+    initializeLivePreview: queries.initializeLivePreview,
     resyncAll: queries.resyncAll,
     onInitialSyncCompleteRef,
   });

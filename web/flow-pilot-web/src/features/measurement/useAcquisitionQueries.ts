@@ -10,8 +10,15 @@ import {
   isTerminalAcquisitionState,
   type AcquisitionRecord,
   type AcquisitionSpectrumResult,
+  type SpectrumChunkStagedHubEvent,
 } from './acquisitionTypes';
 import type { SystemStatusResponse } from './recoveryTypes';
+import {
+  materializeIndexedPreview,
+  mergePreviewChunk,
+  reconcilePreviewWithAuthoritative,
+  type IndexedSpectrumPreview,
+} from './spectrumPreviewBuffer';
 
 const EMPTY_ACQUISITIONS: AcquisitionRecord[] = [];
 const EMPTY_INSTRUMENTS: RegisteredInstrument[] = [];
@@ -48,9 +55,17 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
   const instrumentIdRef = useRef<string | null>(null);
   const acquisitionsRef = useRef<AcquisitionRecord[]>([]);
   const resyncGenerationRef = useRef(0);
+  const previewBuffersRef = useRef<Map<string, IndexedSpectrumPreview>>(new Map());
+  const statusFetchStartSeqRef = useRef(0);
+
+  const fetchSystemStatus = useCallback(() => {
+    statusFetchStartSeqRef.current = telemetryBridgeRef.current?.getSeq() ?? 0;
+    return api.getSystemStatus();
+  }, [api, telemetryBridgeRef]);
 
   const statusQuery = useQuery({
     ...queries.status(),
+    queryFn: fetchSystemStatus,
     enabled,
   });
   const listQuery = useQuery({
@@ -118,6 +133,119 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
     selectedIdRef.current = selectedId;
   }, [selectedId]);
 
+  const resetPreview = useCallback(
+    (acquisitionId?: string | null) => {
+      if (acquisitionId) {
+        previewBuffersRef.current.delete(acquisitionId);
+        queryClient.removeQueries({ queryKey: acquisitionQueryKeys.preview(acquisitionId), exact: true });
+        setLivePreviewAcquisitionId((prev) => (prev === acquisitionId ? null : prev));
+        return;
+      }
+      previewBuffersRef.current.clear();
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] === 'acquisition' && query.queryKey[2] === 'preview',
+      });
+      setLivePreviewAcquisitionId(null);
+    },
+    [queryClient],
+  );
+
+  const initializeLivePreview = useCallback(
+    (created: AcquisitionRecord) => {
+      const buffer: IndexedSpectrumPreview = {
+        acquisitionId: created.acquisitionId,
+        xUnit: 'nm',
+        yUnit: created.resultUnit || (created.measurementMode === 'PercentTransmittance' ? '%T' : 'A'),
+        pointsByIndex: new Map(),
+        totalReceivedPoints: 0,
+      };
+      previewBuffersRef.current.set(created.acquisitionId, buffer);
+      queryClient.setQueryData<AcquisitionSpectrumResult>(
+        acquisitionQueryKeys.preview(created.acquisitionId),
+        materializeIndexedPreview(buffer),
+      );
+      setLivePreviewAcquisitionId(created.acquisitionId);
+    },
+    [queryClient],
+  );
+
+  const applySpectrumChunk = useCallback(
+    (evt: SpectrumChunkStagedHubEvent) => {
+      const persistedBaseline = queryClient.getQueryData<AcquisitionSpectrumResult>(
+        acquisitionQueryKeys.spectrum(evt.acquisitionId),
+      );
+      const selectedAcq = acquisitionsRef.current.find((a) => a.acquisitionId === evt.acquisitionId);
+      const fallbackUnit = selectedAcq?.resultUnit ?? selectedAcq?.methodSnapshot.resultUnit ?? 'A';
+      const { buffer, result } = mergePreviewChunk(
+        previewBuffersRef.current.get(evt.acquisitionId),
+        persistedBaseline,
+        evt,
+        fallbackUnit,
+      );
+      previewBuffersRef.current.set(evt.acquisitionId, buffer);
+      queryClient.setQueryData<AcquisitionSpectrumResult>(
+        acquisitionQueryKeys.preview(evt.acquisitionId),
+        result,
+      );
+      setLivePreviewAcquisitionId(evt.acquisitionId);
+    },
+    [queryClient],
+  );
+
+  // Unified authoritative status sync across resyncAll, invalidations, and focus refetches.
+  useEffect(() => {
+    if (statusQuery.status === 'success' && systemStatus) {
+      instrumentIdRef.current = systemStatus.instrumentId;
+      telemetryBridgeRef.current?.onStatusSynced(systemStatus, statusFetchStartSeqRef.current);
+    } else if (statusQuery.status === 'error') {
+      instrumentIdRef.current = null;
+      telemetryBridgeRef.current?.onStatusSynced(null, statusFetchStartSeqRef.current);
+    }
+  }, [statusQuery.dataUpdatedAt, statusQuery.errorUpdatedAt, statusQuery.status, systemStatus, telemetryBridgeRef]);
+
+  // Unified authoritative list -> selection sync so external starts or HTTP refreshes stay aligned.
+  useEffect(() => {
+    if (listQuery.status !== 'success') {
+      return;
+    }
+    const activeId = acquisitions.find((item) => isActiveAcquisitionState(item.state))?.acquisitionId ?? null;
+    if (activeId && selectedIdRef.current !== activeId) {
+      selectedIdRef.current = activeId;
+      setSelectedId(activeId);
+    } else if (!selectedIdRef.current && acquisitions.length > 0) {
+      selectedIdRef.current = acquisitions[0].acquisitionId;
+      setSelectedId(acquisitions[0].acquisitionId);
+    } else if (acquisitions.length === 0) {
+      selectedIdRef.current = null;
+      setSelectedId(null);
+      resetPreview();
+    }
+  }, [acquisitions, listQuery.dataUpdatedAt, listQuery.status, resetPreview]);
+
+  // Reconcile preview against authoritative HTTP spectrum or clear on terminal state.
+  useEffect(() => {
+    if (!selectedId) {
+      return;
+    }
+    if (selectedIsTerminal) {
+      resetPreview(selectedId);
+      return;
+    }
+    if (!persistedSpectrum || persistedSpectrum.acquisitionId !== selectedId) {
+      return;
+    }
+    const existing = previewBuffersRef.current.get(selectedId);
+    if (!existing) {
+      return;
+    }
+    const { buffer, result } = reconcilePreviewWithAuthoritative(existing, persistedSpectrum);
+    previewBuffersRef.current.set(selectedId, buffer);
+    queryClient.setQueryData<AcquisitionSpectrumResult>(
+      acquisitionQueryKeys.preview(selectedId),
+      result,
+    );
+  }, [persistedSpectrum, queryClient, resetPreview, selectedId, selectedIsTerminal, spectrumQuery.dataUpdatedAt]);
+
   const setRegisteredInstruments = useCallback(
     (next: RegisteredInstrument[]) => {
       queryClient.setQueryData(acquisitionQueryKeys.instruments, next);
@@ -146,7 +274,7 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
 
         const detail = queryClient.getQueryData<AcquisitionRecord>(acquisitionQueryKeys.detail(acquisitionId));
         if (detail && !isActiveAcquisitionState(detail.state)) {
-          setLivePreviewAcquisitionId((prev) => (prev === acquisitionId ? null : prev));
+          resetPreview(acquisitionId);
         }
 
         if (detail?.artifactId) {
@@ -166,7 +294,7 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
         // Keep previous state; next resync will reconcile.
       }
     },
-    [queries, queryClient],
+    [queries, queryClient, resetPreview],
   );
 
   const syncQuery = useCallback(
@@ -224,7 +352,7 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
       const telemetrySeqAtStart = telemetryBridgeRef.current?.getSeq() ?? 0;
       const reuseInFlight = Boolean(options?.reuseInFlight);
       const [statusResult, listResult] = await Promise.all([
-        syncQuery(acquisitionQueryKeys.status, () => api.getSystemStatus(), reuseInFlight),
+        syncQuery(acquisitionQueryKeys.status, fetchSystemStatus, reuseInFlight),
         syncQuery(acquisitionQueryKeys.list, () => api.listAcquisitions(50, 0), reuseInFlight),
       ]);
       const statusSummary =
@@ -245,9 +373,11 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
       }
 
       if (statusResult.status === 'fulfilled') {
+        // Update ref synchronously so startup IIFE sees instrumentId before React commits effects.
         instrumentIdRef.current = statusResult.value.instrumentId;
         telemetryBridgeRef.current?.onStatusSynced(statusResult.value, telemetrySeqAtStart);
       } else {
+        instrumentIdRef.current = null;
         telemetryBridgeRef.current?.onStatusSynced(null, telemetrySeqAtStart);
       }
 
@@ -274,12 +404,14 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
           await loadAuthoritativeDetail(targetId, { reuseInFlight: targetId !== prevSelectedId || reuseInFlight });
         }
       } else {
-        setLivePreviewAcquisitionId(null);
+        selectedIdRef.current = null;
+        setSelectedId(null);
+        resetPreview();
       }
 
       return { ...statusSummary, items: list.items };
     },
-    [api, loadAuthoritativeDetail, syncQuery, telemetryBridgeRef],
+    [api, fetchSystemStatus, loadAuthoritativeDetail, resetPreview, syncQuery, telemetryBridgeRef],
   );
 
   const activeAcquisition = useMemo(
@@ -303,7 +435,11 @@ export function useAcquisitionQueries({ api, enabled, telemetryBridgeRef }: UseA
     artifactInfo,
     isLivePreview,
     setLivePreviewAcquisitionId,
+    applySpectrumChunk,
+    resetPreview,
+    initializeLivePreview,
     activeAcquisition,
+    instrumentId: systemStatus?.instrumentId ?? null,
     selectedIdRef,
     instrumentIdRef,
     acquisitionsRef,

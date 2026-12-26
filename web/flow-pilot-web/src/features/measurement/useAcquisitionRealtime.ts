@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { SignalRConnectionState } from '../../infrastructure/realtime/signalRConnection';
 import { acquisitionQueryKeys } from './acquisitionQueries';
 import type { AcquisitionRealtimeClient } from './acquisitionRealtime';
 import {
   isTerminalAcquisitionState,
+  normalizeAcquisitionState,
   type AcquisitionRecord,
-  type AcquisitionSpectrumResult,
+  type SpectrumChunkStagedHubEvent,
 } from './acquisitionTypes';
 import type { InstrumentTelemetry, SystemStatusResponse } from './recoveryTypes';
 import type { TelemetrySyncBridge } from './useAcquisitionQueries';
@@ -14,10 +15,12 @@ import type { TelemetrySyncBridge } from './useAcquisitionQueries';
 export interface UseAcquisitionRealtimeOptions {
   realtime: AcquisitionRealtimeClient | null;
   selectedId: string | null;
+  instrumentId: string | null;
   selectedIdRef: RefObject<string | null>;
   instrumentIdRef: RefObject<string | null>;
   acquisitionsRef: RefObject<AcquisitionRecord[]>;
-  setLivePreviewAcquisitionId: Dispatch<SetStateAction<string | null>>;
+  applySpectrumChunk: (evt: SpectrumChunkStagedHubEvent) => void;
+  resetPreview: (acquisitionId?: string | null) => void;
   resyncAll: (preferredSelectedId?: string | null, options?: { reuseInFlight?: boolean }) => Promise<unknown>;
   telemetryBridgeRef: RefObject<TelemetrySyncBridge | null>;
   onInitialSyncCompleteRef: RefObject<(() => Promise<void>) | null>;
@@ -26,10 +29,12 @@ export interface UseAcquisitionRealtimeOptions {
 export function useAcquisitionRealtime({
   realtime,
   selectedId,
+  instrumentId,
   selectedIdRef,
   instrumentIdRef,
   acquisitionsRef,
-  setLivePreviewAcquisitionId,
+  applySpectrumChunk,
+  resetPreview,
   resyncAll,
   telemetryBridgeRef,
   onInitialSyncCompleteRef,
@@ -42,6 +47,7 @@ export function useAcquisitionRealtime({
   const telemetryObservedAtMsRef = useRef<number | null>(null);
   const telemetryEventSeqRef = useRef(0);
   const subscribedAcquisitionRef = useRef<string | null>(null);
+  const subscribedInstrumentRef = useRef<string | null>(null);
 
   const applyInstrumentTelemetry = useCallback(
     (
@@ -128,9 +134,18 @@ export function useAcquisitionRealtime({
     let disposed = false;
 
     const unsubAcq = realtime.onAcquisitionUpdated((evt) => {
+      const eventState = normalizeAcquisitionState(evt.state ?? evt.stateName);
       const isSelected = selectedIdRef.current === evt.acquisitionId;
+      const isKnown = acquisitionsRef.current.some((a) => a.acquisitionId === evt.acquisitionId);
 
-      if (isTerminalAcquisitionState(evt.state)) {
+      if (!isKnown) {
+        // Unknown acquisition (e.g. started from another entry): trigger full authoritative resync
+        // so list, selection, detail, spectrum, and subscriptions all reconcile together.
+        void resyncAll(selectedIdRef.current);
+        return;
+      }
+
+      if (isTerminalAcquisitionState(eventState)) {
         if (isSelected) {
           // Terminal state reached for selected acquisition: authoritative HTTP resync
           // refetches status, list, persisted .sp spectrum, Artifact SHA-256, and reconciles preview.
@@ -161,29 +176,7 @@ export function useAcquisitionRealtime({
         return;
       }
 
-      setLivePreviewAcquisitionId(evt.acquisitionId);
-      queryClient.setQueryData<AcquisitionSpectrumResult>(
-        acquisitionQueryKeys.preview(evt.acquisitionId),
-        (prev) => {
-          const existingPoints =
-            prev && prev.acquisitionId === evt.acquisitionId ? [...prev.points] : [];
-          for (let i = 0; i < evt.points.length; i += 1) {
-            existingPoints[evt.startIndex + i] = evt.points[i];
-          }
-          const compacted = existingPoints.filter((p): p is NonNullable<typeof p> => Boolean(p));
-          const selectedAcq = acquisitionsRef.current.find((a) => a.acquisitionId === evt.acquisitionId);
-          const fallbackUnit = selectedAcq?.resultUnit ?? selectedAcq?.methodSnapshot.resultUnit ?? 'A';
-          return {
-            acquisitionId: evt.acquisitionId,
-            artifactId: null,
-            isPartial: true,
-            pointCount: Math.max(evt.totalReceivedPoints, compacted.length),
-            xUnit: prev?.xUnit ?? 'nm',
-            yUnit: evt.yUnit ?? prev?.yUnit ?? fallbackUnit,
-            points: compacted,
-          };
-        },
-      );
+      applySpectrumChunk(evt);
     });
 
     const unsubStatus = realtime.onSystemStatusChanged(() => {
@@ -216,10 +209,16 @@ export function useAcquisitionRealtime({
         return;
       }
       setRealtimeState('connected');
-      if (instrumentIdRef.current) void realtime.subscribeInstrument(instrumentIdRef.current);
+      if (instrumentIdRef.current) {
+        subscribedInstrumentRef.current = instrumentIdRef.current;
+        void realtime.subscribeInstrument(instrumentIdRef.current);
+      }
       if (selectedIdRef.current) {
+        subscribedAcquisitionRef.current = selectedIdRef.current;
         void realtime.subscribeAcquisition(selectedIdRef.current);
       }
+      // Drop stale pre-disconnect preview before resync so newer HTTP spectra are never shadowed.
+      resetPreview(selectedIdRef.current);
       // Authoritative resync invariant on SignalR reconnect.
       void resyncAll(selectedIdRef.current);
     });
@@ -242,7 +241,10 @@ export function useAcquisitionRealtime({
           return;
         }
         setRealtimeState('connected');
-        if (instrumentIdRef.current) await realtime.subscribeInstrument(instrumentIdRef.current);
+        if (instrumentIdRef.current) {
+          subscribedInstrumentRef.current = instrumentIdRef.current;
+          await realtime.subscribeInstrument(instrumentIdRef.current);
+        }
         if (selectedIdRef.current) {
           subscribedAcquisitionRef.current = selectedIdRef.current;
           await realtime.subscribeAcquisition(selectedIdRef.current);
@@ -276,14 +278,30 @@ export function useAcquisitionRealtime({
   }, [
     acquisitionsRef,
     applyInstrumentTelemetry,
+    applySpectrumChunk,
     instrumentIdRef,
     onInitialSyncCompleteRef,
     queryClient,
     realtime,
+    resetPreview,
     resyncAll,
     selectedIdRef,
-    setLivePreviewAcquisitionId,
   ]);
+
+  // Keep SignalR instrument group subscription aligned with authoritative instrumentId.
+  useEffect(() => {
+    if (!realtime) return;
+    const prevId = subscribedInstrumentRef.current;
+    if (prevId && prevId !== instrumentId) {
+      void realtime.unsubscribeInstrument(prevId);
+    }
+    if (instrumentId) {
+      subscribedInstrumentRef.current = instrumentId;
+      void realtime.subscribeInstrument(instrumentId);
+    } else {
+      subscribedInstrumentRef.current = null;
+    }
+  }, [realtime, instrumentId]);
 
   // Keep SignalR acquisition group subscription aligned with selectedId.
   useEffect(() => {

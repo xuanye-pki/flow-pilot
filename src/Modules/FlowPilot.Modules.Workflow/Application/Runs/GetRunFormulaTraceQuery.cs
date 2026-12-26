@@ -3,7 +3,9 @@ using FlowPilot.Modules.Workflow.Contracts;
 
 namespace FlowPilot.Modules.Workflow.Application.Runs;
 
-internal sealed class GetRunFormulaTraceQuery(IWorkflowReadQueries readQueries)
+internal sealed class GetRunFormulaTraceQuery(
+    IWorkflowReadQueries readQueries,
+    IWorkflowSampleInputStore sampleInputs)
 {
     private const string CompletedStatus = "Completed";
     private const string PendingStatus = "Pending";
@@ -44,9 +46,13 @@ internal sealed class GetRunFormulaTraceQuery(IWorkflowReadQueries readQueries)
         ArgumentNullException.ThrowIfNull(calculationEvidence);
 
         var run = await readQueries.GetRunAsync(workflowId, runId, ct).ConfigureAwait(false);
-        return run is null
-            ? new(WorkflowFormulaTraceStatus.RunNotFound)
-            : await ReadRunTraceAsync(workflowId, run, nodeId, calculationEvidence, ct).ConfigureAwait(false);
+        if (run is null)
+        {
+            return new(WorkflowFormulaTraceStatus.RunNotFound);
+        }
+
+        await WorkflowRunProjector.ReadAndValidateSampleEvidenceAsync(run, sampleInputs, ct).ConfigureAwait(false);
+        return await ReadRunTraceAsync(workflowId, run, nodeId, calculationEvidence, ct).ConfigureAwait(false);
     }
 
     public async Task<WorkflowFormulaTraceResult> GetRegisteredResultTraceAsync(
@@ -61,7 +67,13 @@ internal sealed class GetRunFormulaTraceQuery(IWorkflowReadQueries readQueries)
         ArgumentNullException.ThrowIfNull(calculationEvidence);
 
         var run = await readQueries.GetRunAsync(workflowId, runId, ct).ConfigureAwait(false);
-        if (run is null || run.Status != nameof(WorkflowRunStatus.Completed))
+        if (run is null)
+        {
+            return new(WorkflowFormulaTraceStatus.RegisteredStepNotFound);
+        }
+
+        await WorkflowRunProjector.ReadAndValidateSampleEvidenceAsync(run, sampleInputs, ct).ConfigureAwait(false);
+        if (run.Status != nameof(WorkflowRunStatus.Completed))
         {
             return new(WorkflowFormulaTraceStatus.RegisteredStepNotFound);
         }

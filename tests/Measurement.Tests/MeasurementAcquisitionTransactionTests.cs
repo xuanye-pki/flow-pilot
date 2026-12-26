@@ -435,6 +435,79 @@ public sealed class MeasurementAcquisitionTransactionTests
         Assert.Throws<ArgumentException>(() => new PostgresMeasurementReadQueries(connectionString));
     }
 
+    [Fact]
+    public async Task AdvancePending_WhenSettleCasConflictsAndStillNonTerminal_RollsBackRereadsSignalsAndDoesNotPublishOrRelease()
+    {
+        var request = CreateValidRequest("idem-settle-cas-open-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var completing = CreateAcquisitionRecord(AcquisitionState.Completing, snapshot, request.InstrumentId!, opId);
+        var newerNonTerminal = completing with { Version = completing.Version + 1 };
+        var harness = new Harness();
+        harness.ReadQueries.Pending = [completing];
+        harness.ReadQueries.ById = newerNonTerminal;
+        harness.UnitOfWork.StoredAcquisition = completing;
+        harness.UnitOfWork.SettleResult = false;
+        harness.InstrumentPort.Evidence = new InstrumentOperationEvidence(
+            opId,
+            completing.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 1,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Unknown,
+            Version: 3,
+            StatusDetail: "Disconnected mid-scan");
+        harness.ScientificDataPort.StagedPoints = [new SpectrumPointDto(500.0, 0.42)];
+
+        await harness.Service.AdvancePendingAcquisitionsOnceAsync();
+
+        var tx = Assert.Single(harness.UnitOfWork.Transactions);
+        Assert.Equal(0, tx.CommitCount);
+        Assert.Equal(1, tx.RollbackCount);
+        Assert.Contains("settle", harness.Trace);
+        Assert.Contains("read.by_id", harness.Trace);
+        Assert.Contains("signal.work", harness.Trace);
+        Assert.DoesNotContain("event.updated", harness.Trace);
+        Assert.DoesNotContain("instrument.release_slot", harness.Trace);
+    }
+
+    [Fact]
+    public async Task AdvancePending_WhenSettleCasConflictsAndAlreadyTerminal_RollsBackWithoutSignalingOrPublishing()
+    {
+        var request = CreateValidRequest("idem-settle-cas-terminal-1");
+        var snapshot = PassiveScanMethodRules.CreateSnapshot(request);
+        var opId = Guid.NewGuid();
+        var completing = CreateAcquisitionRecord(AcquisitionState.Completing, snapshot, request.InstrumentId!, opId);
+        var alreadySettled = completing with { State = AcquisitionState.Completed, Version = completing.Version + 1 };
+        var harness = new Harness();
+        harness.ReadQueries.Pending = [completing];
+        harness.ReadQueries.ById = alreadySettled;
+        harness.UnitOfWork.StoredAcquisition = completing;
+        harness.UnitOfWork.SettleResult = false;
+        harness.InstrumentPort.Evidence = new InstrumentOperationEvidence(
+            opId,
+            completing.InstrumentId,
+            Guid.NewGuid(),
+            AuthorityEpoch: 1,
+            HostGeneration: 1,
+            ConnectionGeneration: 1,
+            PortOperationExecutionState.Unknown,
+            Version: 3,
+            StatusDetail: "Disconnected mid-scan");
+        harness.ScientificDataPort.StagedPoints = [new SpectrumPointDto(500.0, 0.42)];
+
+        await harness.Service.AdvancePendingAcquisitionsOnceAsync();
+
+        var tx = Assert.Single(harness.UnitOfWork.Transactions);
+        Assert.Equal(0, tx.CommitCount);
+        Assert.Equal(1, tx.RollbackCount);
+        Assert.Contains("read.by_id", harness.Trace);
+        Assert.DoesNotContain("signal.work", harness.Trace);
+        Assert.DoesNotContain("event.updated", harness.Trace);
+        Assert.DoesNotContain("instrument.release_slot", harness.Trace);
+    }
+
     private static StartAcquisitionRequest CreateValidRequest(string idempotencyKey) =>
         new(
             IdempotencyKey: idempotencyKey,
@@ -508,6 +581,7 @@ public sealed class MeasurementAcquisitionTransactionTests
         public AcquisitionRequestRow? ExistingRequest { get; set; }
         public AcquisitionRecord? StoredAcquisition { get; set; }
         public Exception? InsertRequestException { get; set; }
+        public bool SettleResult { get; set; } = true;
 
         public Task<IMeasurementTransaction> BeginAsync(
             IsolationLevel isolationLevel = IsolationLevel.ReadCommitted,
@@ -663,7 +737,7 @@ public sealed class MeasurementAcquisitionTransactionTests
             return Task.CompletedTask;
         }
 
-        public Task SettleAsync(
+        public Task<bool> SettleAsync(
             Guid requestId,
             Guid acquisitionId,
             long expectedVersion,
@@ -675,8 +749,18 @@ public sealed class MeasurementAcquisitionTransactionTests
             CancellationToken ct = default)
         {
             trace.Add("settle");
+            if (!owner.SettleResult)
+            {
+                return Task.FromResult(false);
+            }
+
             if (owner.StoredAcquisition is not null)
             {
+                if (owner.StoredAcquisition.Version != expectedVersion)
+                {
+                    return Task.FromResult(false);
+                }
+
                 owner.StoredAcquisition = owner.StoredAcquisition with
                 {
                     State = finalState,
@@ -688,7 +772,7 @@ public sealed class MeasurementAcquisitionTransactionTests
                 };
             }
 
-            return Task.CompletedTask;
+            return Task.FromResult(true);
         }
     }
 
@@ -698,8 +782,11 @@ public sealed class MeasurementAcquisitionTransactionTests
         public AcquisitionRecord? ByIdempotencyKey { get; set; }
         public IReadOnlyList<AcquisitionRecord> Pending { get; set; } = [];
 
-        public Task<AcquisitionRecord?> GetByIdAsync(Guid acquisitionId, CancellationToken ct = default) =>
-            Task.FromResult(ById);
+        public Task<AcquisitionRecord?> GetByIdAsync(Guid acquisitionId, CancellationToken ct = default)
+        {
+            trace.Add("read.by_id");
+            return Task.FromResult(ById);
+        }
 
         public Task<AcquisitionRecord?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default)
         {

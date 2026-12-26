@@ -851,7 +851,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 publish.IsPartial,
                 evidence?.StatusDetail);
 
-            await SettleAcquisitionAsync(
+            var settled = await SettleAcquisitionAsync(
                 acq,
                 finalAcqState,
                 decision.Coverage,
@@ -860,7 +860,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 decision.FailureReason,
                 cancellationToken).ConfigureAwait(false);
 
-            if (decision.ReleaseActiveOperationSlot)
+            if (settled && decision.ReleaseActiveOperationSlot)
             {
                 // Release instrument_runtime.active_operation_id ONLY after partial .sp Artifact and terminal Unknown settle.
                 await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
@@ -876,7 +876,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             var decision = AcquisitionAdvancementRules.DecideEmptySettlement(
                 finalAcqState,
                 evidence?.StatusDetail);
-            await SettleAcquisitionAsync(
+            var settled = await SettleAcquisitionAsync(
                 acq,
                 decision.FinalState,
                 decision.Coverage,
@@ -885,7 +885,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                 failureReason: decision.FailureReason,
                 cancellationToken).ConfigureAwait(false);
 
-            if (decision.ReleaseActiveOperationSlot)
+            if (settled && decision.ReleaseActiveOperationSlot)
             {
                 await _instrumentPort.ReleaseActiveOperationSlotAsync(acq.InstrumentId, operationId, cancellationToken).ConfigureAwait(false);
             }
@@ -977,7 +977,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         }
     }
 
-    private async Task SettleAcquisitionAsync(
+    private async Task<bool> SettleAcquisitionAsync(
         AcquisitionRecord acq,
         AcquisitionState finalState,
         SpectrumCoverageState coverage,
@@ -989,7 +989,7 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
         await using var tx = await _unitOfWork.BeginAsync(ct: cancellationToken).ConfigureAwait(false);
         try
         {
-            await tx.Acquisitions
+            var updated = await tx.Acquisitions
                 .SettleAsync(
                     acq.RequestId,
                     acq.AcquisitionId,
@@ -1002,6 +1002,25 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
                     cancellationToken)
                 .ConfigureAwait(false);
 
+            if (!updated)
+            {
+                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                var current = await _readQueries.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
+                _logger.LogWarning(
+                    "SettleAsync CAS conflict for acquisition {AcquisitionId}: expected version {ExpectedVersion}, current version {CurrentVersion}, current state {CurrentState}.",
+                    acq.AcquisitionId,
+                    acq.Version,
+                    current?.Version,
+                    current?.State);
+
+                if (current is not null && !AcquisitionStateMachine.IsTerminal(current.State))
+                {
+                    await _signalDispatcher.SignalWorkAvailableAsync("settlement-cas-conflict", cancellationToken).ConfigureAwait(false);
+                }
+
+                return false;
+            }
+
             var settled = await tx.Acquisitions.GetByIdAsync(acq.AcquisitionId, cancellationToken).ConfigureAwait(false);
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
 
@@ -1009,6 +1028,8 @@ internal sealed class MeasurementAcquisitionService : IMeasurementAcquisitionSer
             {
                 await _eventPublisher.PublishAcquisitionUpdatedAsync(settled, cancellationToken).ConfigureAwait(false);
             }
+
+            return true;
         }
         catch
         {

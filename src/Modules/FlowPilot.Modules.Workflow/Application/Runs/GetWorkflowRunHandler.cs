@@ -18,9 +18,9 @@ internal sealed class GetWorkflowRunHandler(
             return null;
         }
 
-        var evidence = WorkflowRunProjector.NeedsSampleEvidenceForRead(row)
-            ? await sampleInputs.ReadAsync(runId, null, ct).ConfigureAwait(false)
-            : null;
+        var evidence = await WorkflowRunProjector
+            .ReadRequiredSampleEvidenceAsync(row, sampleInputs, ct)
+            .ConfigureAwait(false);
         return WorkflowRunProjector.ProjectRun(row, evidence);
     }
 }

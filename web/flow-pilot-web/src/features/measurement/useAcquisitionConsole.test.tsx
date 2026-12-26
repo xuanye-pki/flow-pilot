@@ -4,14 +4,22 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createWorkbenchQueryClient } from '../../infrastructure/query/queryClient';
 import type { RegisteredInstrument } from '../instruments/instrumentApi';
-import type { FlowPilotApiClient } from './acquisitionApi';
+import { createHttpApiClient, type FlowPilotApiClient } from './acquisitionApi';
 import type {
   AcquisitionRealtimeClient,
   AcquisitionUpdatedHubEvent,
   SpectrumChunkStagedHubEvent,
   SystemStatusChangedHubEvent,
 } from './acquisitionRealtime';
-import type { AcquisitionRecord, AcquisitionSpectrumResult, ArtifactInfo } from './acquisitionTypes';
+import {
+  isActiveAcquisitionState,
+  isTerminalAcquisitionState,
+  normalizeAcquisitionState,
+  normalizeCoverageState,
+  type AcquisitionRecord,
+  type AcquisitionSpectrumResult,
+  type ArtifactInfo,
+} from './acquisitionTypes';
 import type { SystemStatusResponse } from './recoveryTypes';
 import { useAcquisitionConsole } from './useAcquisitionConsole';
 
@@ -572,5 +580,356 @@ describe('useAcquisitionConsole TanStack Query boundary', () => {
     });
 
     expect(rebuildInstrumentSession).toHaveBeenCalledWith({ reason: 'Recover' });
+  });
+
+  it('merges non-zero startIndex and out-of-order chunks onto the HTTP spectrum baseline without dropping points', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+
+    const runningAcq = makeAcquisition({
+      acquisitionId: 'acq-baseline',
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 3,
+      expectedPointCount: 6,
+      version: 2,
+    });
+    const persistedSpectrum: AcquisitionSpectrumResult = {
+      acquisitionId: 'acq-baseline',
+      artifactId: null,
+      isPartial: true,
+      pointCount: 3,
+      xUnit: 'nm',
+      yUnit: 'A',
+      points: [
+        { wavelengthNm: 600, signalValue: 0.1 },
+        { wavelengthNm: 598, signalValue: 0.2 },
+        { wavelengthNm: 596, signalValue: 0.3 },
+      ],
+    };
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [runningAcq], totalCount: 1 })),
+      getAcquisition: vi.fn(async () => runningAcq),
+      getSpectrum: vi.fn(async () => persistedSpectrum),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => runningAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(),
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.spectrum?.points).toHaveLength(3);
+    });
+
+    // Out-of-order chunk at index 5 arrives before index 3..4.
+    act(() => {
+      realtime.emitSpectrumChunkStaged({
+        acquisitionId: 'acq-baseline',
+        startIndex: 5,
+        points: [{ wavelengthNm: 590, signalValue: 0.6 }],
+        totalReceivedPoints: 6,
+      });
+      realtime.emitSpectrumChunkStaged({
+        acquisitionId: 'acq-baseline',
+        startIndex: 3,
+        points: [
+          { wavelengthNm: 594, signalValue: 0.4 },
+          { wavelengthNm: 592, signalValue: 0.5 },
+        ],
+        totalReceivedPoints: 6,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLivePreview).toBe(true);
+      expect(result.current.spectrum?.pointCount).toBe(6);
+      expect(result.current.spectrum?.points).toEqual([
+        { wavelengthNm: 600, signalValue: 0.1 },
+        { wavelengthNm: 598, signalValue: 0.2 },
+        { wavelengthNm: 596, signalValue: 0.3 },
+        { wavelengthNm: 594, signalValue: 0.4 },
+        { wavelengthNm: 592, signalValue: 0.5 },
+        { wavelengthNm: 590, signalValue: 0.6 },
+      ]);
+    });
+
+    // Persisted spectrum cache stays untouched.
+    expect(queryClient.getQueryData(['acquisition', 'acq-baseline', 'spectrum'])).toEqual(persistedSpectrum);
+  });
+
+  it('clears stale preview on SignalR reconnect so newer HTTP spectrum is never shadowed', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+
+    const runningAcq = makeAcquisition({
+      acquisitionId: 'acq-reconnect',
+      state: 'Running',
+      coverageState: 'Partial',
+      receivedPointCount: 2,
+      expectedPointCount: 5,
+      version: 2,
+    });
+    let currentSpectrum: AcquisitionSpectrumResult = {
+      acquisitionId: 'acq-reconnect',
+      artifactId: null,
+      isPartial: true,
+      pointCount: 2,
+      xUnit: 'nm',
+      yUnit: 'A',
+      points: [
+        { wavelengthNm: 600, signalValue: 0.1 },
+        { wavelengthNm: 598, signalValue: 0.2 },
+      ],
+    };
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items: [runningAcq], totalCount: 1 })),
+      getAcquisition: vi.fn(async () => runningAcq),
+      getSpectrum: vi.fn(async () => currentSpectrum),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => runningAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(),
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.spectrum?.points).toHaveLength(2);
+    });
+
+    act(() => {
+      realtime.emitSpectrumChunkStaged({
+        acquisitionId: 'acq-reconnect',
+        startIndex: 0,
+        points: [
+          { wavelengthNm: 600, signalValue: 0.1 },
+          { wavelengthNm: 598, signalValue: 0.2 },
+        ],
+        totalReceivedPoints: 2,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLivePreview).toBe(true);
+    });
+
+    // Server advances while disconnected.
+    currentSpectrum = {
+      acquisitionId: 'acq-reconnect',
+      artifactId: null,
+      isPartial: true,
+      pointCount: 4,
+      xUnit: 'nm',
+      yUnit: 'A',
+      points: [
+        { wavelengthNm: 600, signalValue: 0.1 },
+        { wavelengthNm: 598, signalValue: 0.2 },
+        { wavelengthNm: 596, signalValue: 0.3 },
+        { wavelengthNm: 594, signalValue: 0.4 },
+      ],
+    };
+
+    act(() => {
+      realtime.emitReconnected();
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLivePreview).toBe(false);
+      expect(result.current.spectrum?.points).toHaveLength(4);
+    });
+
+    // Next chunk after reconnect merges onto the refreshed 4-point HTTP baseline.
+    act(() => {
+      realtime.emitSpectrumChunkStaged({
+        acquisitionId: 'acq-reconnect',
+        startIndex: 4,
+        points: [{ wavelengthNm: 592, signalValue: 0.5 }],
+        totalReceivedPoints: 5,
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.spectrum?.points).toEqual([
+        { wavelengthNm: 600, signalValue: 0.1 },
+        { wavelengthNm: 598, signalValue: 0.2 },
+        { wavelengthNm: 596, signalValue: 0.3 },
+        { wavelengthNm: 594, signalValue: 0.4 },
+        { wavelengthNm: 592, signalValue: 0.5 },
+      ]);
+    });
+  });
+
+  it('triggers compensating resync and switches selection/subscription when an unknown acquisition event arrives', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+
+    const oldAcq = makeAcquisition({ acquisitionId: 'acq-old', state: 'Completed', version: 3 });
+    const newAcq = makeAcquisition({ acquisitionId: 'acq-external', state: 'Running', version: 1 });
+    let items = [oldAcq];
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeStatus()),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items, totalCount: items.length })),
+      getAcquisition: vi.fn(async (id) => items.find((item) => item.acquisitionId === id) ?? oldAcq),
+      getSpectrum: vi.fn(async (id) => ({
+        acquisitionId: id,
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => newAcq),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession: vi.fn(),
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.selectedDetail?.acquisitionId).toBe('acq-old');
+    });
+
+    items = [newAcq, oldAcq];
+    act(() => {
+      realtime.emitAcquisitionUpdated({
+        acquisitionId: 'acq-external',
+        instrumentId: 'inst-phoenix-1',
+        state: 'Running',
+        stateName: 'Running',
+        coverageState: 'None',
+        coverageStateName: 'None',
+        receivedPointCount: 0,
+        expectedPointCount: 10,
+        artifactId: null,
+        failureReason: null,
+        sampleLabel: 'External',
+        version: 1,
+        updatedAtUtc: '2026-12-25T10:10:00Z',
+      });
+    });
+
+    await waitFor(() => {
+      expect(result.current.selectedDetail?.acquisitionId).toBe('acq-external');
+      expect(realtime.client.subscribeAcquisition).toHaveBeenCalledWith('acq-external');
+    });
+  });
+
+  it('syncs selection, acquisition subscription, instrument subscription, and rebuild ref on direct query cache refreshes', async () => {
+    const queryClient = createWorkbenchQueryClient({ retry: false });
+    const realtime = createFakeRealtime();
+    const rebuildInstrumentSession = vi.fn(async () => ({
+      accepted: true,
+      succeeded: true,
+      connectionSessionId: 'cs-2',
+      connectionGeneration: 2,
+      instrumentLinkState: 'CONNECTED',
+      detail: null,
+    }));
+
+    const oldAcq = makeAcquisition({ acquisitionId: 'acq-1', state: 'Completed', version: 2 });
+    const externalActive = makeAcquisition({ acquisitionId: 'acq-2', state: 'Running', version: 1 });
+    let items = [oldAcq];
+    let currentInstrumentId = 'inst-alpha';
+
+    const apiClient: FlowPilotApiClient = {
+      getSystemStatus: vi.fn(async () => makeStatus(currentInstrumentId)),
+      confirmRecovery: vi.fn(async () => undefined),
+      listAcquisitions: vi.fn(async () => ({ items, totalCount: items.length })),
+      getAcquisition: vi.fn(async (id) => items.find((item) => item.acquisitionId === id) ?? oldAcq),
+      getSpectrum: vi.fn(async (id) => ({
+        acquisitionId: id,
+        artifactId: null,
+        isPartial: true,
+        pointCount: 0,
+        xUnit: 'nm',
+        yUnit: 'A',
+        points: [],
+      })),
+      getArtifactInfo: vi.fn(async () => null),
+      startAcquisition: vi.fn(async () => externalActive),
+      stopAcquisition: vi.fn(async () => undefined),
+      rebuildInstrumentSession,
+    };
+
+    const { result } = renderHook(
+      () => useAcquisitionConsole({ apiClient, realtimeClient: realtime.client }),
+      { wrapper: createWrapper(queryClient) },
+    );
+
+    await waitFor(() => {
+      expect(result.current.selectedDetail?.acquisitionId).toBe('acq-1');
+      expect(realtime.client.subscribeInstrument).toHaveBeenCalledWith('inst-alpha');
+    });
+
+    items = [externalActive, oldAcq];
+    currentInstrumentId = 'inst-beta';
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ['acquisitions', 'list'], exact: true });
+      await queryClient.invalidateQueries({ queryKey: ['acquisitions', 'status'], exact: true });
+    });
+
+    await waitFor(() => {
+      expect(result.current.selectedDetail?.acquisitionId).toBe('acq-2');
+      expect(realtime.client.subscribeAcquisition).toHaveBeenCalledWith('acq-2');
+      expect(realtime.client.unsubscribeInstrument).toHaveBeenCalledWith('inst-alpha');
+      expect(realtime.client.subscribeInstrument).toHaveBeenCalledWith('inst-beta');
+    });
+
+    await act(async () => {
+      await result.current.handleRebuildInstrumentSession('After switch');
+    });
+
+    expect(rebuildInstrumentSession).toHaveBeenCalledWith({
+      instrumentId: 'inst-beta',
+      reason: 'After switch',
+    });
+  });
+
+  it('normalizes legacy numeric acquisition and coverage enum values from HTTP and SignalR', async () => {
+    expect(normalizeAcquisitionState(2)).toBe('Running');
+    expect(normalizeAcquisitionState(3)).toBe('Completing');
+    expect(normalizeAcquisitionState(4)).toBe('Completed');
+    expect(normalizeCoverageState(1)).toBe('Partial');
+    expect(isActiveAcquisitionState(normalizeAcquisitionState(2))).toBe(true);
+    expect(isTerminalAcquisitionState(normalizeAcquisitionState(4))).toBe(true);
+
+    const legacyRecord = {
+      ...makeAcquisition({ acquisitionId: 'acq-legacy' }),
+      state: 2,
+      coverageState: 1,
+    };
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ totalCount: 1, items: [legacyRecord] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    const httpApi = createHttpApiClient(fetchMock);
+    const list = await httpApi.listAcquisitions();
+    expect(list.items[0].state).toBe('Running');
+    expect(list.items[0].coverageState).toBe('Partial');
   });
 });

@@ -255,7 +255,7 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
                 cancellationToken: ct)).ConfigureAwait(false);
     }
 
-    public async Task SettleAsync(
+    public async Task<bool> SettleAsync(
         Guid requestId,
         Guid acquisitionId,
         long expectedVersion,
@@ -266,13 +266,9 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
         string? failureReason,
         CancellationToken ct = default)
     {
-        await connection.ExecuteAsync(
+        var acquisitionRows = await connection.ExecuteAsync(
             new CommandDefinition(
                 """
-                UPDATE measurement.acquisition_requests
-                SET state = @FinalState, version = version + 1, updated_at_utc = now()
-                WHERE request_id = @RequestId;
-
                 UPDATE measurement.acquisitions
                 SET state = @FinalState,
                     coverage_state = @CoverageState,
@@ -286,7 +282,6 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
                 """,
                 new
                 {
-                    RequestId = requestId,
                     AcquisitionId = acquisitionId,
                     FinalState = finalState.ToString(),
                     CoverageState = coverage.ToString(),
@@ -297,5 +292,27 @@ internal sealed class PostgresMeasurementAcquisitionRepository(
                 },
                 transaction,
                 cancellationToken: ct)).ConfigureAwait(false);
+
+        if (acquisitionRows == 0)
+        {
+            return false;
+        }
+
+        await connection.ExecuteAsync(
+            new CommandDefinition(
+                """
+                UPDATE measurement.acquisition_requests
+                SET state = @FinalState, version = version + 1, updated_at_utc = now()
+                WHERE request_id = @RequestId;
+                """,
+                new
+                {
+                    RequestId = requestId,
+                    FinalState = finalState.ToString(),
+                },
+                transaction,
+                cancellationToken: ct)).ConfigureAwait(false);
+
+        return true;
     }
 }

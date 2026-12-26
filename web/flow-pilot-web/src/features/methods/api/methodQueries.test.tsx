@@ -79,6 +79,20 @@ describe('methodQueries and createMethodEditorPort', () => {
     expect(methodFoldersKey).toEqual(['methods', 'folders']);
     expect(methodQueryKeys.cloneSources('abc', 1)).toEqual(['methods', 'list', 'clone-sources', 'abc', 1]);
     expect(methodQueryKeys.detail('m-1')).toEqual(['methods', 'detail', 'm-1']);
+    expect(methodQueryKeys.libraryInspectorForMethod('m-1')).toEqual(['methods', 'library-inspector', 'm-1']);
+  });
+
+  it('invalidates only the target method draftVersion inspector entries with libraryInspectorForMethod', async () => {
+    const queryClient = new QueryClient();
+    const targetKey = methodQueryKeys.libraryInspector('m-1', 2);
+    const otherKey = methodQueryKeys.libraryInspector('m-2', 1);
+    queryClient.setQueryData(targetKey, sampleDetail);
+    queryClient.setQueryData(otherKey, { ...sampleDetail, methodId: 'm-2' });
+
+    await queryClient.invalidateQueries({ queryKey: methodQueryKeys.libraryInspectorForMethod('m-1') });
+
+    expect(queryClient.getQueryState(targetKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherKey)?.isInvalidated).toBe(false);
   });
 
   it('caches capabilities and reference profiles via TanStack Query while refreshing getMethod on demand', async () => {

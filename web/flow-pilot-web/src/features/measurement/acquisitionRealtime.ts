@@ -1,9 +1,11 @@
 import { createSignalRConnection } from '../../infrastructure/realtime/signalRConnection';
-import type {
-  AcquisitionUpdatedHubEvent,
-  InstrumentTelemetryUpdatedHubEvent,
-  SpectrumChunkStagedHubEvent,
-  SystemStatusChangedHubEvent,
+import {
+  normalizeAcquisitionState,
+  normalizeCoverageState,
+  type AcquisitionUpdatedHubEvent,
+  type InstrumentTelemetryUpdatedHubEvent,
+  type SpectrumChunkStagedHubEvent,
+  type SystemStatusChangedHubEvent,
 } from './acquisitionTypes';
 
 export type {
@@ -49,7 +51,14 @@ export function createSignalRRealtimeClient(hubUrl = '/hubs/acquisitions'): Acqu
       return invokeIfConnected('UnsubscribeAcquisition', acquisitionId);
     },
 
-    onAcquisitionUpdated: (handler) => on('AcquisitionUpdated', handler),
+    onAcquisitionUpdated: (handler) =>
+      on('AcquisitionUpdated', (evt: AcquisitionUpdatedHubEvent) => {
+        handler({
+          ...evt,
+          state: normalizeAcquisitionState(evt.state ?? evt.stateName),
+          coverageState: normalizeCoverageState(evt.coverageState ?? evt.coverageStateName),
+        });
+      }),
     onSpectrumChunkStaged: (handler) => on('SpectrumChunkStaged', handler),
     onSystemStatusChanged: (handler) => on('SystemStatusChanged', handler),
     onInstrumentTelemetryUpdated: (handler) => on('InstrumentTelemetryUpdated', handler),

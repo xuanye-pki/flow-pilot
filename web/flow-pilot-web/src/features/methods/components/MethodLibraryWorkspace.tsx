@@ -473,6 +473,9 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
       await Promise.all([
         client.invalidateQueries({ queryKey: methodFoldersKey }),
         client.invalidateQueries({ queryKey: methodsListKey }),
+        ...(operation.kind === 'moveMethod'
+          ? [client.invalidateQueries({ queryKey: methodQueryKeys.libraryInspectorForMethod(operation.method.methodId) })]
+          : []),
       ]);
     } catch (error) {
       const current = readLibraryConflict(error, operation);
@@ -550,7 +553,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
     } finally {
       await Promise.all([
         client.invalidateQueries({ queryKey: methodsListKey }),
-        client.invalidateQueries({ queryKey: methodQueryKeys.libraryInspector(row.methodId) }),
+        client.invalidateQueries({ queryKey: methodQueryKeys.libraryInspectorForMethod(row.methodId) }),
         client.invalidateQueries({ queryKey: methodFoldersKey }),
       ]);
       setWorking(false);
@@ -1155,7 +1158,7 @@ export function MethodLibraryWorkspace({ api, dense = false, onOpenMethod, onNew
             if (detailId === archivingMethod.methodId) clearDetail();
             void Promise.all([
               client.invalidateQueries({ queryKey: methodsListKey }),
-              client.invalidateQueries({ queryKey: methodQueryKeys.libraryInspector(archivingMethod.methodId) }),
+              client.invalidateQueries({ queryKey: methodQueryKeys.libraryInspectorForMethod(archivingMethod.methodId) }),
             ]);
           }} />}
       {deletingFolder && <MethodFolderDeleteDialog

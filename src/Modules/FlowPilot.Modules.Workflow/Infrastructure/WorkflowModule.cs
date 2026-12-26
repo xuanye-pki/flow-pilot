@@ -84,7 +84,8 @@ public static class WorkflowModule
             sp.GetRequiredService<IWorkflowReadQueries>(),
             sp.GetRequiredService<IWorkflowUnitOfWork>()));
         services.AddSingleton(sp => new GetRunFormulaTraceQuery(
-            sp.GetRequiredService<IWorkflowReadQueries>()));
+            sp.GetRequiredService<IWorkflowReadQueries>(),
+            sp.GetRequiredService<IWorkflowSampleInputStore>()));
         services.AddSingleton<IWorkflowFormulaTraceQueries>(sp => new WorkflowFormulaTraceService(
             sp.GetRequiredService<GetRunFormulaTraceQuery>()));
         services.AddSingleton<IWorkflowRuns>(sp => new WorkflowRunsService(

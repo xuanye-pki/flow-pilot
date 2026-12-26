@@ -83,7 +83,7 @@ internal interface IMeasurementAcquisitionRepository
         AcquisitionState targetState,
         CancellationToken ct = default);
 
-    Task SettleAsync(
+    Task<bool> SettleAsync(
         Guid requestId,
         Guid acquisitionId,
         long expectedVersion,

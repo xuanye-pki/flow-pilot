@@ -40,6 +40,8 @@ export const methodQueryKeys = {
     ['methods', 'detail', methodId] as const,
   libraryInspector: (methodId?: string, draftVersion?: number) =>
     ['methods', 'library-inspector', methodId, draftVersion] as const,
+  libraryInspectorForMethod: (methodId: string) =>
+    ['methods', 'library-inspector', methodId] as const,
   libraryInspectorAll: ['methods', 'library-inspector'] as const,
   cloneSource: (methodId?: string, draftVersion?: number) =>
     ['methods', 'clone-source', methodId, draftVersion] as const,

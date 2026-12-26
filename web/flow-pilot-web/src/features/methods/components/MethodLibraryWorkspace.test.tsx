@@ -975,4 +975,51 @@ describe('C1 method-library navigation and inspection', () => {
     }
   });
 
+  it('invalidates draftVersion-keyed inspector cache entries after moving a method', async () => {
+    const user = userEvent.setup();
+    const dnaRow = { ...dna, libraryVersion: 1 };
+    const scanRow = { ...scan, libraryVersion: 1 };
+    const moveMethod = vi.fn(async (id: string, folderId: string | null) => ({
+      ...(id === dna.methodId ? dnaRow : scanRow),
+      folderId,
+      libraryVersion: 2,
+    }));
+    const { api, client } = setup(
+      (row) => details(row.methodId === dna.methodId ? dna : scan),
+      true,
+      [dnaRow, scanRow],
+      folders,
+      moveMethod,
+    );
+    api.getMethodArchivePreview = vi.fn(async () => ({
+      methodId: dna.methodId,
+      name: dna.name,
+      hasPublishedRevisions: false,
+      activeReferenceCount: 0,
+    })) as unknown as MethodApiClient['getMethodArchivePreview'];
+    api.archiveMethod = vi.fn(async () => ({ ...dnaRow, libraryVersion: 3 })) as unknown as MethodApiClient['archiveMethod'];
+
+    await inspector().findByRole('heading', { name: dna.name });
+    const targetInspectorKey = ['methods', 'library-inspector', dna.methodId, dna.draftVersion] as const;
+    const otherInspectorKey = ['methods', 'library-inspector', scan.methodId, scan.draftVersion] as const;
+    client.setQueryData(otherInspectorKey, details(scan));
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    // Move DNA Purity via menu dialog.
+    await user.click(await screen.findByRole('button', { name: 'More actions for DNA Purity' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move' }));
+    const moveDialog = within(await screen.findByRole('dialog', { name: 'Move method' }));
+    await user.click(moveDialog.getByText('Method library / Empty folder'));
+    await user.click(moveDialog.getByRole('button', { name: 'Move' }));
+
+    await waitFor(() => {
+      expect(moveMethod).toHaveBeenCalledWith(dna.methodId, 'empty', 1);
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ['methods', 'library-inspector', dna.methodId],
+      });
+    });
+    expect(client.getQueryState(otherInspectorKey)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(targetInspectorKey)).toBeDefined();
+  });
+
 });
