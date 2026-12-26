@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodReceiptTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task VerifiedProgramReceiptPreservesExactWavelengthAndRejectsChangedExactCommand()
@@ -248,12 +250,5 @@ public sealed partial class MethodApiTests
         });
         Assert.Equal(HttpStatusCode.OK, verifiedSave.StatusCode);
         Assert.Equal(3L, (await verifiedSave.Content.ReadFromJsonAsync<JsonObject>())!["draftVersion"]!.GetValue<long>());
-    }
-
-    private static HttpClient ReceiptClient(MethodApiFixture fixture, string scenario)
-    {
-        var client = fixture.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Test-Publisher", scenario);
-        return client;
     }
 }

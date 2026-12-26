@@ -5,33 +5,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodWavelengthQuantApiTests : MethodApiTestBase
 {
-    private static JsonObject DiscreteQuantConfig(DiscreteQuantRow[] rows, Guid primary, object? quant = null, object? calibration = null)
-    {
-        var configuration = new JsonObject {
-            ["methodType"] = "WavelengthQuant", ["schemaVersion"] = 1, ["instrumentModel"] = "Lambda 365+",
-            ["wavelengths"] = JsonSerializer.SerializeToNode(rows, JsonSerializerOptions.Web),
-            ["analyticalWavelengthId"] = primary,
-        };
-        if (quant is not null) configuration["quant"] = JsonSerializer.SerializeToNode(quant, JsonSerializerOptions.Web);
-        if (calibration is not null)
-        {
-            var shared = JsonSerializer.SerializeToNode(calibration, JsonSerializerOptions.Web)!;
-            configuration["sampleTemplate"] = shared["sampleTemplate"]?.DeepClone();
-            configuration["calibration"] = shared["calibration"]?.DeepClone();
-        }
-        return configuration;
-    }
-
-    private sealed record DiscreteQuantRow(Guid Id, decimal WavelengthNm);
-
-    private static object Bindings(Guid? end = null, Guid? baseline1 = null, Guid? baseline2 = null,
-        string ordinate = "Wavelength", string baseline = "None") => new {
-        componentName = "BSA Protein", concentrationUnit = "mg/mL", ordinateMode = ordinate, baselineMode = baseline,
-        signalEndWavelengthId = end, basePoint1WavelengthId = baseline1, basePoint2WavelengthId = baseline2,
-    };
-
     [FolderDeleteAcceptanceFact]
     public async Task WavelengthQuantStableOperandsSurviveReorderExactEditRestartAndExplicitRemap()
     {

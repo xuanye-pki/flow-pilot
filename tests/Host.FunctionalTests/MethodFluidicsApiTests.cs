@@ -5,7 +5,9 @@ using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodFluidicsApiTests : MethodApiTestBase
 {
     private const string SipperPath = "configuration.accessories.sipper.";
     private const string StirrerPath = "configuration.accessories.stirrer.";

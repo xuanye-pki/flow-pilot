@@ -149,10 +149,10 @@ public sealed class MethodEquationSpectrumKestrelTests
     }
 }
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodEquationSpectrumApiTests : MethodApiTestBase
 {
-    private const string ScratchSpectrumUrl = "/api/methods/equation-spectrum-preview";
-
     [PostgresRequiredFact]
     public async Task ScratchSpectrumSupportsOnlyVerifiedFunctionsAndDoesNotChangeThePostgresDraft()
     {

@@ -6,17 +6,12 @@ using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodAutoSamplerApiTests : MethodApiTestBase
 {
     private const string SamplerPath = "configuration.accessories.legacyAutoSampler";
     private const string RowSamplerPath = "configuration.sampleTemplate.rows[0].autoSampler";
-
-    private static JsonObject SamplerSettings() => new()
-    {
-        ["enabled"] = true, ["model"] = "S23", ["trayPositions"] = 96, ["autozeroPosition"] = 1,
-        ["probeDepthMm"] = 152m, ["flush"] = false, ["fillSeconds"] = 0m, ["purgeSeconds"] = 9999m,
-        ["delaySeconds"] = 2m, ["description"] = "offline fixture",
-    };
 
     private static JsonObject SampleSamplerRow(string name, JsonObject sampler) => new()
     {

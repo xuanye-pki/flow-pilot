@@ -4,31 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodDissolvedAndDilutionApiTests : MethodApiTestBase
 {
-    private const string DilutionHeader = "X-FlowPilot-Quant-Dilution";
-
-    private static void EnableDilution(HttpClient client)
-    {
-        client.DefaultRequestHeaders.Add(PreparationHeader, "1");
-        client.DefaultRequestHeaders.Add(DilutionHeader, "1");
-    }
-
-    private static JsonObject DilutionInput(string? aliquot, string? final) => new()
-    {
-        ["aliquotVolumeMl"] = aliquot, ["finalVolumeMl"] = final,
-    };
-
-    private static JsonObject DilutedConfiguration(bool discrete, out Guid firstId, out Guid secondId)
-    {
-        var config = DissolvedConfiguration(discrete, out firstId, out secondId);
-        var template = config["sampleTemplate"]!;
-        template["preparationMode"] = "DissolvedAndDilution";
-        template["rows"]![0]!["dissolvedSolid"]!["dilution"] = DilutionInput("002.50000", "5.0000");
-        template["rows"]![1]!["dissolvedSolid"]!["dilution"] = DilutionInput("2.5", "5.0");
-        return config;
-    }
-
     [FolderDeleteAcceptanceFact]
     public async Task DissolvedAndDilutionBothQuantTypesFitTheSameDerivedLevelsButKeepOriginalMeasurementTextAndReceipt()
     {

@@ -7,35 +7,10 @@ using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodProcessingApiTests : MethodApiTestBase
 {
-    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn)
-    {
-        var step = new JsonObject
-        {
-            ["id"] = id,
-            ["type"] = type,
-            ["enabled"] = true,
-            ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
-            ["parameters"] = new JsonObject(),
-        };
-        if (type == "Equation") step["name"] = type;
-        return step;
-    }
-
-    private static JsonObject WithProcessing(JsonObject configuration, JsonArray pre, JsonArray? post = null)
-    {
-        configuration["processing"] = new JsonObject
-        {
-            ["preProcessChain"] = pre,
-            ["postProcessChain"] = post ?? new JsonArray(),
-        };
-        return configuration;
-    }
-
-    private static JsonObject ProcessingScan() =>
-        JsonSerializer.SerializeToNode(MethodTestBody.Scan(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
-
     [PostgresRequiredFact]
     public async Task ProcessingReopensWithStableIdsAndARevisionIndependentOfAcquisition()
     {

@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodPreparedSampleDisplayCopyApiTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceTheory]
     [InlineData(false, false)]

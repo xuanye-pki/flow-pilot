@@ -5,7 +5,9 @@ using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodPeltierApiTests : MethodApiTestBase
 {
     private static JsonObject TemperatureProgram(string model) => new()
     {

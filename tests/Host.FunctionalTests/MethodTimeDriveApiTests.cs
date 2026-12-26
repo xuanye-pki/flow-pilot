@@ -6,7 +6,9 @@ using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodTimeDriveApiTests : MethodApiTestBase
 {
     [PostgresRequiredTheory]
     [InlineData("Lambda 365+", "363", "10", 37)]

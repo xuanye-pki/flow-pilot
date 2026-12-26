@@ -4,10 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodPreparedSampleSaveAsApiTests : MethodApiTestBase
 {
-    private const string PreparedSampleSaveAsHeader = "X-FlowPilot-Prepared-Sample-Save-As";
-
     [FolderDeleteAcceptanceFact]
     public async Task PreparedSampleSaveAsCopiesOnlyCompleteOrdinarySampleEditsWithExactProvenance()
     {

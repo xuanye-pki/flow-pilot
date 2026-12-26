@@ -4,11 +4,11 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodManualDormantCopyApiTests : MethodApiTestBase
 {
     // Provisional names for the isolated acceptance draft. Do not couple this lane to prepared Save As V1–V6.
-    private const string ManualDormantCopyHeader = "X-FlowPilot-Manual-Dormant-Copy";
-
     [FolderDeleteAcceptanceTheory]
     [InlineData(false, "Clone")]
     [InlineData(false, "SaveAs")]

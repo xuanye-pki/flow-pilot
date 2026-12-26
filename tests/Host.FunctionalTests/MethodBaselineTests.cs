@@ -5,7 +5,9 @@ using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Collection("Postgres")]
+[Trait("RequiresPostgres", "true")]
+public sealed class MethodBaselineTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task RebuildFromV2PublishesV6WithoutReusingDiscardedDraftToken()
