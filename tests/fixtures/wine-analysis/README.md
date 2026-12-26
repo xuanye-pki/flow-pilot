@@ -19,13 +19,3 @@
 多酚只有表 3 的校正结果。这里把文中的 1:15 解释为稀释倍数 15，并假设光程线性校正。按 `校正 A280 × 光程 mm / 10 / 15` 反推每个稀释样品的 280 nm 单点。该单点与可见光扫描来自两种不同的制样流程。参比是去离子水，应用说明没有公开实际空白采集谱。
 
 四条参考谱从 UV-Touch 的 `DataProcessing/tests/DataProcessing.UV.UnitTests/Datas/TaskDetail77.json` 的 `preProcessChain` 内嵌光谱解码，导出为 CSV。同名参考谱在不同计算步骤中重复出现，已确认数值和波长一致。
-
-## 复算
-
-从仓库根目录执行，使用 Python 3.10 或更新版本，无需第三方库。
-
-```sh
-python3 tests/fixtures/wine-analysis/verify.py
-```
-
-脚本检查采样网格、光程和光谱数据，并复算五个样品的色强、Wine Hue、L*a*b* 及校正后的 A280。脚本以完整精度比较合成夹具与公布值，容差用于判断夹具一致性。

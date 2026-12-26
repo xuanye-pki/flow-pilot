@@ -39,18 +39,18 @@ describe('FormulaSummary', () => {
     }
   });
 
-  it('unwraps full field names and units with the details control when a group has only one row', () => {
+  it('exposes full names and units before and after opening single-row details', () => {
     const longUnit = 'very_long_calibrated_absorbance_unit';
     render(<FormulaSummary compact formula={{ numericVariables: [], steps: [{
       name: longName, expression: '1', unit: longUnit, registerResult: true,
     }] }} />);
     const results = within(screen.getByRole('group', { name: 'Registered results' }));
-    expect(results.getByTitle(longName)).toHaveStyle({ whiteSpace: 'nowrap' });
-    expect(results.getByTitle(`Number (${longUnit})`)).toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.getByTitle(longName)).toBeVisible();
+    expect(results.getByTitle(`Number (${longUnit})`)).toBeVisible();
     expect(results.queryByRole('button')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Processing details' }));
-    expect(results.getByText(longName)).not.toHaveStyle({ whiteSpace: 'nowrap' });
-    expect(results.getByText(`Number (${longUnit})`)).not.toHaveStyle({ whiteSpace: 'nowrap' });
+    expect(results.getByText(longName)).toBeVisible();
+    expect(results.getByText(`Number (${longUnit})`)).toBeVisible();
     expect(results.queryByTitle(longName)).toBeNull();
   });
 

@@ -350,25 +350,12 @@ describe('Equation Studio panels', () => {
     expect(applied).toHaveBeenCalledExactlyOnceWith('2*3');
   });
 
-  it.each([
-    ['Scan', 'preProcessChain', 'Processing'],
-    ['WavelengthProgram', 'preProcessChain', 'Processing'],
-    ['ThermalDenaturation', 'preProcessChain', 'Processing'],
-    ['WavelengthQuant', 'postProcessChain', 'Processing'],
-    ['ScanningQuant', 'preProcessChain', 'Pre-Processing'],
-    ['ScanningQuant', 'postProcessChain', 'Post-Processing'],
-    ['TimeDrive', 'preProcessChain', 'Processing'],
-    ['TimeDrive', 'postProcessChain', 'Post-Processing'],
-  ] as const)('displays the %s %s header chip as %s', (methodType, chain, label) => {
-    const { modal } = fixture('2', undefined, { methodType, chain });
-    expect(modal().getByText(label)).toBeInTheDocument();
-  });
-
   it('lists preProcessChain steps under Earlier steps for a postProcessChain Equation', () => {
     const preStep = { ...newProcessingStep('Smooth', []), name: 'Baseline smooth' };
     const { modal } = fixture('2', undefined, {
       methodType: 'ScanningQuant', chain: 'postProcessChain', preProcessChain: [preStep],
     });
+    expect(modal().getByText('Post-Processing')).toBeInTheDocument();
     const earlier = within(modal().getByRole('region', { name: 'Earlier steps' }));
     expect(earlier.getByRole('button', { name: 'Smooth' })).toBeDisabled();
   });

@@ -2001,34 +2001,5 @@
       "accStirrerSpeed": "Stirrer · Speed",
       "accStirrerDescription": "Stirrer · Description"
     }
-  },
-  "demo": {
-    "notice": "Sample instruments, method combinations, and parameters are mock data.",
-    "newMethodButton": "New method demo",
-    "dialogTitle": "New method demo",
-    "instrumentType": "Instrument type",
-    "instrumentModel": "Instrument model",
-    "methodType": "Method type",
-    "typeDisabledReason": "Not configured in this demo",
-    "comboDisabledReason": "Combination not configured in this demo",
-    "modelChangedWarning": "Instrument model changed. Select a method type again.",
-    "createAndOpen": "Create and open editor",
-    "parametersTitle": "Method parameters",
-    "scanRange": "Scan range",
-    "startWavelength": "Start wavelength",
-    "endWavelength": "End wavelength",
-    "wavelengthStep": "Wavelength step",
-    "wavelength": "Wavelength",
-    "samplingInterval": "Data interval",
-    "wavelengthProgram": "Wavelength program",
-    "rowErrorPrefix": "Row {{index}} · {{message}}",
-    "saveDemo": "Save demo",
-    "resetSaved": "Restore saved values",
-    "savedStatus": "Demo parameters saved on this page.",
-    "unitMismatch": "Enter a value in {{unit}}.",
-    "atLeastOneRow": "Add at least one wavelength row.",
-    "storyTitle": "Form controls/New method demo",
-    "storyWithType": "With instrument type",
-    "storyDefaultType": "Default instrument type"
   }
 }

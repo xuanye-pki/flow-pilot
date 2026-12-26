@@ -5,7 +5,9 @@ using FlowPilot.Server.Endpoints;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodConcurrencyTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task C8SimultaneousDraftAndLibraryWritesCompareIndependentVersions()

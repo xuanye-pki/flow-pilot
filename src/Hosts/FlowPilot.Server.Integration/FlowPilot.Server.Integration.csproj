@@ -19,5 +19,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="FlowPilot.Server" />
     <InternalsVisibleTo Include="Host.FunctionalTests" />
+    <InternalsVisibleTo Include="Server.Integration.Tests" />
   </ItemGroup>
 </Project>

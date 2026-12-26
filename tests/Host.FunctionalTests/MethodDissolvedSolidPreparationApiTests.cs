@@ -5,49 +5,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodDissolvedSolidPreparationApiTests : MethodApiTestBase
 {
-    private const string PreparationHeader = "X-FlowPilot-Quant-Preparation";
-    private const string PreparationModePath = "configuration.sampleTemplate.preparationMode";
-    private const string PreparationUnsupported = "MethodPreparationClientUnsupported";
-
-    private static JsonObject DissolvedInput(string? weight, string? volume) => new()
-    {
-        ["weightMg"] = weight, ["preparationVolumeMl"] = volume,
-    };
-
-    private static JsonObject DissolvedConfiguration(bool discrete, out Guid firstId, out Guid secondId)
-    {
-        var first = Std("77.000", "0.500");
-        var second = Std("154.000", "1.000");
-        firstId = first.RowId;
-        secondId = second.RowId;
-        var config = JsonSerializer.SerializeToNode(CalibrationConfig([first, second]))!.AsObject();
-        config["analyticalWavelengthNm"] = 260;
-        if (discrete)
-        {
-            config["methodType"] = "WavelengthQuant";
-            config.Remove("acquisition");
-            config.Remove("analyticalWavelengthNm");
-            var firstWavelength = Guid.NewGuid();
-            config["analyticalWavelengthId"] = firstWavelength;
-            config["wavelengths"] = new JsonArray(
-                new JsonObject { ["id"] = firstWavelength, ["wavelengthNm"] = 562 },
-                new JsonObject { ["id"] = Guid.NewGuid(), ["wavelengthNm"] = 650 });
-        }
-        config["quant"] = new JsonObject
-        {
-            ["componentName"] = "Synthetic analyte", ["concentrationUnit"] = "mg/mL",
-            ["ordinateMode"] = "Wavelength", ["baselineMode"] = "None",
-        };
-        if (!discrete) config["quant"]!["signalStartNm"] = "260";
-        var sample = config["sampleTemplate"]!;
-        sample["preparationMode"] = "DissolvedSolid";
-        sample["rows"]![0]!["dissolvedSolid"] = DissolvedInput("0010.0000", "5.00");
-        sample["rows"]![1]!["dissolvedSolid"] = DissolvedInput("20.0000", "5.0000");
-        return config;
-    }
-
     [FolderDeleteAcceptanceFact]
     public async Task DissolvedSolidPreparationBothQuantTypesUseTheSameConcentrationAndKeepRawAndStableIdsOnReopen()
     {
@@ -521,16 +482,4 @@ public sealed partial class MethodApiTests
         Coefficients((await ReadPreparationAsync(compatible, v2["configuration"]!))["calibrationPreview"]!.AsObject(), 0, 0.5 / 77);
         Assert.Single((await fixture.Queries.GetMethodAsync(id))!.Revisions);
     }
-
-    private static async Task<JsonObject> ReadPreparationAsync(HttpClient client, JsonNode configuration, bool valid = true)
-    {
-        using var response = await client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "Synthetic preparation preview", configuration });
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.True(valid == result["isValid"]!.GetValue<bool>(), result.ToJsonString());
-        return result;
-    }
-
-    private static void AssertIssue(JsonObject result, string code, string path) =>
-        Assert.Contains(result["issues"]!.AsArray(), issue => (string?)issue!["code"] == code && (string?)issue["field"] == path);
 }

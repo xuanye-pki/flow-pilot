@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodEquationApiTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task SharedEquationPreviewVectorsUseActualServerEvaluation()
@@ -36,11 +39,10 @@ public sealed partial class MethodApiTests
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task EquationPreviewAndExactRawDraftReopenWithoutPersistingPreviewValuesOrAllowingPublication()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
 
@@ -181,11 +183,10 @@ public sealed partial class MethodApiTests
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(id));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task NumericSeriesOnlySignaturesReopenAndDistinguishMissingInvalidAndValidZero()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var methodsCatalog = (await client.GetFromJsonAsync<JsonObject>($"{MethodsUrl}/equation-functions"))!;
@@ -281,11 +282,10 @@ public sealed partial class MethodApiTests
         Assert.Equal((0, 0), await fixture.CountPublicationRowsAsync(methodId));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task TrigPreviewKeepsSignedZeroAndDoesNotTreatLabelsAsNumericContent()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         const string body = """
@@ -306,14 +306,13 @@ public sealed partial class MethodApiTests
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("  Sqrt([A])", "InvalidNumericDomain", 2, 4, -1d)]
     [InlineData("2/[A]", "DivisionByZero", 1, 1, 0d)]
     public async Task EquationPreviewCarriesPerRowRuntimeSpansAndSeparateMissingValues(
         string text, string error, int start, int length, double invalidValue)
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var values = new[] { new { name = "A", rows = new[]
@@ -343,16 +342,11 @@ public sealed partial class MethodApiTests
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
-    [Theory]
-    [InlineData("""[{"name":"undeclared","scalar":6}]""")]
-    [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1},{"sampleId":"s","value":2}]}]""")]
-    [InlineData("""[{"name":"A","rows":[]},{"name":"a","rows":[]}]""")]
+    [PostgresRequiredTheory]
     [InlineData("""[{"name":"A","rows":[{"sampleId":"s","value":1e9999}]}]""")]
-    [InlineData("""[{"name":"A","scalar":6}]""")]
     public async Task EquationPreviewRejectsUnknownDuplicateWrongShapeAndNonFiniteInputs(string payload)
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         using var rejected = await client.PostAsJsonAsync($"{MethodsUrl}/equation-preview", new

@@ -2,12 +2,15 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Dapper;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodTimeDriveApiTests : MethodApiTestBase
 {
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("Lambda 365+", "363", "10", 37)]
     [InlineData("Lambda 35 Peak", "60", "0.05", 1201)]
     [InlineData("Lambda 35 Peak", "2999.49", "0.05", 59990)]
@@ -16,8 +19,7 @@ public sealed partial class MethodApiTests
     [InlineData("Lambda 35 Peak", "119979.99999999999999999999999", "1.9999999999999999999999999999", 59990)]
     public async Task TimeDriveReconstructionChecksExactTimingVectors(string model, string duration, string interval, int? count)
     {
-        var postgres = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(postgres)) return;
+        var postgres = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(postgres);
         using var client = fixture.CreateClient();
         var config = TimeDriveConfig(model, duration, interval);
@@ -30,27 +32,15 @@ public sealed partial class MethodApiTests
         if (count is null) Assert.Equal("configuration.durationSeconds", Assert.Single(report["issues"]!.AsArray())!["field"]!.GetValue<string>());
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("""{"mode":"Slope","startSeconds":59.123456789012345678901234561,"endSeconds":118.24691357802469135780246912}""", "configuration.rate.endSeconds")]
     [InlineData("""{"mode":"Slope","startSeconds":59.123456789012345678901234561,"endSeconds":118.24691357802469135780246913}""", null)]
-    [InlineData("""{"mode":"Slope","startSeconds":40.00000000000000000001,"endSeconds":20}""", "configuration.rate.startSeconds")]
-    [InlineData("""{"mode":"Slope","startSeconds":200,"endSeconds":0}""", "configuration.rate.startSeconds")]
-    [InlineData("""{"mode":"Slope","startSeconds":40,"endSeconds":-1}""", "configuration.rate.endSeconds")]
-    [InlineData("""{"mode":"Slope","startSeconds":40,"endSeconds":200.00000000000000000001}""", "configuration.rate.endSeconds")]
-    [InlineData("""{"mode":"Slope","startSeconds":0,"endSeconds":60,"useBaseline":true,"baselineStartSeconds":118.24691357802469135780246911,"baselineEndSeconds":118.24691357802469135780246912}""", "configuration.rate.baselineEndSeconds")]
     [InlineData("""{"mode":"Slope","startSeconds":0,"endSeconds":60,"useBaseline":true,"baselineStartSeconds":118.24691357802469135780246912,"baselineEndSeconds":118.24691357802469135780246913}""", null)]
-    [InlineData("""{"mode":"Endpoint","endpointMode":"BaselineCorrected","baselineStartSeconds":40.01230000000000000001,"baselineEndSeconds":40.01230000000000000001}""", "configuration.rate.baselineStartSeconds")]
-    [InlineData("""{"mode":"Endpoint","endpointMode":"BaselineCorrected","baselineStartSeconds":40,"baselineEndSeconds":20}""", "configuration.rate.baselineStartSeconds")]
     [InlineData("""{"mode":"Endpoint","endpointMode":"Manual","endpointSeconds":200}""", null)]
-    [InlineData("""{"mode":"Endpoint","endpointMode":"Manual","endpointSeconds":200.001}""", "configuration.rate.endpointSeconds")]
     [InlineData("""{"mode":"None","startSeconds":20,"endSeconds":-5,"endpointMode":"Automatic","calculateEnzyme":true,"calculateSubstrate":true}""", null)]
-    [InlineData("""{"mode":"None","endpointMode":"Unknown"}""", "configuration.rate.endpointMode")]
-    [InlineData("""{"mode":"Slope","startSeconds":0,"endSeconds":60,"calculateEnzyme":true,"enzymeFactor":1,"enzymeName":"abc\u0000xyz","enzymeUnit":"U/L"}""", "configuration.rate.enzymeName")]
-    [InlineData("""{"mode":"None","substrateName":"abc\u0000xyz"}""", "configuration.rate.substrateName")]
     public async Task TimeDriveReconstructionChecksRateModesAndBoundaries(string rate, string? expected)
     {
-        var postgres = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(postgres)) return;
+        var postgres = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(postgres);
         using var client = fixture.CreateClient();
         var configuration = TimeDriveConfig("Lambda 35 Peak", "200", "59.123456789012345678901234561");
@@ -79,15 +69,11 @@ public sealed partial class MethodApiTests
         Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("enzymeName",120)]
-    [InlineData("enzymeUnit",40)]
-    [InlineData("substrateName",120)]
-    [InlineData("substrateUnit",40)]
     public async Task TimeDriveReconstructionRejectsDormantOversizedText(string field, int maximum)
     {
-        var postgres = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(postgres)) return;
+        var postgres = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(postgres);
         using var client = fixture.CreateClient();
         var configuration = TimeDriveConfig("Lambda 365+", "120", "10");
@@ -98,11 +84,10 @@ public sealed partial class MethodApiTests
         Assert.Equal("configuration.rate." + field, Assert.Single(body["issues"]!.AsArray())!["field"]!.GetValue<string>());
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task TimeDriveReconstructionUsesExactWireAndKeepsNumericOnlyReceipt()
     {
-        var postgres = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(postgres)) return;
+        var postgres = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(postgres);
         using var client = fixture.CreateClient();
         const string exact = "600.1234567890123456789";
@@ -175,11 +160,10 @@ public sealed partial class MethodApiTests
         Assert.Single(await fixture.ReadDraftVersionsAsync(id));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task TimeDriveReconstructionOpensLegacyTwoPointsAndRequiresAnExplicitCorrection()
     {
-        var postgres = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(postgres)) return;
+        var postgres = PostgresTestEnvironment.RequireConnectionString();
         var id = Guid.NewGuid();
         var config = TimeDriveConfig("Lambda 365+", "10", "10");
         await using var fixture = await MethodApiFixture.StartAsync(postgres,

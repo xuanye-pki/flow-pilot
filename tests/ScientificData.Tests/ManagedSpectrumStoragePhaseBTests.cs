@@ -1,6 +1,7 @@
 using FlowPilot.Modules.ScientificData.Contracts.SpFormat;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.ScientificData;
 
@@ -8,15 +9,11 @@ namespace FlowPilot.Tests.ScientificData;
 [Trait("RequiresPostgres", "true")]
 public sealed class ManagedSpectrumStoragePhaseBTests
 {
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PhaseAToPhaseBPublishesImmutableSpArtifactWithLosslessDiscreteWavelengthsAndFrozenCrossMonthPath()
     {
         var endOfNov = new DateTimeOffset(2026, 11, 30, 23, 59, 55, TimeSpan.Zero);
-        using var host = await ManagedStorageTestHost.TryCreateAsync(endOfNov);
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync(endOfNov);
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -107,14 +104,10 @@ public sealed class ManagedSpectrumStoragePhaseBTests
         Assert.Equal(artifact.ContentSha256, replay.Receipt.Artifact.ContentSha256);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task DiskFullOrWriteFailureReturnsNoFalseAckAndPreservesCommittedHistory()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         // First commit chunk 0 cleanly, then inject ENOSPC on chunk 1 write via Seam A IDurableFilePublisher.
         using var baselineSp = host.BuildServiceProvider();

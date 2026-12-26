@@ -13,7 +13,8 @@ import type {
   WavelengthScanMethodRevision,
 } from '../api/methodApi';
 import { createMethodEditorPort } from '../api/methodEditorPort';
-import { createMethodEditorController, scanConfiguration } from '../store/methodEditorStore';
+import { changePeltier, defaultPeltier, peltierTextForSettings } from '../domain/methodTemperature';
+import { createMethodEditorController, scanConfiguration, type ScanMethodDetail } from '../store/methodEditorStore';
 import { createFakeMethodApi } from '../api/methodApiTestHelper';
 import { MethodEditorWorkspace } from './MethodEditorWorkspace';
 
@@ -78,18 +79,19 @@ function makeReadyReadiness() {
 }
 
 function setupWorkspace(options: {
-  initial?: WavelengthScanMethodDetail;
+  initial?: WavelengthScanMethodDetail | ScanMethodDetail;
   onAutoZero?: (req: { instrumentId?: string | null; mode?: string | null; idempotencyKey?: string | null }) => Promise<AutoZeroInstrumentResponse>;
   onStartAcquisition?: () => Promise<AcquisitionRecord>;
+  configureApi?: (api: MethodApiClient) => void;
 } = {}) {
-  let current = structuredClone(options.initial ?? makeDetail());
+  let current: WavelengthScanMethodDetail | ScanMethodDetail = structuredClone(options.initial ?? makeDetail());
   const events: MethodLifecycleEvent[] = [];
 
   const api: MethodApiClient = createFakeMethodApi({
     getCapabilities: vi.fn(async () => capabilities),
     list: vi.fn(async () => []),
     create: vi.fn(),
-    getMethod: vi.fn(async () => structuredClone(current)),
+    getMethod: vi.fn(async () => structuredClone(current) as WavelengthScanMethodDetail),
     saveDraft: vi.fn(async (_id, payload) => {
       current = {
         ...current,
@@ -99,7 +101,7 @@ function setupWorkspace(options: {
         configuration: payload.configuration,
         hasUnpublishedChanges: true,
       };
-      return structuredClone(current);
+      return structuredClone(current) as WavelengthScanMethodDetail;
     }),
     validate: vi.fn(async () => ({
       isValid: true,
@@ -177,10 +179,11 @@ function setupWorkspace(options: {
         createdAtUtc: '2026-12-20T02:00:00Z',
       };
       events.unshift(event);
-      return { method: structuredClone(current), event };
+      return { method: structuredClone(current) as WavelengthScanMethodDetail, event };
     }),
     listLifecycleEvents: vi.fn(async () => structuredClone(events)),
   });
+  options.configureApi?.(api);
 
   const controller = createMethodEditorController(current.methodId, createMethodEditorPort(api));
   const queryClient = new QueryClient();
@@ -265,10 +268,15 @@ describe('MethodEditorWorkspace Step 4 shell', () => {
     const sign = async (buttonName: string, reason: string) => {
       await user.click(screen.getByRole('button', { name: buttonName }));
       const dialog = within(await screen.findByRole('dialog'));
-      await user.type(dialog.getByRole('textbox', { name: /Actor name/i }), 'qa_user');
-      await user.type(dialog.getByRole('textbox', { name: /Reason/i }), reason);
+      await user.click(dialog.getByRole('textbox', { name: /Actor name/i }));
+      await user.paste('qa_user');
+      await user.click(dialog.getByRole('textbox', { name: /Reason/i }));
+      await user.paste(reason);
       await user.click(dialog.getByRole('button', { name: 'Confirm' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(vi.mocked(api.transitionLifecycle).mock.lastCall?.[1]).toMatchObject({
+        actorName: 'qa_user', reason,
+      });
     };
 
     await sign('Lock (ES)', 'Freeze for review');
@@ -441,5 +449,191 @@ describe('MethodEditorWorkspace Step 4 shell', () => {
     expect(alert).toHaveTextContent('op-stale-42');
     expect(alert).toHaveTextContent(/previous instrument or session/i);
     expect(alert).not.toHaveTextContent(/completed/i);
+  });
+
+  it('opens a controlled method read-only while keeping Save as available', async () => {
+    const user = userEvent.setup();
+    const name = 'Approved scan';
+    const { api } = setupWorkspace({
+      initial: makeDetail({ name, lifecycleStatus: 'approved', methodVersion: 2 }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'General' }));
+    expect(screen.getByDisplayValue(name)).toBeDisabled();
+    expect(screen.getByText(/Read-only \(Approved\)/)).toBeVisible();
+    expect(screen.getAllByText('v2').length).toBeGreaterThan(0);
+    for (const label of ['Save draft', 'Undo', 'Redo'])
+      expect(screen.getByRole('button', { name: label })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save As' })).toBeEnabled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+  });
+
+  it('renders Output & Display Options as draft metadata with live precision preview', async () => {
+    const user = userEvent.setup();
+    const saved = makeDetail({ name: 'Output availability QA' });
+    const { api, getCurrent } = setupWorkspace({ initial: saved });
+    const nav = within(await screen.findByRole('navigation', { name: 'Method Sections' }));
+    const section = nav.getByRole('button', { name: /^Output & Options$/u });
+    await user.click(section);
+    expect(section).toHaveAttribute('aria-current', 'page');
+
+    const output = within(screen.getByRole('region', { name: 'Output & Display Options' }));
+    expect(output.queryByText(/not yet consumed by execution or report generation/u)).not.toBeInTheDocument();
+    expect(output.getByText('Report & Archiving')).toBeVisible();
+    expect(output.getByText('Numeric Precision & Interpolation')).toBeVisible();
+    expect(output.getByText('12.3456789 → 12.3457')).toBeVisible();
+
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
+    await user.click(nav.getByRole('button', { name: /^Sample Info/ }));
+    expect(screen.queryByRole('region', { name: 'Output & Display Options' })).not.toBeInTheDocument();
+    await user.click(section);
+    expect(screen.getByRole('region', { name: 'Output & Display Options' })).toBeVisible();
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.saveDraft).not.toHaveBeenCalled();
+    expect(getCurrent()).toEqual(saved);
+  });
+
+  it('passes methodType to EquationTextDialog so Scan equations show Processing (#43)', async () => {
+    const user = userEvent.setup();
+    const base = makeDetail();
+    setupWorkspace({
+      initial: {
+        ...base,
+        methodId: 'eq-1',
+        methodCode: 'M-EQ1',
+        name: '公式链方法',
+        description: null,
+        folderId: null,
+        configuration: {
+          ...base.configuration,
+          processing: {
+            preProcessChain: [{
+              id: 'step-eq-1',
+              type: 'Equation',
+              name: 'Custom Eq',
+              enabled: true,
+              dependsOn: [],
+              parameters: { variableName: 'EqOut' },
+              equation: { kind: 'Formula', text: '1 + 2', operands: [] },
+            }],
+            postProcessChain: [],
+          },
+        },
+      },
+    });
+    const nav = within(await screen.findByRole('navigation', { name: 'Method Sections' }));
+    await user.click(nav.getByRole('button', { name: /^Processing/ }));
+    await user.click(await screen.findByRole('button', { name: 'Expand' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: /Equation Studio/i }));
+    expect(dialog.getByText('Processing')).toBeInTheDocument();
+    expect(dialog.queryByText('Pre-Processing')).not.toBeInTheDocument();
+  });
+
+  it('opens Format Table when locating displayColumn or replicates issues (#19, #45)', async () => {
+    const user = userEvent.setup();
+    const base = makeDetail();
+    setupWorkspace({
+      initial: {
+        ...base,
+        methodId: 'fmt-issue-1',
+        methodCode: 'M-FMT',
+        name: '格式问题方法',
+        description: null,
+        folderId: null,
+        configuration: {
+          ...base.configuration,
+          sampleTemplate: {
+            rows: [],
+            columns: [],
+            replicatesPerSample: 2,
+            display: { columns: [{ columnId: 'factor', precisionMode: 'DecimalPlaces', digits: 2 }] },
+          },
+        },
+      },
+      configureApi: (api) => {
+        vi.mocked(api.validate).mockResolvedValueOnce({
+          isValid: false,
+          expectedPointCount: 201,
+          effectiveLampSwitchWavelengthNm: 340,
+          issues: [
+            {
+              severity: 'error',
+              field: 'configuration.sampleTemplate.display.columns[0].digits',
+              code: 'InvalidDisplayDigits',
+              message: '显示小数位数无效。',
+            },
+            {
+              severity: 'error',
+              field: 'configuration.sampleTemplate.replicatesPerSample',
+              code: 'InvalidReplicates',
+              message: '重复次数无效。',
+            },
+          ],
+        });
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Validate' }));
+
+    const inspector = () => within(screen.getByRole('complementary', { name: 'Method inspector' }));
+    await user.click(await inspector().findByRole('button', { name: /显示小数位数无效/ }));
+    expect(await screen.findByRole('heading', { name: 'Format Table · Samples' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Columns' })).toHaveAttribute('aria-selected', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    const nav = within(screen.getByRole('navigation', { name: 'Method Sections' }));
+    expect(nav.getByRole('button', { name: /^Sample Info/ })).toHaveAttribute('aria-current', 'page');
+    await user.click(inspector().getByRole('tab', { name: /^Issues \(/ }));
+    await user.click(await inspector().findByRole('button', { name: /重复次数无效/ }));
+    expect(await screen.findByRole('heading', { name: 'Format Table · Samples' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Table settings' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('allows switching accessory panes to inspect an archived method while keeping controls disabled', async () => {
+    const user = userEvent.setup();
+    const model = 'Lambda 365+';
+    const accessories = changePeltier({}, { ...defaultPeltier('PTCK'), enabled: true, targetTemperatureC: -4 },
+      { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] }, [5, 8]);
+    const referenceAcquisition = {
+      startWavelengthNm: 200, endWavelengthNm: 400, intervalNm: 1, speedNmPerMin: 480,
+      measurementMode: 'Absorbance', slitBandwidthNm: 2, uvLampEnabled: true, visibleLampEnabled: true,
+      lampSwitchWavelengthNm: 340,
+    };
+    const archivedRoutine: ScanMethodDetail = {
+      methodId: 'archived-routine', methodCode: 'M-ARCR', name: '已归档附件方法', description: null,
+      methodType: 'Scan', acquisitionType: null, draftVersion: 1, hasUnpublishedChanges: false,
+      effectiveLampSwitchWavelengthNm: null, latestPublishedRevision: null, revisions: [],
+      archivedAtUtc: '2026-12-20T01:00:00Z',
+      createdAtUtc: '2026-12-20T01:00:00Z', updatedAtUtc: '2026-12-20T01:00:00Z',
+      peltierDecimalText: peltierTextForSettings(accessories.peltier),
+      configuration: {
+        methodType: 'Scan', schemaVersion: 1, instrumentModel: model, referenceAcquisition,
+        accessories,
+      },
+    };
+    setupWorkspace({
+      initial: archivedRoutine,
+      configureApi: (api) => {
+        api.getReferenceScanProfile = vi.fn(async () => ({
+          targetModel: model, defaults: referenceAcquisition, speeds: [], slits: [2],
+          minLampSwitchWavelengthNm: 280, maxLampSwitchWavelengthNm: 450, linearCellChangerSlotCounts: [8],
+          referenceTemperature: { controllerKind: 'PTCK', linkedCellChangerSlotCounts: [1, 6] },
+        }));
+      },
+    });
+    const nav = within(await screen.findByRole('navigation', { name: 'Method Sections' }));
+    await user.click(nav.getByRole('button', { name: /^Accessories/ }));
+
+    const accessoryMenu = within(screen.getByRole('group', { name: 'Accessory selection' }));
+    const routineTab = accessoryMenu.getByRole('button', { name: /Peltier/i });
+    const cellChangerTab = accessoryMenu.getByRole('button', { name: /Cell Changer/i });
+    expect(routineTab).toBeEnabled();
+    expect(cellChangerTab).toBeEnabled();
+    expect(cellChangerTab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('switch', { name: 'Enable Cell Changer' })).toBeDisabled();
+
+    await user.click(routineTab);
+    expect(routineTab).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: 'Target Temperature' })).toBeDisabled();
   });
 });

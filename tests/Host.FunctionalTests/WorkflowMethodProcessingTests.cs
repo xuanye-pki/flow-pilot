@@ -27,24 +27,18 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 [Trait("RequiresPostgres", "true")]
 public sealed class WorkflowMethodProcessingTests
 {
     private const string MethodsUrl = "/api/methods";
     private const string WorkflowUrl = "/api/workflows/chianti";
 
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES")))
-                Skip = "FLOWPILOT_TEST_POSTGRES is required.";
-        }
-    }
 
     [PostgresRequiredFact]
     public async Task WorkflowSupportsDefaultAndExplicitCrossModelProcessingSourcesArchiveGuardsAndRejectsIncompatibleInput()

@@ -9,6 +9,7 @@ using FlowPilot.Integrations.PhoenixProtocol;
 using FlowPilot.InstrumentSimulator.Configuration;
 using FlowPilot.InstrumentSimulator.Faults;
 using FlowPilot.InstrumentSimulator.Phoenix;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.DeviceHost;
 
@@ -20,8 +21,7 @@ public sealed class DeviceHostFaultGatesAndCliTests : IAsyncLifetime
 
     public DeviceHostFaultGatesAndCliTests()
     {
-        _tempDir = Path.Combine(Path.GetTempPath(), $"fp-s1-06-dh-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_tempDir);
+        _tempDir = ShortTempDirectory.Create("fp-dh");
     }
 
     public Task InitializeAsync() => Task.CompletedTask;

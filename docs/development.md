@@ -6,7 +6,7 @@ S1 starts a single Phoenix wavelength Passive Scan. DeviceHost preserves command
 
 - .NET SDK 10.0.300 (see [global.json](../global.json)).
 - Node.js 24 and pnpm 11.5.0.
-- Python 3.10+ for the existing wine-analysis fixture check.
+- Python 3.10+ for the PostgreSQL acceptance scripts.
 - PostgreSQL for S1 persistence; Docker with Compose can provide a local development instance.
 - Linux or Windows for Server/DeviceHost single-instance locking. Checked-in host configuration uses Windows paths and local UDS.
 - Windows PowerShell 5.1+ or PowerShell 7 for the development launcher, or VS Code with the C# extension for the debug launch configurations.
@@ -274,6 +274,23 @@ result also opens its trace directly. Neither entry displays formal result value
 
 Run individual checks from the repository root after [restoring dependencies](#restore-dependencies).
 
+Start with the smallest relevant command. Expand to the module after integration.
+
+- For a known rule use `pnpm --dir web/flow-pilot-web test numberDraft.test.ts` first. For a logic change use `pnpm --dir web/flow-pilot-web test:logic:related src/features/methods/processing/equationSpectrumCsv.ts`. Use `test:related` to include dependent components. Shared utilities can pull in entire workspaces. Static import selection can miss dynamic imports, global setup and configuration changes. Run the affected project or the full suite for these.
+- Run `pnpm --dir web/flow-pilot-web test --project logic` for Node tests or `pnpm --dir web/flow-pilot-web test src/features/methods` for the whole methods module including components.
+- For .NET use `dotnet test tests/Methods.Tests --no-restore --filter FullyQualifiedName~Scan` then remove the name filter for the module. For projects with database tests keep `--filter 'RequiresPostgres!=true'` locally and run the isolated PostgreSQL lane separately.
+### Intermittent test failures
+
+- [Run 51917128548](https://github.com/xuanye-pki/flow-pilot/actions/runs/51917128548) failed the abandoned Windows mutex assertion in `HostRuntimeLockTests.WindowsLockRejectsContentionAndDetectsAbandonedMutexTakeover`. Runs 51917643338, 51922072690 and 51922448632 passed. Check the TRX for the exact assertion, then run `dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore -m:1 --filter "FullyQualifiedName~HostRuntimeLockTests"` on Windows. Compare isolated and concurrent runs. The test uses a unique mutex name and a worker thread that exits while holding it.
+- On Windows under high load, the third `test:related` run for `processingChains.ts` timed out in three tests across two files after two 495-test passes. Record CPU load and the failing files. Repeat `pnpm --dir web/flow-pilot-web test:related src/features/methods/processing/processingChains.ts` with other builds stopped. Use `test:logic:related` for pure rule iteration and retain the full regression check.
+
+### CI test lanes
+
+- The Windows backend builds once and runs up to three test projects concurrently. Each project must produce passing TRX with zero skips.
+- Managed spectra tests use a fixed `scientific_data` schema. Initialization checks `scientific_data.artifacts` and reuses an existing schema. Each shard has its own disposable database and keeps `[Collection("Postgres")]`. Host xUnit enables parallel test collections. Isolated classes use separate collections, while the Postgres collection disables parallel execution.
+
+- Before merge require all [Validation jobs](../.github/workflows/validation.yml): `web-test`, `web-build`, `desktop`, `backend`, `postgres-exclusive`, `postgres-parallel`, and `linux-reconnect`. Windows runs desktop Go tests and regular .NET tests (`RequiresPostgres!=true`) including native Windows file publication. Linux runs web tests and web build in parallel, Python checks, the sharded `RequiresPostgres=true` lanes (`postgres-exclusive` for startup smoke plus schema-resetting/multi-process/simulator fixtures; `postgres-parallel` for `wfrun_a`, `wfrun_b`, `isolated`, and `scidata` in parallel on dedicated databases), and `linux-reconnect` (three `PlatformSensitive=true` socket teardown/exclusive login checks). All .NET CI jobs upload TRX artifacts (`if: always()`). Neither .NET lane alone constitutes full regression.
+
 | Scope | Command |
 | --- | --- |
 | Build all .NET projects | `dotnet build FlowPilot.sln --no-restore` |
@@ -282,10 +299,10 @@ Run individual checks from the repository root after [restoring dependencies](#r
 | PostgreSQL/S1 acceptance with simulated instruments | `bash scripts/check-postgres.sh` |
 | Frontend types | `pnpm --dir web/flow-pilot-web check` |
 | Frontend types and production build | `pnpm --dir web/flow-pilot-web build` |
-| Synthetic wine-analysis fixtures | `python3 tests/fixtures/wine-analysis/verify.py` |
+| Windows desktop | `go -C web/flow-pilot-web/desktop test -count=1 ./...` |
 
-The regular lane builds .NET, runs .NET and Vitest tests, checks and builds the
-web client, and compares the synthetic wine-analysis fixtures. It deliberately
+The regular lane builds .NET, runs .NET and Vitest tests, and checks and builds
+the web client. It deliberately
 unsets the test database configuration and excludes tests marked
 `RequiresPostgres=true` instead of counting their early returns as passes.
 Mark new tests that require a live database with the same trait.
@@ -297,16 +314,22 @@ any development Server and DeviceHost: the actual startup tests take the same
 machine-wide mutexes as the running application.
 
 ```sh
+# Default local run executes 2 stages: Exclusive serially first, then wfrun_a/wfrun_b/isolated/scidata in parallel.
 bash scripts/check-postgres.sh
+
+# Run a single lane (used by CI sharding) or retain TRX in a specific directory for analysis:
+FLOWPILOT_TEST_RESULTS_DIR=/tmp/fp-trx bash scripts/check-postgres.sh --lane exclusive
+FLOWPILOT_TEST_RESULTS_DIR=/tmp/fp-trx bash scripts/check-postgres.sh --lane parallel
+python3 scripts/summarize_trx.py /tmp/fp-trx
 ```
 
 Do **not** supply a connection string, development database, or DeviceHost binary.
-The lane prints and retains its temporary TRX results directory. It starts a separate Compose project using the existing PostgreSQL service
+The lane prints and retains its TRX results directory (defaulting to a temporary directory unless `FLOWPILOT_TEST_RESULTS_DIR` is set). `scripts/summarize_trx.py` prints per-class counts, cumulative durations, and the slowest 30 tests from any TRX directory. The script starts a separate Compose project using the existing PostgreSQL service
 definition. Its volume, database, role, password and loopback port are separate
 from the persistent development database. It verifies the disposable identity
 inside the database container and then from the .NET test process, before tests run
 that reset schemas. On exit it removes only that project's resources.
-Acceptance requires passing TRX results for the migration, startup, workflow
+Acceptance requires passing TRX results with zero skipped or duplicate tests across the required groups for the migration, startup, workflow
 publication and simulator, DeviceHost recovery, and managed spectrum storage
 coverage markers. Missing or skipped markers fail the lane.
 
@@ -317,11 +340,9 @@ durability, or production readiness.
 
 ### Form controls
 
-Run `pnpm --dir web/flow-pilot-web storybook` and open [Storybook](http://127.0.0.1:6006). The gallery includes field states, Light/Dark and Standard/Compact. The new-method stories use an in-page demonstration registry and draft editor.
+Storybook has been removed; perform visual acceptance in the full workbench. Start the stack with `.\scripts\start-develop-host.ps1` (or `pnpm --dir web/flow-pilot-web dev` for frontend-only checks) and open <http://127.0.0.1:5273>. In the top-right workbench toolbar, toggle **Standard/Compact** density (`Standard density` / `Compact density`) and **Light/Dark** theme (`Switch to dark theme` / `Switch to light theme`). Record the viewport size, theme, density, data state, and screenshots.
 
 The reusable entry points are [form layout](../web/flow-pilot-web/src/shared/ui/forms/index.ts), [inputs](../web/flow-pilot-web/src/shared/ui/inputs/index.ts), [React Hook Form adapters](../web/flow-pilot-web/src/shared/ui/form-adapters/rhf/index.ts), and [scientific controls](../web/flow-pilot-web/src/shared/scientific-ui/index.ts). Keep numeric drafts as strings through UI validation. At the API boundary, convert according to the target contract. Provide a conversion function for the allowed unit set when consumers can change units.
-
-Run `pnpm --dir web/flow-pilot-web storybook:build` to generate the static site in `web/flow-pilot-web/artifacts/storybook`.
 
 For physical-device and target-platform acceptance, use the [DP-01 acquisition acceptance criteria](architecture/04-verification-and-release.md#dp-01-独立采集现场门禁). Record applicable evidence in the [MVP acceptance checklist](product/mvp-quick-checklist.md).
 

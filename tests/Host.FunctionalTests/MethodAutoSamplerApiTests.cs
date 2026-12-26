@@ -2,20 +2,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodAutoSamplerApiTests : MethodApiTestBase
 {
     private const string SamplerPath = "configuration.accessories.legacyAutoSampler";
     private const string RowSamplerPath = "configuration.sampleTemplate.rows[0].autoSampler";
-
-    private static JsonObject SamplerSettings() => new()
-    {
-        ["enabled"] = true, ["model"] = "S23", ["trayPositions"] = 96, ["autozeroPosition"] = 1,
-        ["probeDepthMm"] = 152m, ["flush"] = false, ["fillSeconds"] = 0m, ["purgeSeconds"] = 9999m,
-        ["delaySeconds"] = 2m, ["description"] = "offline fixture",
-    };
 
     private static JsonObject SampleSamplerRow(string name, JsonObject sampler) => new()
     {
@@ -38,11 +34,10 @@ public sealed partial class MethodApiTests
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!["issues"]!.AsArray().Select(i => i!["field"]!.GetValue<string>()).ToArray();
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task AutoSamplerReferenceMatrixRejectsUnknownTrayAndReservedPositionsAndCannotPublish()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
 
@@ -119,11 +114,10 @@ public sealed partial class MethodApiTests
         Assert.Null((await publish.Content.ReadFromJsonAsync<JsonObject>())!["parameters"]);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task AutoSamplerDraftKeepsExactMappingAndDormantValuesAfterRestart()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var settings = SamplerSettings();

@@ -9,6 +9,31 @@ namespace FlowPilot.InstrumentSimulator.Tests;
 
 public sealed class FaultInjectionTests
 {
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(2, 1)]
+    [InlineData(2, 2)]
+    public async Task CommandFaultAppliesOnlyAfterSkippedMatchesAndUntilExhausted(int skipMatches, int remainingCount)
+    {
+        await using var instrument = new PhoenixVirtualInstrument(new PhoenixInstrumentOptions());
+        instrument.Start();
+        await using var client = new PhoenixTestClient();
+        await client.ConnectAsync(instrument.Port);
+
+        var rule = new CommandFaultRule(OverrideResponse: PhoenixResponseType.CommandNotExecuted, RemainingCount: remainingCount);
+        instrument.Faults.InjectCommandFault(PhoenixCommandIds.Ping, skipMatches == 0 ? rule : rule with { SkipMatches = skipMatches });
+
+        for (var index = 0; index <= skipMatches + remainingCount; index++)
+        {
+            var (_, response) = await client.SendAndReadSingleAsync(PhoenixCommandIds.Ping, timeout: TimeSpan.FromSeconds(2));
+            Assert.NotNull(response);
+            var expected = index >= skipMatches && index < skipMatches + remainingCount
+                ? PhoenixResponseType.CommandNotExecuted
+                : PhoenixResponseType.Success;
+            Assert.Equal(expected, response.ResponseType);
+        }
+    }
+
     [Fact]
     public async Task Primitive1_FrameAndAckInterference_SupportsNackDropAckAndCorruptCrc()
     {

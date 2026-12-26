@@ -4,18 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodScanningQuantApiTests : MethodApiTestBase
 {
-    private static object QuantConfig(decimal start = 200, decimal end = 400, decimal interval = 1,
-        decimal speed = 480, decimal analytical = 255, object? quant = null)
-    {
-        var type = new { methodType = "ScanningQuant", schemaVersion = 1, instrumentModel = "Lambda 365+" };
-        var acquisition = new { startWavelengthNm = start, endWavelengthNm = end, intervalNm = interval, speedNmPerMin = speed };
-        return quant is null
-            ? new { type.methodType, type.schemaVersion, type.instrumentModel, acquisition, analyticalWavelengthNm = analytical }
-            : new { type.methodType, type.schemaVersion, type.instrumentModel, acquisition, analyticalWavelengthNm = analytical, quant };
-    }
-
     [FolderDeleteAcceptanceFact]
     public async Task ScanningQuantSeparatesAcquisitionAndTypedAnalysisAndKeepsValidBoundaryInputs()
     {

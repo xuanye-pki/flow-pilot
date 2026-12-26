@@ -1,6 +1,7 @@
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Modules.ScientificData.Infrastructure.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.ScientificData;
 
@@ -47,14 +48,10 @@ public sealed class ManagedSpectrumStoragePhaseCTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CleanupRefusesBeforeGateClosedOrWhileRawDataRetentionObligationRemains()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -102,14 +99,10 @@ public sealed class ManagedSpectrumStoragePhaseCTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task CloseFailedAllowsStagingCleanupAndRejectsLatePublish()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         using var sp = host.BuildServiceProvider();
         var storage = sp.GetRequiredService<IManagedSpectrumStorage>();
@@ -141,14 +134,10 @@ public sealed class ManagedSpectrumStoragePhaseCTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PublishedFileWithUnknownDbCommitEntersReconciliationAndIsNeverDeletedAsOrphan()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var commitId = Guid.NewGuid();
         var opId = Guid.NewGuid();
@@ -196,14 +185,10 @@ public sealed class ManagedSpectrumStoragePhaseCTests
     }
 
     [Trait("RequiresPostgres", "true")]
-    [Fact]
+    [PostgresRequiredFact]
     public async Task UnverifiedWindowsPublisherUsesDatabaseStagingFallbackAndBlocksFormalPublishUntilProbePasses()
     {
-        using var host = await ManagedStorageTestHost.TryCreateAsync();
-        if (host is null)
-        {
-            return;
-        }
+        using var host = await ManagedStorageTestHost.CreateAsync();
 
         var simulatedWinPublisher = new SimulatedWindowsFallbackPublisher();
         using var sp = host.BuildServiceProvider(publisher: simulatedWinPublisher);

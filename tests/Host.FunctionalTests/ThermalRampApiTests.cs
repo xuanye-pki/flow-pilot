@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class ThermalRampApiTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task ThermalRampRetainsStableIdentityOrderAndUnitsAfterReopenAndCannotPublish()

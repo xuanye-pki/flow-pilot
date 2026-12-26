@@ -428,22 +428,24 @@ public sealed class HostExecutionEligibilityTests : IAsyncDisposable
                 PollInterval = TimeSpan.FromMilliseconds(15),
             }))
         {
+            // Hold sampling after two points while the host continues polling.
             var barrier = faults.ArmPassiveScanBarrier(pauseAtPointIndex: 2);
+            faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, SkipMatches: 2));
             var scan1 = await session1.DispatchPassiveScanAsync(new PassiveScanDispatchCommand(
                 "op-hist-unk", "cmd-hist-unk", "PassiveScan", "v1", digest,
                 session1.Journal.HostGeneration, 300, 310, 1, PhoenixScanSpeed.Speed480));
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await barrier.WaitUntilReachedAsync(cts.Token);
-
-            faults.InjectCommandFault(PhoenixCommandIds.ScanPassiveRead, new CommandFaultRule(DropSilently: true, RemainingCount: 1));
-            barrier.Release();
-            await scan1.CompletionTask!;
+            try
+            {
+                await scan1.CompletionTask!;
+            }
+            finally
+            {
+                barrier.Release();
+            }
 
             var batch = await session1.Spool.FetchSpoolChunksAsync("op-hist-unk", "primary", 0, 64, 1024 * 1024);
-            if (batch.Chunks.Count > 0)
-            {
-                await session1.Spool.AckSpoolRangeAsync("op-hist-unk", "primary", 0, batch.Chunks[^1].ChunkIndex);
-            }
+            Assert.NotEmpty(batch.Chunks);
+            await session1.Spool.AckSpoolRangeAsync("op-hist-unk", "primary", 0, batch.Chunks[^1].ChunkIndex);
 
             await session1.ApplyServerGateUpdateAsync(
                 allowed: true,

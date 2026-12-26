@@ -6,7 +6,9 @@ using FlowPilot.Modules.Methods.Contracts;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodLibraryFavoritesApiTests : MethodApiTestBase
 {
     [FolderDeleteAcceptanceFact]
     public async Task LibrarySubtreeFiltersBeforePagingAndSearchesMetadataOnlyWhenRequested()

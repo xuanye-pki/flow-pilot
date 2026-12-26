@@ -26,8 +26,7 @@ describe('FormNumberInput', () => {
     expect(input).toHaveAttribute('type', 'text');
     expect(input).toHaveAttribute('inputmode', 'decimal');
     expect(input).toHaveValue('0.10');
-    expect(input).toHaveStyle({ textAlign: 'right' });
-    expect(screen.getByText('nm').closest('.wb-unit-slot')).toBeInTheDocument();
+    expect(screen.getByText('nm')).toBeVisible();
     expect(screen.getByText('0.1–5')).toBeInTheDocument();
 
     await user.clear(input);

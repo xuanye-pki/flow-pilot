@@ -2,17 +2,18 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodSampleTableDisplayApiTests : MethodApiTestBase
 {
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SampleTableDisplayRoundTripsWithoutChangingRawRowsOrProcessingIdentity()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
-
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var number = Guid.NewGuid();
@@ -90,14 +91,12 @@ public sealed partial class MethodApiTests
         Assert.Equal(2, after["draftVersion"]!.GetValue<int>());
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("WavelengthProgram", """{"wavelengths":[{"id":"256cd25f-691e-46f0-a445-d811f32aac94","wavelengthNm":320.15}]}""")]
     [InlineData("ThermalDenaturation", """{"wavelengthNm":260.125,"ramp":[{"id":"256cd25f-691e-46f0-a445-d811f32aac94","startTemperatureC":25,"targetTemperatureC":45,"rampRateCPerMin":2,"intervalTemperatureC":1,"toleranceTemperatureC":0.1,"waitSeconds":0,"holdSeconds":0,"cycles":1}]}""")]
     public async Task SampleTableDisplayValidatesHiddenFactorInEligibleOfflineDrafts(string type, string fields)
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
-
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var configuration = JsonNode.Parse(fields)!.AsObject();
@@ -114,12 +113,10 @@ public sealed partial class MethodApiTests
         Assert.Empty((await client.GetFromJsonAsync<JsonArray>(MethodsUrl))!);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SampleTableDisplayRejectsIncompatibleIdentifiersMandatoryColumnsAndPrecision()
     {
-        var connection = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connection)) return;
-
+        var connection = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connection);
         using var client = fixture.CreateClient();
         var wavelength = Guid.NewGuid();

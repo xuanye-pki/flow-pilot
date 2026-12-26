@@ -38,7 +38,8 @@ public sealed record CommandFaultRule(
     bool DropSilently = false,
     bool DisconnectAfterAck = false,
     int RemainingCount = 1,
-    byte[]? OverridePayload = null);
+    byte[]? OverridePayload = null,
+    int SkipMatches = 0);
 
 public sealed record AutoSamplerFaultRule(
     string? ErrorResponse = null,
@@ -106,6 +107,7 @@ public sealed class SimulatorFaultController
     public void InjectCommandFault(PhoenixCommandId commandId, CommandFaultRule rule)
     {
         ArgumentNullException.ThrowIfNull(rule);
+        ArgumentOutOfRangeException.ThrowIfNegative(rule.SkipMatches);
         _commandRules[commandId] = rule;
     }
 
@@ -189,6 +191,12 @@ public sealed class SimulatorFaultController
 
         if (!_commandRules.TryGetValue(commandId, out var rule))
         {
+            return null;
+        }
+
+        if (rule.SkipMatches > 0)
+        {
+            _commandRules[commandId] = rule with { SkipMatches = rule.SkipMatches - 1 };
             return null;
         }
 

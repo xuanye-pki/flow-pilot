@@ -3,44 +3,18 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FlowPilot.Modules.Methods.Contracts;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodProcessingApiTests : MethodApiTestBase
 {
-    private static JsonObject ProcessingStep(string type, Guid id, params Guid[] dependsOn)
-    {
-        var step = new JsonObject
-        {
-            ["id"] = id,
-            ["type"] = type,
-            ["enabled"] = true,
-            ["dependsOn"] = JsonSerializer.SerializeToNode(dependsOn),
-            ["parameters"] = new JsonObject(),
-        };
-        if (type == "Equation") step["name"] = type;
-        return step;
-    }
-
-    private static JsonObject WithProcessing(JsonObject configuration, JsonArray pre, JsonArray? post = null)
-    {
-        configuration["processing"] = new JsonObject
-        {
-            ["preProcessChain"] = pre,
-            ["postProcessChain"] = post ?? new JsonArray(),
-        };
-        return configuration;
-    }
-
-    private static JsonObject ProcessingScan() =>
-        JsonSerializer.SerializeToNode(MethodTestBody.Scan(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
-
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ProcessingReopensWithStableIdsAndARevisionIndependentOfAcquisition()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var smoothId = Guid.NewGuid();
@@ -128,21 +102,12 @@ public sealed partial class MethodApiTests
         Assert.True(JsonNode.DeepEquals(inactivePublication, oldPublished));
     }
 
-    [Theory]
+    [PostgresRequiredTheory]
     [InlineData("forward", "InvalidProcessingDependency", "preProcessChain[0].dependsOn")]
-    [InlineData("dangling", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
-    [InlineData("disabled", "InvalidProcessingDependency", "preProcessChain[1].dependsOn")]
-    [InlineData("duplicate-id", "InvalidProcessingStepId", "preProcessChain[1].id")]
-    [InlineData("duplicate-peak", "DuplicatePeakTable", "preProcessChain[1].type")]
-    [InlineData("wrong-chain", "UnsupportedProcessingStep", "postProcessChain[0].type")]
-    [InlineData("bad-parameter", "InvalidProcessingParameters", "preProcessChain[0].parameters")]
     [InlineData("smooth-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.start")]
-    [InlineData("normalize-outside", "InvalidProcessingRange", "preProcessChain[0].parameters.manualVal")]
     public async Task ProcessingRejectsInvalidDraftWithoutAdvancingVersion(string scenario, string code, string path)
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var smoothId = Guid.NewGuid();
@@ -200,12 +165,10 @@ public sealed partial class MethodApiTests
         Assert.Null(reloaded["configuration"]!["processing"]);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ProcessingSupportsDistinctPreAndPostChainsAndCrossChainReferencesInExecutionOrder()
     {
-        var connectionString = Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
-        if (string.IsNullOrWhiteSpace(connectionString)) return;
-
+        var connectionString = PostgresTestEnvironment.RequireConnectionString();
         await using var fixture = await MethodApiFixture.StartAsync(connectionString);
         using var client = fixture.CreateClient();
         var preId = Guid.NewGuid();

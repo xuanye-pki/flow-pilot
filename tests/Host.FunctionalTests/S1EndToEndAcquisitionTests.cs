@@ -32,10 +32,12 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Xunit.Abstractions;
+using FlowPilot.Tests.Support;
 
 namespace FlowPilot.Tests.Host;
 
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 [Trait("RequiresPostgres", "true")]
 public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyncLifetime
 {
@@ -328,13 +330,6 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         };
     }
 
-    private sealed class PostgresRequiredFactAttribute : FactAttribute
-    {
-        public PostgresRequiredFactAttribute()
-        {
-            Skip = string.IsNullOrWhiteSpace(GetPostgresConnectionString()) ? "FLOWPILOT_TEST_POSTGRES is required." : null;
-        }
-    }
 
     [PostgresRequiredFact]
     public async Task InstrumentRegistrationPersistsAndLegacyRegistrationCanBeCompletedInPlace()
@@ -764,15 +759,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.NotEmpty(spectrum);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task EndToEndPassiveScanCompletesViaHttpApiAndPreservesDiscreteWavelengthsInJsonAndSpArtifact()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var harness = await StartFullStackAsync(connStr);
 
         // 1. Check GET /api/system/status reports open gate and split readiness.
@@ -877,15 +867,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(0u, hostQuery.UnackedChunkCount);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ActiveStopMidScanPreservesPartialSpectrumAndSettlesAsInterrupted()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var harness = await StartFullStackAsync(connStr);
 
         // Pause simulator at point index 25 so we can deterministically issue POST /api/acquisitions/{id}/stop mid-scan.
@@ -936,15 +921,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT01_DroppedWakeupSignalIsRediscoveredByPeriodicTimerWithoutDuplicateScanAndMeasuresLatencyUnderLoad()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // Seam A: deterministically drop ALL in-memory wakeup signals!
         var droppingDispatcher = new DroppingSignalDispatcher();
         var rescanInterval = TimeSpan.FromMilliseconds(400);
@@ -1043,12 +1023,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.True(maxRediscoveryLatency < TimeSpan.FromSeconds(5), $"Rediscovery latency too high: {maxRediscoveryLatency}");
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task SpectrumHandoffRecoversWithNoWakeupsOrOperatorConfirmation()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr)) return;
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var droppingDispatcher = new DroppingSignalDispatcher();
         var harness = await StartFullStackAsync(connStr, rescanInterval: TimeSpan.FromMilliseconds(400),
             customSignalDispatcher: droppingDispatcher);
@@ -1108,15 +1086,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(1, harness.Faults.ObservedPassiveScanCommands);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT04_StaleVersionAndStaleEpochControlCommitsAndLateReceiptsAreRejectedWhilePreservingEvidence()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var harness = await StartFullStackAsync(connStr, connectDeviceHost: false);
         await harness.InstrumentRuntime.UpdateGateStateAsync(
             "inst-phoenix-1",
@@ -1192,15 +1165,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal("Credible natural completion", persisted.StatusDetail);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task FT07_ConcurrentAcquisitionRequestsAndGateCloseRaceSerializeCleanlyWithAtMostOneArmedScan()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         // Disable background worker so Armed operations stay Armed while we inspect serialization invariants.
         var harness = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
 
@@ -1273,15 +1241,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         Assert.Equal(HttpStatusCode.Conflict, afterClose.StatusCode);
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task PreSecurityTechnicalConfirmationClearsRecoveryGateRejectsStaleVersionAndNeverBypassesUnknown()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var harness = await StartFullStackAsync(connStr, enableBackgroundWorker: false);
 
         // Put gate into BlockedOperatorConfirmation (simulating post-reconciliation recovery state).
@@ -1466,15 +1429,10 @@ public sealed class S1EndToEndAcquisitionTests(ITestOutputHelper output) : IAsyn
         }, TimeSpan.FromSeconds(5));
     }
 
-    [Fact]
+    [PostgresRequiredFact]
     public async Task ExtremeStepIntervalReturnsBadRequestAndNonFiniteSpectrumSerializesAsNullWithoutHttp500()
     {
-        var connStr = GetPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return;
-        }
-
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
         var harness = await StartFullStackAsync(connStr);
 
         // 1. Extreme tiny step size (190 -> 1100 nm, step 1e-9) MUST be rejected with 400 Bad Request, never overflow!

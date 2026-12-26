@@ -255,6 +255,7 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    [Trait("PlatformSensitive", "true")]
     public async Task Cli_ExecutesAllWindows_AgainstLambda35PeakRealHardwareProfile_AndPasses()
     {
         var options = new PhoenixInstrumentOptions

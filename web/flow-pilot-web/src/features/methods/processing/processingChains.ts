@@ -1,5 +1,6 @@
 import { compareNumberDrafts, parseNumberDraft } from '../../../shared/ui/inputs/numberDraft';
 import type { MethodProcessingConfigurationSchema, MethodProcessingStepSchema } from '../api/methodContractTypes';
+import type { TimeUnit } from '../domain/timeDriveDraft';
 
 export type ProcessingConfiguration = MethodProcessingConfigurationSchema;
 export type ProcessingStep = MethodProcessingStepSchema;
@@ -27,6 +28,11 @@ export function processingSections(methodType: string): ChainSpec[] {
     default:
       return [];
   }
+}
+
+export function processingChainLabel(methodType: string | undefined, chain: ChainKey): string {
+  return (methodType ? processingSections(methodType).find(({ key }) => key === chain)?.label : undefined)
+    ?? (chain === 'preProcessChain' ? 'Pre-Processing' : 'Post-Processing');
 }
 
 export type StepGroup = 'Spectral Transforms' | 'Extraction & Calculation';
@@ -285,6 +291,112 @@ export function newProcessingStep(
     parameters: values,
     ...(source?.equation ? { equation: source.equation } : {}),
   };
+}
+
+export const timeAxisUnits = ['s', 'min', 'h'] as const;
+export const scanWavelengthUnits = ['nm', 'cm-1', 'um', 'A'] as const;
+export const convertXIntervals: Record<string, string> = {
+  'cm-1': '100', um: '0.001', nm: '1', A: '10', h: '0.001', min: '0.1', s: '10',
+};
+
+function timeConvertXDefaults(base: TimeUnit | undefined, preceding: readonly ProcessingStep[]) {
+  let current = base;
+  for (const step of preceding) {
+    if (!current) break;
+    if (step.enabled && step.type === 'ConvertX')
+      current = timeAxisUnits.find((unit) => unit === step.parameters.unit);
+  }
+  if (!current) return { unit: '', delta: '' };
+  const unit = current === 's' ? 'min' : 'h';
+  return { unit, delta: convertXIntervals[unit] };
+}
+
+function scanConvertXTarget(preceding: readonly ProcessingStep[]) {
+  let current: typeof scanWavelengthUnits[number] = 'nm';
+  const seen = new Set<string>();
+  const enabled = new Set<string>();
+  for (const step of preceding) {
+    if (seen.has(step.id)) return;
+    seen.add(step.id);
+    if (!step.enabled) continue;
+    if (new Set(step.dependsOn).size !== step.dependsOn.length
+      || step.dependsOn.some((id) => !enabled.has(id))) return;
+    enabled.add(step.id);
+    switch (step.type) {
+      case 'ConvertX': {
+        const { unit, delta } = step.parameters;
+        const target = scanWavelengthUnits.find((option) => option === unit);
+        if (!target || Object.keys(step.parameters).length !== 2 || !delta || delta.length > 100
+          || delta !== delta.trim()
+          || parseNumberDraft(delta, { allowScientificNotation: true, min: 0.0001, max: 10000 }).status !== 'valid') return;
+        current = target;
+        break;
+      }
+      case 'ConvertY':
+        if (Object.keys(step.parameters).length !== 1
+          || (step.parameters.unit !== 'A' && step.parameters.unit !== '%T')) return;
+        break;
+      default:
+        return;
+    }
+  }
+  return current !== 'nm' ? 'nm' : undefined;
+}
+
+function scanConvertYTarget(initial: 'A' | '%T' | undefined, preceding: readonly ProcessingStep[]) {
+  if (!initial) return;
+  let ordinate = initial;
+  const enabled = new Set<string>();
+  for (const step of preceding) {
+    if (!step.enabled) continue;
+    if (step.dependsOn.some((id) => !enabled.has(id))) return;
+    enabled.add(step.id);
+    switch (step.type) {
+      case 'ConvertY':
+        if (step.parameters.unit !== 'A' && step.parameters.unit !== '%T') return;
+        ordinate = step.parameters.unit;
+        break;
+      case 'ConvertX':
+        if (!scanWavelengthUnits.some((unit) => unit === step.parameters.unit)) return;
+        break;
+      case 'Smooth':
+      case 'Interpolate':
+      case 'PeakTable':
+        break;
+      default:
+        return;
+    }
+  }
+  return ordinate === '%T' ? 'A' : undefined;
+}
+
+interface InsertionContext {
+  methodType: string;
+  chain: ChainKey;
+  range?: ProcessingAxisRange;
+  timeAxisUnit?: TimeUnit;
+  scanOrdinate?: 'A' | '%T';
+}
+
+export function newStepAtPosition(
+  type: StepType,
+  allSteps: ProcessingStep[],
+  preceding: ProcessingStep[],
+  { methodType, chain, range, timeAxisUnit, scanOrdinate }: InsertionContext,
+  source?: ProcessingStep,
+): ProcessingStep {
+  const added = newProcessingStep(type, allSteps, source, source ? undefined : processingInputRange(range, preceding));
+  if (methodType === 'TimeDrive' && type === 'ConvertX' && !source)
+    added.parameters = timeConvertXDefaults(timeAxisUnit, preceding);
+  if (methodType === 'Scan' && chain === 'preProcessChain' && type === 'ConvertX' && !source) {
+    const target = scanConvertXTarget(preceding);
+    if (target) added.parameters = { unit: target, delta: convertXIntervals[target] };
+  }
+  if (methodType === 'Scan' && chain === 'preProcessChain' && type === 'ConvertY' && !source) {
+    const target = scanConvertYTarget(scanOrdinate, preceding);
+    if (target) added.parameters.unit = target;
+  }
+  return added;
 }
 
 export function downstreamSteps(steps: ProcessingStep[], sourceId: string) {

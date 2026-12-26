@@ -1,0 +1,185 @@
+name: Validation
+
+on: [pull_request, merge_group, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  web-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/flow-pilot-web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/flow-pilot-web/package.json
+          cache: true
+          cache_dependency_path: web/flow-pilot-web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  web-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/flow-pilot-web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/flow-pilot-web/package.json
+          cache: true
+          cache_dependency_path: web/flow-pilot-web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: web/flow-pilot-web/desktop/go.mod
+          cache-dependency-path: web/flow-pilot-web/desktop/go.sum
+      - run: go -C web/flow-pilot-web/desktop test -count=1 ./...
+
+  backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore FlowPilot.sln
+      - run: dotnet build FlowPilot.sln --no-restore
+      - name: Run backend projects concurrently and require zero skips
+        shell: pwsh
+        run: |
+          $projects = Get-ChildItem tests/*/*.csproj |
+            Where-Object Name -ne 'ScientificData.CrashHarness.csproj' |
+            Sort-Object { $_.BaseName -notin 'DeviceHost.Tests', 'FlowPilot.S0Probe.Tests' }
+          if (!$projects) { throw 'No backend projects found' }
+          $passed = $projects | ForEach-Object -Parallel {
+            $results = "TestResults/backend/$($_.BaseName)"
+            dotnet test $_.FullName --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true' --logger trx --results-directory $results | Out-Host
+            if ($LASTEXITCODE) { throw "Test failure in $($_.Name)" }
+            python -B -c "from pathlib import Path; from scripts.check_postgres_results import verify_backend; verify_backend(Path('$results'))" | Out-Host
+            if ($LASTEXITCODE) { throw "Invalid TRX in $($_.Name)" }
+            $_.Name
+          } -ThrottleLimit 3
+          if ($passed.Count -ne $projects.Count) { throw 'Incomplete backend test run' }
+      - name: Upload backend test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-trx
+          path: TestResults/backend
+          if-no-files-found: warn
+
+  postgres-exclusive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - run: dotnet restore FlowPilot.sln
+      - name: Run Exclusive PostgreSQL acceptance lane
+        env:
+          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres-exclusive
+        run: bash scripts/check-postgres.sh --lane exclusive
+      - name: Upload Exclusive PostgreSQL test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-exclusive-trx
+          path: TestResults/postgres-exclusive
+          if-no-files-found: warn
+
+  postgres-parallel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore FlowPilot.sln
+      - name: Run parallel PostgreSQL lane (wfrun_a, wfrun_b, isolated, scidata)
+        env:
+          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres-parallel
+        run: bash scripts/check-postgres.sh --lane parallel
+      - name: Upload parallel PostgreSQL test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-parallel-trx
+          path: TestResults/postgres-parallel
+          if-no-files-found: warn
+
+  linux-reconnect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore FlowPilot.sln
+      - name: Build platform-sensitive test projects
+        run: |
+          dotnet build tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore
+          dotnet build tests/DeviceHost.Tests/DeviceHost.Tests.csproj --no-restore
+          dotnet build tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-restore
+      # TCP teardown and exclusive login have also failed specifically on Linux.
+      # Run the three projects serially because their tight socket/login timeouts flake under CPU contention.
+      - name: Check platform-sensitive reconnects on Linux
+        run: |
+          trx_dir="${{ github.workspace }}/TestResults/platform-sensitive"
+          mkdir -p "$trx_dir"
+          dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/host"
+          dotnet test tests/DeviceHost.Tests/DeviceHost.Tests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/devicehost"
+          dotnet test tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-build --no-restore -m:1 \
+            --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/s0probe"
+          python3 scripts/check_platform_sensitive_results.py "$trx_dir"
+      - name: Upload Linux reconnect test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-reconnect-trx
+          path: TestResults/platform-sensitive
+          if-no-files-found: warn

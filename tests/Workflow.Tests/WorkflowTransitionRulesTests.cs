@@ -1,20 +1,12 @@
-using FlowPilot.Modules.Workflow;
 using FlowPilot.Modules.Workflow.Contracts;
-using Microsoft.Extensions.DependencyInjection;
+using FlowPilot.Modules.Workflow.Domain;
 
-namespace FlowPilot.Tests.Host;
+namespace Workflow.Tests;
 
 public sealed class WorkflowTransitionRulesTests
 {
-    private static (IWorkflowScanTransitions Scan, IWorkflowResultTransitions Result) CreateTransitions()
-    {
-        var services = new ServiceCollection();
-        services.AddWorkflowModule();
-        using var provider = services.BuildServiceProvider();
-        return (
-            provider.GetRequiredService<IWorkflowScanTransitions>(),
-            provider.GetRequiredService<IWorkflowResultTransitions>());
-    }
+    private static (IWorkflowScanTransitions Scan, IWorkflowResultTransitions Result) CreateTransitions() =>
+        (new WorkflowScanTransitions(), new WorkflowResultTransitions());
 
     private static WorkflowScanExecution CreateScan(
         WorkflowScanPhase phase = WorkflowScanPhase.Submitting,

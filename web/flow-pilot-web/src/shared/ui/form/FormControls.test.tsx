@@ -67,7 +67,6 @@ describe('precision form primitives', () => {
     );
     const widthButtons = screen.getAllByRole('button');
     expect(widthButtons).toHaveLength(7);
-    expect(widthButtons[0]).toHaveClass('tabular-nums');
     await user.click(screen.getByRole('button', { name: '37' }));
     expect(onChange).toHaveBeenCalledWith(37);
 

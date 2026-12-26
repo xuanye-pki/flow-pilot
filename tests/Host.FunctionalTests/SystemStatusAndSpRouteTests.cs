@@ -313,6 +313,7 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
     }
 
     [Fact]
+    [Trait("PlatformSensitive", "true")]
     public async Task EndToEndStartupOfflineAutoRecoverPollingTimeoutHoldAndRebuildViaHttpEndpoint()
     {
         var freeInstrumentPort = GetFreeTcpPort();
@@ -435,7 +436,8 @@ public sealed class SystemStatusAndSpRouteTests : IAsyncLifetime
 
         faults.Reset();
         var rebuildResp = await http.PostAsJsonAsync("/api/system/rebuild-instrument-session", new { reason = "E2E HTTP rebuild" });
-        Assert.Equal(HttpStatusCode.OK, rebuildResp.StatusCode);
+        Assert.True(rebuildResp.StatusCode == HttpStatusCode.OK,
+            $"Rebuild returned {rebuildResp.StatusCode}: {await rebuildResp.Content.ReadAsStringAsync()}");
 
         using (var doc = JsonDocument.Parse(await http.GetStringAsync("/api/system/status")))
         {

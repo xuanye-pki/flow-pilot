@@ -35,9 +35,23 @@ Apply these rules throughout the repository. Follow applicable child `AGENTS.md`
 | Work with issues or specs | [GitHub Issues conventions](docs/agents/issue-tracker.md) for `xuanye-pki/flow-pilot`. For triage, use the [five default labels](docs/agents/triage-labels.md). |
 
 
+## Testing & Validation
+
+- Search existing coverage first. Reuse, extend or merge tests. Add automation only for new behavior, a specific regression risk or an important boundary. Existing coverage can be sufficient.
+- Assert observable outcomes and business contracts against real implementations. Keep expected values independent of the code under test, review changed expectations separately and limit doubles to external boundaries.
+- Choose the cheapest sufficient layer. Use Vitest/xUnit for pure rules, algorithms, units, conversions and state. Use component or integration tests for interactions, module/API contracts, permissions, audit and transactions. Exercise persistence against a real database. Explain the distinct risk of any cross-layer repetition.
+- In frontend tests, use `paste` or `fireEvent.change` when typing only sets up test data; reserve `userEvent.type` for interactions under test (per-character validation, auto-formatting, IME composition, or focus changes).
+- Reserve browser E2E for critical journeys such as access control, save/reopen and recovery. Review visual-only changes in a real browser or manually, recording viewport, theme, data state and screenshots. Automate interaction risks such as obscured controls, keyboard focus and touch, not CSS tokens or pixel values.
+- Simulators cannot certify physical instruments, actual permissions or electronic signatures. Use the required environment for acceptance.
+- During development run affected tests, then module regression after integration and complete CI before merge. Do not run the whole suite for each edit. For frontend development, choose the narrowest relevant command in this order.
+  1. For pure domain rules and algorithms (`.ts`), start with `pnpm --dir web/flow-pilot-web test:logic:related <file>`.
+  2. For components or hooks, use `pnpm --dir web/flow-pilot-web test:related <file>`. Shared editor files may pull in the full `<Workbench>` suites. During iteration, target the affected test files directly with `pnpm --dir web/flow-pilot-web test <test-file>`, then run related tests for integration.
+  3. Before merge, run the complete Vitest suite with `pnpm --dir web/flow-pilot-web test` and require all CI jobs.
+- Typical backend commands include `dotnet test tests/<Module>.Tests/<Module>.Tests.csproj --no-restore -m:1` for module unit tests, and `dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-restore -m:1 --filter "FullyQualifiedName~<TestClass>"` for a single API test class (non-DB classes run directly; DB classes require an isolated disposable database, never a dev DB). Refactoring or merging tests must preserve business, precision, integrity, permission, security, signature and audit coverage without skipping cases or weakening assertions.
+
 ## Verification and delivery
 
-- Add or update tests for behavior changes. Assert observable outcomes against real implementations and restrict test doubles to external boundaries. Fix failures at the cause and preserve tests, lockfiles, type checks and warnings.
+- Fix failures at the cause and preserve tests, lockfiles, type checks and warnings.
 - Run the fastest relevant check first. For shared contracts or build configuration, broaden verification to affected consumers. For documentation, check links and run `git diff --check`. Check untracked files for whitespace separately.
 - Report completion in Chinese by default. List changed files, exact verification commands and results, skipped checks with reasons, coverage gaps and unresolved risks. Report a check as passed only after a successful run. Distinguish automated coverage from browser, real-device, SDK, persistence, recovery and production-security evidence.
 - When blocked, report the evidence and affected scope, continue independent work and ask for the missing decision or resource. After three identical failures, stop repeating the command and report the sanitized error and attempted fixes.

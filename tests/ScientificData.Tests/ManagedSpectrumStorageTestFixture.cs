@@ -2,6 +2,7 @@ using Dapper;
 using FlowPilot.Modules.ScientificData;
 using FlowPilot.Modules.ScientificData.Contracts.Storage;
 using FlowPilot.Tests.Host;
+using FlowPilot.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -44,13 +45,9 @@ internal sealed class ManagedStorageTestHost : IDisposable
     public static string? TryGetTestPostgresConnectionString() =>
         Environment.GetEnvironmentVariable("FLOWPILOT_TEST_POSTGRES");
 
-    public static async Task<ManagedStorageTestHost?> TryCreateAsync(DateTimeOffset? initialUtcNow = null)
+    public static async Task<ManagedStorageTestHost> CreateAsync(DateTimeOffset? initialUtcNow = null)
     {
-        var connStr = TryGetTestPostgresConnectionString();
-        if (string.IsNullOrWhiteSpace(connStr))
-        {
-            return null;
-        }
+        var connStr = PostgresTestEnvironment.RequireConnectionString();
 
         await EnsureSchemaAppliedAsync(connStr).ConfigureAwait(false);
 

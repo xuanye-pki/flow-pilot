@@ -562,9 +562,24 @@ describe('shared Equation preview vectors', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it.each(vectors.spectrum)('parses and renders $name without persisting a trace', async ({ request, expected }) => {
+  // MethodEquationApiTests evaluates every formula. Exercise distinct client result and selection paths here.
+  const spectrumCases = [
+    'descending-spectrum-interpolates',
+    'descending-spectrum-geometry-metadata',
+    'quoted-label-and-geometry-key',
+    'aggregate-of-one-trace-area',
+    'nested-spectrum-range-diagnostic',
+    'quoted-label-mismatch-does-not-fall-back',
+    'scratch-right-failure-precedes-incompatible-units',
+  ].map(name => {
+    const vector = vectors.spectrum.find(candidate => candidate.name === name);
+    if (!vector) throw new Error(`Missing spectrum vector: ${name}`);
+    return vector;
+  });
+
+  it.each(spectrumCases)('parses and renders $name without persisting a trace', async ({ request, expected }) => {
     const onChange = vi.fn();
-    const { container } = editor(onChange);
+    const { container } = render(<EquationFormulaFields formula={legacy.equation} onChange={onChange} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Preview a CSV spectrum' }));
     const formula = screen.getByRole('textbox', { name: 'Preview formula' }) as HTMLTextAreaElement;

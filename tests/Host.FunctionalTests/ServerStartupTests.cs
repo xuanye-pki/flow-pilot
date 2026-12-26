@@ -7,6 +7,7 @@ namespace FlowPilot.Tests.Host;
 
 // Serialized with the other Program tests because Windows uses a machine-wide Server mutex.
 [Collection("Postgres")]
+[Trait("PostgresIsolation", "Exclusive")]
 public sealed class ServerStartupTests
 {
     [Fact]

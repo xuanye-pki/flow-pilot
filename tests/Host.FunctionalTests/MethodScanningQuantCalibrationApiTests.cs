@@ -4,58 +4,10 @@ using System.Text.Json.Nodes;
 
 namespace FlowPilot.Tests.Host;
 
-public sealed partial class MethodApiTests
+[Trait("RequiresPostgres", "true")]
+[Trait("PostgresIsolation", "Isolated")]
+public sealed class MethodScanningQuantCalibrationApiTests : MethodApiTestBase
 {
-    private sealed record CalStandard(Guid RowId, string Concentration, string? Response, bool Excluded = false);
-
-    private static object CalibrationConfig(CalStandard[] standards, string type = "MultiStandard", string curveType = "Linear",
-        bool forceZero = false, string? standardLevel = null, string factor = "50", string slope = "1", string intercept = "0",
-        int recalDays = 7, string r2Limit = "0.995", string standardTolerance = "5", string controlTolerance = "10",
-        bool checkR2 = true, Guid? substituteResponseId = null, bool duplicateResponse = false)
-    {
-        var entries = standards.Select((row, i) => new {
-            rowId = i == 0 && substituteResponseId.HasValue ? substituteResponseId.Value : row.RowId, response = row.Response, excluded = row.Excluded,
-        }).ToList();
-        if (duplicateResponse) entries.Add(entries[0]);
-        return new {
-            methodType = "ScanningQuant", schemaVersion = 1, instrumentModel = "Lambda 365+",
-            acquisition = new { startWavelengthNm = 200, endWavelengthNm = 400, intervalNm = 1, speedNmPerMin = 480 },
-            analyticalWavelengthNm = 255,
-            sampleTemplate = new { rows = standards.Select((row, i) => new {
-                id = row.RowId, sampleId = "STD_" + (i + 1), type = "Standard", concentration = row.Concentration, values = new { }
-            }), columns = Array.Empty<object>() },
-            calibration = new {
-                type, curveType, forceZero, factor, slope, intercept, forceRecalibration = true, recalDays,
-                checkR2, r2Limit, checkStandardTolerance = true, standardTolerance, checkControlTolerance = true,
-                controlTolerance, allowExtrapolation = false, standardLevel, standards = entries,
-            },
-        };
-    }
-
-    private static CalStandard Std(string concentration, string? response, bool excluded = false) =>
-        new(Guid.NewGuid(), concentration, response, excluded);
-
-    private static Task<HttpResponseMessage> ValidateCalibrationAsync(HttpClient client, object configuration) =>
-        client.PostAsJsonAsync(MethodsUrl + "/validate", new { name = "Calibration draft", configuration });
-
-    private static async Task<JsonObject> ReadCalibrationAsync(HttpClient client, object configuration)
-    {
-        using var response = await ValidateCalibrationAsync(client, configuration);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.True(body["isValid"]!.GetValue<bool>());
-        return (JsonObject)body["calibrationPreview"]!;
-    }
-
-    private static void Coefficients(JsonObject preview, params double[] expected)
-    {
-        Assert.Equal("Ready", preview["status"]!.GetValue<string>());
-        var values = preview["coefficients"]!.AsArray().Select(node => node!.GetValue<double>()).ToArray();
-        Assert.Equal(expected.Length, values.Length);
-        for (var i = 0; i < expected.Length; i++) Assert.Equal(expected[i], values[i], 10);
-        Assert.Equal(101, preview["curve"]!.AsArray().Count);
-    }
-
     [FolderDeleteAcceptanceFact]
     public async Task ScanningQuantCalibrationKnownVectorsAndConfiguredModelsStayPreviewOnly()
     {
