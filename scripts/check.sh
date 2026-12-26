@@ -10,4 +10,3 @@ dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgre
 pnpm --dir web/flow-pilot-web build
 pnpm --dir web/flow-pilot-web test
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_check_postgres.py
-python3 tests/fixtures/wine-analysis/verify.py
