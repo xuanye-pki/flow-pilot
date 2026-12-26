@@ -4,9 +4,10 @@ import viteConfig from './vite.config.ts';
 
 export default mergeConfig(viteConfig, defineConfig({
   test: {
-    // Measured on 12C/14T Windows (31.4 GB): default 13 workers hit 17 timeouts (168.3s),
-    // 2=228.8s (0 fail), 3=189.4s (0 fail), 4=177.9s (0 fail). Cap at 4 for stable throughput.
-    maxWorkers: 4,
+    // Measured on 12C/14T Windows (31.4 GB): 2=228.8s (0 fail), 3=189.4s (0 fail), 4=177.9s (0 fail),
+    // default 13=168.3s (17 timeouts). On CI ubuntu-latest: 3=110s (web 154s) vs 4=142s (web 197s).
+    // Keep 3 to avoid contention timeouts locally and worker thrashing on CI runners.
+    maxWorkers: 3,
     css: false,
     projects: [
       {
