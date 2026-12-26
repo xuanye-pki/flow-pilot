@@ -53,7 +53,14 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - run: dotnet restore FlowPilot.sln
       - run: dotnet build FlowPilot.sln --no-restore
-      - run: dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true'
+      - run: dotnet test FlowPilot.sln --no-build --no-restore -m:1 --filter 'RequiresPostgres!=true' --logger trx --results-directory TestResults/backend
+      - name: Upload backend test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-trx
+          path: TestResults/backend
+          if-no-files-found: warn
 
   postgres:
     runs-on: ubuntu-latest
@@ -67,14 +74,18 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'Directory.Packages.props', 'tests/Directory.Build.props', '**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
-      - run: python3 -B -m unittest discover -s scripts -p test_check_postgres.py
+      - run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
       - run: dotnet restore FlowPilot.sln
-      - run: bash scripts/check-postgres.sh
+      - name: Run PostgreSQL acceptance suite
+        env:
+          FLOWPILOT_TEST_RESULTS_DIR: ${{ github.workspace }}/TestResults/postgres
+        run: bash scripts/check-postgres.sh
       # TCP teardown and exclusive login have also failed specifically on Linux.
       # Run the three projects serially because their tight socket/login timeouts flake under CPU contention.
       - name: Check platform-sensitive reconnects on Linux
         run: |
-          trx_dir="$(mktemp -d)"
+          trx_dir="${{ github.workspace }}/TestResults/platform-sensitive"
+          mkdir -p "$trx_dir"
           dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
             --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/host"
           dotnet test tests/DeviceHost.Tests/DeviceHost.Tests.csproj --no-build --no-restore -m:1 \
@@ -82,3 +93,12 @@ jobs:
           dotnet test tests/FlowPilot.S0Probe.Tests/FlowPilot.S0Probe.Tests.csproj --no-build --no-restore -m:1 \
             --filter 'PlatformSensitive=true' --logger trx --results-directory "$trx_dir/s0probe"
           python3 scripts/check_platform_sensitive_results.py "$trx_dir"
+      - name: Upload PostgreSQL and reconnect test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: postgres-trx
+          path: |
+            TestResults/postgres
+            TestResults/platform-sensitive
+          if-no-files-found: warn

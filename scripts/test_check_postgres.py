@@ -63,6 +63,24 @@ class PostgresResultTests(unittest.TestCase):
                     self.assertIn("unset external test/development database", result.stderr)
                     self.assertNotIn("Docker unexpectedly invoked", result.stderr)
 
+    def test_results_dir_override_does_not_bypass_external_database_guard(self):
+        wrapper = Path(__file__).with_name("check-postgres.sh")
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash, "bash is required for the PostgreSQL wrapper tests")
+        with tempfile.TemporaryDirectory() as directory:
+            results_dir = Path(directory) / "custom-trx"
+            result = subprocess.run(
+                [bash, wrapper],
+                env=os.environ | {
+                    "FLOWPILOT_TEST_RESULTS_DIR": str(results_dir),
+                    "FLOWPILOT_TEST_POSTGRES": "do-not-use",
+                },
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("unset external test/development database", result.stderr)
+            self.assertFalse(results_dir.exists())
+
     def test_skipped_spectral_preview_does_not_pass(self):
         with tempfile.TemporaryDirectory() as directory:
             results = Path(directory)

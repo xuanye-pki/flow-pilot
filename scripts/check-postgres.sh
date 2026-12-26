@@ -40,8 +40,15 @@ esac
 docker --context "$context" info --format '{{.ServerVersion}}' >/dev/null || fail 'the local Docker daemon is unavailable'
 
 scratch="$(mktemp -d)"
-results="$(mktemp -d)"
+if [[ -n "${FLOWPILOT_TEST_RESULTS_DIR:-}" ]]; then
+    mkdir -p "$FLOWPILOT_TEST_RESULTS_DIR"
+    results="$FLOWPILOT_TEST_RESULTS_DIR"
+else
+    results="$(mktemp -d)"
+fi
 printf 'PostgreSQL TRX: %s\n' "$results"
+phase_start() { date +%s; }
+phase_log() { printf 'PostgreSQL acceptance phase [%s]: %ds\n' "$1" "$(( $(date +%s) - $2 ))"; }
 project="fp-accept-$(python3 -c 'import secrets; print(secrets.token_hex(12))')"
 export POSTGRES_DB="${project//-/_}"
 export POSTGRES_USER="$POSTGRES_DB"
@@ -75,17 +82,21 @@ if docker --context "$context" volume inspect "${project}_postgres-data" >/dev/n
     fail 'refusing to reuse an existing PostgreSQL volume'
 fi
 started=true
+compose_started="$(phase_start)"
 # Overlap disposable PostgreSQL startup with solution compilation (the build does not touch the DB).
 "${compose[@]}" up --wait --wait-timeout 90 postgres &
 compose_pid=$!
 
 if ! "$skip_build"; then
+    build_started="$(phase_start)"
     printf '%s\n' 'Building FlowPilot.sln once for PostgreSQL acceptance (in parallel with PostgreSQL startup).'
     dotnet build FlowPilot.sln --no-restore
+    phase_log 'build' "$build_started"
 fi
 
 wait "$compose_pid" || fail 'disposable PostgreSQL container failed to become healthy'
 compose_pid=""
+phase_log 'postgres-healthy' "$compose_started"
 address="$("${compose[@]}" port postgres 5432)" || fail 'cannot determine the disposable PostgreSQL port'
 [[ "$address" =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || fail 'PostgreSQL was not published on a single IPv4 loopback port'
 port="${BASH_REMATCH[1]}"
@@ -124,26 +135,42 @@ export FLOWPILOT_TEST_POSTGRES_SPECTRAL_PREVIEW="Host=127.0.0.1;Port=$port;Datab
 export FLOWPILOT_POSTGRES_ACCEPTANCE=1
 scidata_postgres="Host=127.0.0.1;Port=$port;Database=$scidata_db;Username=$POSTGRES_USER;Password=$POSTGRES_PASSWORD;Timeout=5"
 startup_test="FlowPilot.Tests.Host.ProductionProgramSmokeTests.PersistsWorkflowDraftAcrossProductionProgramRestart"
+startup_started="$(phase_start)"
 dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
     --filter "FullyQualifiedName=$startup_test" --logger trx --results-directory "$results/startup"
 python3 scripts/check_postgres_results.py "$results/startup" --startup-only
+phase_log 'startup-smoke' "$startup_started"
 
 # Intra-project tests stay serial (-m:1) because Host.FunctionalTests resets schemas and starts
 # local host processes against FLOWPILOT_TEST_POSTGRES. ScientificData.Tests uses its own fresh
 # database ($scidata_db), unique temp storage roots, and no TCP ports or lock directories, so the
 # two projects can run concurrently without targeting unrelated solution projects.
 printf '%s\n' 'Running remaining PostgreSQL tests across Host.FunctionalTests and ScientificData.Tests in parallel.'
-dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
-    --filter "RequiresPostgres=true&FullyQualifiedName!=$startup_test" \
-    --logger trx --results-directory "$results/remaining/host" &
+remaining_started="$(phase_start)"
+(
+    host_started="$(phase_start)"
+    dotnet test tests/Host.FunctionalTests/Host.FunctionalTests.csproj --no-build --no-restore -m:1 \
+        --filter "RequiresPostgres=true&FullyQualifiedName!=$startup_test" \
+        --logger trx --results-directory "$results/remaining/host"
+    host_rc=$?
+    phase_log 'remaining-host' "$host_started"
+    exit "$host_rc"
+) &
 host_pid=$!
-FLOWPILOT_TEST_POSTGRES="$scidata_postgres" \
-    dotnet test tests/ScientificData.Tests/ScientificData.Tests.csproj --no-build --no-restore -m:1 \
-    --filter "RequiresPostgres=true" \
-    --logger trx --results-directory "$results/remaining/scidata" &
+(
+    scidata_started="$(phase_start)"
+    FLOWPILOT_TEST_POSTGRES="$scidata_postgres" \
+        dotnet test tests/ScientificData.Tests/ScientificData.Tests.csproj --no-build --no-restore -m:1 \
+        --filter "RequiresPostgres=true" \
+        --logger trx --results-directory "$results/remaining/scidata"
+    scidata_rc=$?
+    phase_log 'remaining-scidata' "$scidata_started"
+    exit "$scidata_rc"
+) &
 scidata_pid=$!
 test_status=0
 wait "$host_pid" || test_status=1
 wait "$scidata_pid" || test_status=1
+phase_log 'remaining-total' "$remaining_started"
 (( test_status == 0 )) || fail 'one or more PostgreSQL test projects failed'
 python3 scripts/check_postgres_results.py "$results"
